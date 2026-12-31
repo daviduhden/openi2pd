@@ -27,8 +27,8 @@ Document the contract a future maintainer must preserve:
 
 Do not restate a getter, a loop or a function name, and do not document
 behaviour that the code does not actually implement. When a guarantee is still
-pending, describe the current limitation and reference the tracking row
-instead of claiming the target design.
+pending, describe the current limitation and validation gap instead of
+claiming the target design.
 
 Every change updates the comments it invalidates. A comment that contradicts
 the code is a defect, not legacy noise.
@@ -232,11 +232,11 @@ written as `{@code TORRENT-DETAIL <tunnel> <id>}`, whose body is rendered
 verbatim, or as `&lt;tunnel&gt;`. The same split applies to Doxygen, which
 parses Markdown, so protocol shapes there belong in backticks instead.
 
-Local work is limited to static source inspection, documentation reading and
-read-only Git checks such as `git diff --check`. Do not execute project
-scripts, link/reference checkers, validators, Doxygen, Javadoc, a compiler or
-any project test locally. Record generated-documentation evidence and
-unresolved warnings as `Pending CI` until the manual lane passes.
+The manual `source-docs` and Android Javadoc jobs are the authoritative
+documentation checks. Local source inspection and documentation reading are
+useful while preparing a change, but generated-documentation evidence and
+unresolved warnings remain pending until the manual lane passes on the final
+revision. Do not treat a local invocation as substitute CI evidence.
 
 ## Review checklist
 
@@ -252,7 +252,7 @@ unresolved warnings as `Pending CI` until the manual lane passes.
   constraints.
 - Wording is concise, technically precise, US English and ASCII by
   default; it adds information instead of narrating code.
-- No TODO/FIXME marker is added without a tracked task or an explicit
+- No TODO/FIXME marker is added without a maintainer owner or an explicit
   "unfinished" statement.
 - The change contains comments only, unless a separately reviewed defect fix
   is included.

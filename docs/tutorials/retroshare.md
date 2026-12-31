@@ -18,15 +18,19 @@ Quoting [Wikipedia](https://en.wikipedia.org/wiki/RetroShare):
 
 In order to make RetroShare work with i2pd, you need to create a new server tunnel in [tunnels.conf](../user-guide/tunnels.md) like this: 
 
-    [retroshare]  
-    type=server  
-    host=127.0.0.1  
-    port=10123            # pick random port of your choice 
-    keys=retroshare.dat  
+    [retroshare]
+    type=server
+    host=127.0.0.1
+    # pick a random port of your choice
+    port=10123
+    keys=retroshare.dat
+
+Place comments on their own line: anything after `=` is read as part of the
+value, including a trailing `# comment`.
 
 Make sure that Socks proxy is enabled, it listens at ``127.0.0.1:4447`` by default. If not, look at [i2pd.conf documentation](../user-guide/configuration.md).
 
-Restart i2pd with new configuration. 
+Restart i2pd with new configuration.
 
 Find the .b32.i2p address of your RetroShare node with `keyinfo -d retroshare.dat`, or in the local destinations list of the `i2pd-tui` NetDb view. It looks like \<long random string\>.b32.i2p.
 

@@ -168,7 +168,8 @@ Response `arguments`: empty object.
 
 ### 5.6 `torrent-set`
 
-Limited implementation (Transmission-compatible names, but only a subset is handled).
+Limited implementation (Transmission-compatible names, but only `trackerAdd` and
+`ids` are accepted).
 
 Arguments (currently supported):
 
@@ -176,9 +177,19 @@ Arguments (currently supported):
   (they apply to all torrents; `AddTracker(announce, true)`). Non-I2P, malformed,
   port-bearing, credential-bearing or duplicate-invalid hosts are rejected with
   an error response; they are never contacted.
+- `ids` (int or int[], optional): selection checked against the common-tracker
+  scope. An empty array or an all-missing selection is a no-op; selecting every
+  current torrent is accepted; a partial selection returns
+  `"trackerAdd applies to all torrents"` without changing state.
 
-Other Transmission keys (`downloadDir`, speed limits, files-wanted, priorities, …) are
-ignored by the handler (no error is raised, but nothing changes).
+Validation runs in a fixed order: `trackerAdd` syntax and I2P announce URL checks,
+then `ids`, then unsupported keys. No branch mutates the tracker registry before
+the complete request has been accepted. Every other key is rejected with a fixed
+error message instead of being silently ignored: seeding ratio/idle limits, queues,
+labels, per-torrent peer or transfer limits, relocation, per-torrent tracker edits,
+sequential download and file selection/priority arrays are unsupported. File
+priority changes remain on the native console/control path so the administrative
+load gate, payload capacity checks and persisted state are preserved.
 
 Response `arguments`: empty object.
 
@@ -195,8 +206,9 @@ Response `arguments`: empty object. Triggers an immediate tracker announce for t
 Returns daemon/session metadata. No arguments required (the request must still carry an
 `arguments` object, possibly `{}`). `ids`/`fields` are not used.
 
-Response `arguments` is an object with the following keys (values are defaults/"TODO"
-where noted):
+Response `arguments` is an object with the following keys. Unsupported
+Transmission features stay at inert compatibility defaults with their enabling
+flags off; the real-state fields report the active tunnel and engine values.
 
 | Key | Type | Value / notes |
 |---|---|---|
@@ -216,19 +228,19 @@ where noted):
 | `config-dir` | string | i2pd data dir (`i2p::fs::GetUTF8DataDir()`) |
 | `default-trackers` | string | `""` |
 | `dht-enabled` | bool | `m_Tunnel->SupportsDHT()` |
-| `download-dir` | string | torrents directory of the tunnel |
-| `download-dir-free-space` | int | 9999999999 (placeholder) |
-| `download-queue-enabled` | bool | true (placeholder) |
-| `download-queue-size` | int | 5 (placeholder) |
+| `download-dir` | string | UTF-8 path to the torrents directory of the tunnel |
+| `download-dir-free-space` | int | `-1` when capacity is unknown |
+| `download-queue-enabled` | bool | false (queues unsupported) |
+| `download-queue-size` | int | 0 (queues unsupported) |
 | `encryption` | string | `"required"` |
 | `idle-seeding-limit` | int | 30 |
 | `idle-seeding-limit-enabled` | bool | false |
 | `incomplete-dir` | string | torrents directory |
 | `incomplete-dir-enabled` | bool | false |
 | `lpd-enabled` | bool | false |
-| `peer-limit-global` | int | 200 (placeholder) |
-| `peer-limit-per-torrent` | int | 50 (placeholder) |
-| `peer-port` | int | 6881 |
+| `peer-limit-global` | int | engine-wide connection bound (`MAX_TOTAL_PEERS`) |
+| `peer-limit-per-torrent` | int | tunnel operator peer ceiling (`PeerCeiling()`) |
+| `peer-port` | int | 6881 (`TORRENT_PORT`) |
 | `peer-port-random-on-start` | bool | false |
 | `pex-enabled` | bool | true |
 | `port-forwarding-enabled` | bool | false |
@@ -257,7 +269,7 @@ where noted):
 | `trash-original-torrent-files` | bool | false |
 | `units` | object | see [Units](#units) |
 | `utp-enabled` | bool | true |
-| `version` | string | `"4.1.0"` |
+| `version` | string | build version (`I2PD_VERSION`) |
 
 ### 5.9 `session-stats`
 
@@ -318,11 +330,13 @@ server returns a non-null value. `id` is always present. Unknown/invalid fields 
 | `magnetLink` | string | generated magnet link (`magnet:?xt=urn:btih:<hex>&dn=...&tr=...`) |
 | `status` | int | see enum below |
 | `isFinished` | bool | `Torrent::IsComplete()` |
-| `sizeWhenDone` | size | `GetLength()` (same as `totalSize`) |
+| `isPrivate` | bool | metainfo privacy marker (`Torrent::IsPrivate()`) |
+| `dateCreated` | int | metainfo creation date when present; omitted in object format and `null` in table format otherwise |
+| `sizeWhenDone` | size | selected wanted bytes (`GetSelectedWantedBytes()`) |
 | `totalSize` | size | `GetLength()` |
 | `leftUntilDone` | size | `GetLeft()` |
-| `haveValid` | size | `GetLength() - GetLeft()` |
-| `percentDone` | float (0..1) | `(length-left)/length`, or 0 if length=0 |
+| `haveValid` | size | selected verified bytes (`GetSelectedVerifiedBytes()`) |
+| `percentDone` | float (0..1) | selected verified bytes / selected wanted bytes, or 0 if none wanted |
 | `metadataPercentComplete` | float | 1.0 if length>0 else 0.0 |
 | `downloadedEver` | size | `GetDownloaded()` |
 | `uploadedEver` | size | `GetUploaded()` |
@@ -332,12 +346,7 @@ server returns a non-null value. `id` is always present. Unknown/invalid fields 
 | `eta` | int (seconds) | estimated seconds remaining, or -2 if not downloading |
 | `error` | int | 3 if a local error (`GetError()!=0`) else 0 |
 | `errorString` | string | Local error description from `GetErrorStr()` |
-| `isStalled` | bool | false (TODO) |
-| `recheckProgress` | float | 0 (TODO) |
-| `queuePosition` | int | 1 (TODO) |
-| `labels` | array | empty (TODO) |
-| `seedRatioMode` | int | 0 (follow global) (TODO) |
-| `seedRatioLimit` | int | 0 (TODO) |
+| `recheckProgress` | float (0..1) | current verification progress |
 | `downloadDir` | string | The tunnel's configured torrents directory |
 | `pieces` | string | Base64 bitfield of pieces this client holds |
 | `piecesAvailable` | string | Base64 union of established peers' advertised bitfields, clamped to the local piece count |
@@ -365,6 +374,7 @@ Status enum (`TorrentStatus`):
 | `peersConnected` | int | `GetConnections().size()` |
 | `peersGettingFromUs` | int | `GetNumUploadingToPeers()` |
 | `peersSendingToUs` | int | `GetNumDownloadingFromPeers()` |
+| `peersFrom` | object | live connection counts by known origin: `fromTracker`, `fromIncoming`, `fromPex`, `fromDht`; `fromLpd` and `fromManual` stay zero |
 
 #### §6.1 Peer object (from `GetPeers`) {#peer-object}
 
@@ -395,21 +405,21 @@ Only established connections are included.
 | `pieces` | string | base64-encoded bitfield (`CreateBitfield()`). Size = number of pieces / 8 bytes (rounded). |
 | `pieceCount` | int | `GetNumPieces()` |
 | `pieceSize` | size | `GetPieceLength()` |
-| `wanted` | array of int | array of `1` with `numFiles` (or 1) entries |
-| `priorities` | array of int | array of `0` (numFiles/1 entries) |
+| `wanted` | array of int | per non-padding file `1` when its priority is positive, otherwise `0`; one entry when the torrent has no files |
+| `priorities` | array of int | per non-padding file priority `0`, `1` or `2`; one entry when the torrent has no files |
 
 ### Files
 
 | Field | Type | Description |
 |---|---|---|
-| `files` | array of objects | see [File object](#file-object) |
-| `fileStats` | array of objects | see [File stats object](#file-stats-object) (only includes entries with bytesCompleted; length may differ from `files`) |
+| `files` | array of objects | see [File object](#file-object); one entry per non-padding file |
+| `fileStats` | array of objects | see [File stats object](#file-stats-object); aligns one-to-one with `files` |
 
 #### §6.2 File object {#file-object}
 
 | Key | Type | Notes |
 |---|---|---|
-| `name` | string | path relative to the torrents directory (`std::filesystem::relative`) |
+| `name` | string | path derived lexically from the validated metainfo layout (generic `/` separators; no filesystem probe) |
 | `length` | size | file size |
 | `bytesCompleted` | size | bytes completed (from `GetFilesCompleted()`) |
 
@@ -418,8 +428,8 @@ Only established connections are included.
 | Key | Type |
 |---|---|
 | `bytesCompleted` | size |
-| `priority` | int (0) |
-| `wanted` | bool (true) |
+| `priority` | int (`-1` skip, `0` normal, `1` high) |
+| `wanted` | bool (`priority > 0` in the engine selection) |
 
 ### Trackers
 
@@ -434,9 +444,9 @@ Only established connections are included.
 |---|---|---|
 | `id` | int | tracker index |
 | `announce` | string | announce URL |
-| `tier` | int | 0 (i2pd does not model tiers) |
+| `tier` | int | zero-based announce-list tier index, or -1 for a primary announce outside the tier list (tiers are metainfo membership metadata) |
 
-Only trackers for which `torrent->GetNextTrackerRequestTime(i)` is non-zero are included.
+Trackers are included by the engine's membership rule: the torrent must reference the tracker slot (or a private swarm's secondary tiers are excluded) and the announce URL must be non-empty; paused torrents still list their explicit membership.
 
 #### §6.5 Tracker stats entry {#tracker-stats-entry}
 
@@ -445,28 +455,24 @@ Only trackers for which `torrent->GetNextTrackerRequestTime(i)` is non-zero are 
 | `id` | int | tracker index |
 | `announce` | string | announce URL |
 | `host` | string | parsed host of the announce URL |
-| `announceState` | int | 1 (placeholder) |
-| `scrapeState` | int | 0 (placeholder: no scrape) |
+| `announceState` | int | 0 when stopped/unavailable or 1 waiting for a future schedule; queued/active are not invented |
 | `hasAnnounced` | bool | true after a real announce timestamp is recorded |
-| `hasScraped` | bool | false |
 | `isBackup` | bool | false |
 | `downloadCount` | int | -1 |
-| `tier` | int | 0 |
+| `tier` | int | zero-based announce-list tier index, or -1 outside the tier list |
 | `seederCount` | int | `GetNumSeeders(trackerID)` |
 | `leecherCount` | int | `GetNumLeechers(trackerID)`; may be -1/sentinel-ish upstream value |
 | `lastAnnouncePeerCount` | int | `GetNumPeers(trackerID)` |
 | `lastAnnounceResult` | string | `GetTrackerError()` when failed, `""` before the first response, otherwise `"Success"` |
 | `lastAnnounceSucceeded` | bool | true only after a real success with no current error |
-| `lastAnnounceTimedOut` | bool | false (TODO) |
-| `nextAnnounceTime` | int (unix seconds) | estimated next announce time (rounded down to seconds) |
-| `lastAnnounceTime` | int (seconds since epoch, **not** multiplied) | `GetLastTrackerUpdateTime()`, 0 until the first real announce — note the unit mismatch vs. `nextAnnounceTime` |
-| `lastAnnounceStartTime` | int | (same as `lastAnnounceTime`, TODO) |
-| `lastScrapeTime` | int | 0 |
-| `lastScrapeStartTime` | int | 0 |
-| `nextScrapeTime` | int | 0 |
-| `lastScrapeResult` | string | `""` |
-| `lastScrapeTimedOut` | bool | false |
-| `lastScrapeSucceeded` | bool | true |
+| `nextAnnounceTime` | int (unix seconds) | future scheduled announce time rounded down, or 0 when overdue/unscheduled |
+| `lastAnnounceTime` | int (unix seconds) | `GetLastTrackerUpdateTime()`, 0 until the first real announce |
+
+The engine does not store scrape results or per-announce start/timeout state,
+so `scrapeState`, `hasScraped`, `lastScrape*`, `nextScrapeTime`,
+`lastAnnounceStartTime` and `lastAnnounceTimedOut` are omitted rather than
+fabricated. `torrent-set` accepts only `ids` and `trackerAdd`; unsupported
+fields are rejected atomically with fixed category messages.
 
 ## 7. Units (`session-get` → `units`) {#units}
 
@@ -492,7 +498,10 @@ Use 1000 as the base for sizes and speeds, 1024 for memory.
 - `torrent-remove` with no ids removes **all** torrents.
 - `torrent-get` with a non-array/non-integer, out-of-range or oversized `ids` value is rejected with `"Invalid torrent ids"` (the same bounded ID parser is used by the other torrent verbs).
 - `torrent-stop`/`torrent-start`/`torrent-reannounce` with no `ids` act on **all** torrents.
-- `torrent-set` only honors `trackerAdd`; unknown keys are ignored.
+- `torrent-set` only accepts `trackerAdd` and `ids`; every other key is rejected
+  with a fixed error and no state mutation. Unsupported telemetry in `torrent-get`
+  (`isStalled`, `labels`, `queuePosition`, `seedRatioMode`, `seedRatioLimit`) is
+  omitted in object format and `null` in table format.
 - Field names are case-sensitive. Duplicate field keys in the server map: `errorString`
   appears twice; `std::map` keeps the first insertion, so the value is `GetErrorStr()` in practice.
   Rely on `errorString` only as a best-effort message.

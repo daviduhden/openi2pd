@@ -7,7 +7,11 @@ and license details.
 
 Use [libi2pd/api.h](https://github.com/daviduhden/openi2pd/blob/main/libi2pd/api.h)
 when the application owns router startup and shutdown. Choose
-[SAM](SAM.md) to connect to a separately managed process.
+[SAM](SAM.md) to connect to a separately managed process. The install
+components `Libraries` and `Development` provide the static `libi2pd`,
+`libi2pdclient`, `libi2pdlang` and internal privilege-separation archives
+plus public headers and the exported CMake package; see
+[CMake and POSIX Make](../../build-system.md#install-components).
 
 1. Call `InitI2P` before `StartI2P`. Initialization can throw on provider
    failure and option misuse can exit the process. Select the log sink

@@ -59,6 +59,7 @@ stops when the days run out.
 ## Compatibility
 
 The format is read by i2pd 2.62+ and follows the encrypted LeaseSet offline
-signature scheme. The router keys file is accepted for compatibility with the
-original tool; the function currently uses the destination keys and the
-requested day count.
+signature scheme.
+The command uses the destination keys and the requested day count to build the
+online offline-signature block and the per-day b33 batch; it refuses an input
+that already contains an offline signature.

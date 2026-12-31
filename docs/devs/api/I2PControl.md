@@ -11,7 +11,22 @@ Documents project documentation.
 I2PControl interface
 =============
 
-I2PControl interface is documented [here](https://geti2p.net/en/docs/api/i2pcontrol)
+I2PControl is a local JSON-RPC administration interface. It is disabled by
+default (`i2pcontrol.enabled=false`). The upstream interface is documented
+in [I2PControl](https://geti2p.net/en/docs/api/i2pcontrol). The native service
+supports HTTP POST over TLS or a platform local socket; keep it loopback-only
+or protected by a non-default credential.
+
+## Transport and credential limits
+
+- HTTP POST requests use one decimal `Content-Length` and no
+  `Transfer-Encoding`. Request headers are bounded to 1024 bytes and the JSON
+  body to 65,536 bytes.
+- The listener accepts at most 64 concurrent connections and holds at most
+  128 authentication tokens, with 32 authentication attempts per minute.
+- The native credential artifact uses PBKDF2-HMAC-SHA256, not Java's bcrypt.
+  A legacy plaintext password migrates only when the native artifact is
+  absent. A non-loopback listener with the default password is refused.
 
 Requests specific to i2pd
 -------------------------

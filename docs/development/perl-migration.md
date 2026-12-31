@@ -64,5 +64,5 @@ The client suite uses a local HTTP server and a temporary OpenSSL
 substitute. It exercises request framing, IPv6 operands, truncated responses
 and failure handling. A real TLS handshake with the target provider requires
 a separate integration test. Check the [test guide](../testing.md) for the
-native test graph and the [CI matrix](../ci/VALIDATION-MATRIX.md) for
+native test graph and the [CI matrix](../maintainers/continuous-integration.md) for
 platform coverage.

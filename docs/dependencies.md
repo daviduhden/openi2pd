@@ -228,9 +228,11 @@ bootc](packaging/FEDORA-ATOMIC.md), [SELinux policy](packaging/SELINUX.md) and
   including compiled JSON/URL, `openssl@4`, `miniupnpc`, `ncurses`,
   `zlib-ng-compat` (Homebrew Linux's zlib compatibility package, also linked
   by Boost; plain `zlib` causes a linkage mismatch) and the runtime `perl`
-  needed by `i2pdctl`. During 4.3.0 preparation the formula builds the published v4.2.0 source
-  archive with CMake and Ninja. Source installation and prebuilt bottles
-  require separate checks. The native CMake platform check rejects macOS.
+  needed by `i2pdctl`. The formula builds the published v4.2.0 source archive
+  with CMake and Ninja; that does not validate the current source tree.
+  Source installation and prebuilt bottles require separate checks. The
+  formula is Linux-only; macOS is available only through the opt-in
+  experimental Unix source build.
 - **Debian, Devuan, Ubuntu and Arch/Artix:** see the
   [distribution layouts](#linux-distribution-package-layouts) above for
   dependencies and service selection.
@@ -248,13 +250,12 @@ bootc](packaging/FEDORA-ATOMIC.md), [SELinux policy](packaging/SELINUX.md) and
   port should invoke CMake with Ninja or the POSIX make front-end. The default
   TUI adds `devel/ncurses`/`ncursesw` to the port dependencies.
 
-The earlier `6d0127b7` manual runs recorded OpenSSL 3.5.9 and 4.1.0 in
-Linux compiler lanes, OpenSSL 3.6.5 on Windows, and LibreSSL 4.4.0 on
-OpenBSD; the published 4.1.0 release lanes (`51190974980`/`51190980762`)
-ran the selected Homebrew `openssl@3`/`openssl@4` bottles on that release
-commit. These exact versions are evidence, not a claim that every
-intermediate release was tested; OpenSSL 4.1.0 is covered through the
-feature-probed OpenSSL 4.x path rather than a separate compatibility branch.
-The moving OpenSSL 4.x lane does not provide a dedicated 4.0.x regression
-lane, so explicit OpenSSL 4.0.x coverage remains pending; retain that gap
-when changing provider APIs.
+Recorded Linux, Windows and OpenBSD lanes cover OpenSSL 3.x, OpenSSL 4.1.x
+and LibreSSL 4.4.x on their respective release revisions; the published
+4.1.0 lanes ran the selected Homebrew `openssl@3`/`openssl@4` bottles on that
+release commit. These versions are historical evidence for those revisions,
+not a claim that every intermediate release was tested. OpenSSL 4.1.0 is
+covered through the feature-probed OpenSSL 4.x path rather than a separate
+compatibility branch. The moving OpenSSL 4.x lane does not provide a
+dedicated 4.0.x regression lane, so explicit OpenSSL 4.0.x coverage remains
+pending; retain that gap when changing provider APIs.

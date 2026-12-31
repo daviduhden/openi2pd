@@ -36,8 +36,9 @@ as secrets:
 - `keyinfo -p`, `x25519`, and `offlinekeys` can print or copy secret material.
 - `famtool -g` writes an unencrypted EC private key PEM. Protect it and keep it
   offline.
-- Tools never contact the I2P network or download code. `autoconf_i2pd` and
-  `i2pdctl` are interactive/network clients, not build steps.
+- The key, registration and inspection tools perform no network access and
+  download no code. `autoconf_i2pd` is interactive, and `i2pdctl` contacts only
+  the configured I2PControl endpoint. Neither is a build step.
 
 ## Formats
 
@@ -61,7 +62,7 @@ format.
 | [regaddr](regaddr.md) | Sign a host registration record |
 | [regaddr_3ld](regaddr_3ld.md) | Sign a three-level subdomain record |
 | [regaddralias](regaddralias.md) | Sign an alias/old-destination record |
-| [routerinfo](routerinfo.md) | Print addresses and outbound firewall rules from RouterInfo files (iptables/ip6tables, nftables, Windows Defender, OpenBSD PF) |
+| [routerinfo](routerinfo.md) | Print addresses and outbound firewall rules from RouterInfo files (iptables/ip6tables, nftables, Windows Defender, OpenBSD PF), or export an unsigned cache sample for offline review |
 | [vain](vain.md) | Vanity address generator |
 | [verifyhost](verifyhost.md) | Verify a host registration signature |
 | [x25519](x25519.md) | Generate an X25519 key pair for encrypted LeaseSets |

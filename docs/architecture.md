@@ -11,6 +11,24 @@ destinations, each with its own identity and delivery state. Keep this boundary
 in mind when tracing a connection failure. A working transport session says
 little about whether a particular destination can be reached.
 
+## Components and ownership
+
+The build separates protocol state, local services, optional clients and
+process-isolated workers. A component owns the state it exposes; passing a
+reference or callback across a boundary does not transfer lifetime.
+
+| Component | Purpose and responsibilities | Dependencies | Ownership and concurrency |
+|---|---|---|---|
+| `libi2pd` core | Protocol and cryptography: identities, signatures, RouterInfo, LeaseSets, I2NP, garlic, tunnels, streaming, datagrams, netDb, transports, router context and persistent storage helpers | OpenSSL/LibreSSL, zlib, Boost headers/`program_options`, Threads | Singleton services (`netdb`, `tunnels`, `transports`, `context`) own their worker threads and Asio executors; snapshots protect administrative reads |
+| `libi2pdclient` client layer | Local destinations, client services, SAM, BOB, I2CP, HTTP/SOCKS proxies, I2PTunnel, address book, reseed client and native torrent engine | `libi2pd`, Boost.JSON/URL when torrents are enabled | `ClientContext` owns destinations and optional services; each local service runs on an executor and validates its own peer input |
+| `daemon` | Process lifecycle, configuration, platform service integration, UPnP/NTP, I2PControl, sybil service and the shared administrative dispatcher | `libi2pd`, `libi2pdclient`, `libi2pdlang`, `i2pd_privsep` | `Daemon_Singleton` owns startup, rollback and shutdown ordering; one administrative queue serializes destructive operations |
+| `i2pd_privsep` | Framed local IPC, supervisor/worker lifecycle and platform sandbox adapters (Linux, OpenBSD, FreeBSD/Capsicum, Windows) | Threads and platform libraries/capability probes | Each worker owns a delegated root or role; generation and request IDs reject stale or replayed replies. The core still retains network and write authority |
+| `tui` | Terminal presentation, keymaps, preferences and local client requests | ncursesw on Unix or Win32 console; Boost headers; no router archives | One console thread per client process; display state is derived from immutable snapshots. Never owns router state |
+| `mail` / `irc` | Optional desktop clients and optional OpenPGP/OTR providers | `i2pd_application_support`, `libi2pdlang`, OpenSSL, console backend; optional GPGME or libotr/libgcrypt | Each client process owns its session state; providers stay outside the router/TUI/JNI binaries |
+| `applications` | Shared local socket, route guard, private storage, console runtime, credential and capability adapters | OpenSSL Crypto and platform APIs | Adapters own bounded per-operation state and fail closed when a required mechanism is unavailable |
+| Android app and JNI | Material 3 Views UI, Binder control, foreground router service, SAF storage broker, isolated SU3 verifier and IRC session | Android SDK/NDK, JNI libraries, shared C++ core | Processes are separated by role; shared UID limits isolation. JNI checks lifecycle state and bounded arrays before crossing the boundary |
+| tools | Native auxiliary utilities and `i2pdctl` | In-tree libraries; Perl for `i2pdctl` | Short-lived or operator-invoked processes; no implicit router authority |
+
 ## Startup and shutdown
 
 Start with `daemon/i2pd.cpp` and `daemon/Daemon.cpp`. The daemon coordinates
@@ -21,20 +39,25 @@ can span several threads.
 
 ```mermaid
 flowchart TD
-    D[Daemon initialization] --> N[Network database]
-    N --> T[Transports]
+    I[Init: config, crypto, storage, router identity] --> L[Logging service]
+    L --> N[Network database]
+    N --> X[UPnP and time sync when enabled]
+    X --> T[Transports]
     T --> P[Tunnels]
-    P --> R[Router context]
-    R --> C[Client context]
-    C --> A[Administration]
+    P --> R[Router context services]
+    R --> C[Client context services]
+    C --> A[I2PControl when enabled]
+    A --> S[Sybil service, admin queue, TUI endpoint and monitors]
 ```
 
-The arrows show the order of service startup in `Daemon_Singleton::start`.
-Initialization runs earlier. The daemon initializes cryptography
-and installs the selected storage handlers before initializing the router
-context. This is when it needs access to persisted router identity. A failure
-at this point belongs to initialization, even if a transport appears later
-in the log.
+The arrows show the principal order of service startup in
+`Daemon_Singleton::start`. Initialization (`init`) runs earlier and rolls
+back completed phases in reverse if a later phase fails: the phase ledger
+covers logging, crypto, router-storage authority, data-storage authority and
+router context. The daemon initializes cryptography and installs the selected
+storage handlers before initializing the router context, when it needs access
+to persisted router identity. A failure at this point belongs to
+initialization, even if a transport appears later in the log.
 
 Starting a subsystem allows work to begin. It does not imply that peer
 discovery has completed or that tunnels already exist. Check the first
@@ -43,11 +66,13 @@ failure triggers cleanup. Failure to start configured I2PControl also fails
 startup. Failure to open the optional TUI endpoint leaves a headless router
 running.
 
-Shutdown stops administrative entry points before the client context, router
-context, tunnels, transports and network database. Storage and logging must
-remain available to the components that still need to save state or report
-errors. Review startup rollback separately from normal shutdown when adding
-a service.
+Shutdown stops the progress/traffic monitors, TUI IPC, administrative queue,
+sybil service and I2PControl before the client context, UPnP/NTP, router
+context, tunnels, transports and network database. Persistence is drained
+before delegated storage workers are revoked and stopped; logging remains
+available until the components that can still report errors are quiescent.
+Review startup rollback separately from normal shutdown when adding a
+service.
 
 ## Follow an outbound stream
 
@@ -116,6 +141,32 @@ authority. The actual boundary depends on platform and configuration.
 - [Process capabilities](security/process-capabilities.md) map privileges to roles.
 - [Worker protocol](security/ipc-protocol.md) describes request validation.
 - [Privilege separation](security/privilege-separation.md) describes platform limits.
+
+## Invariants and error handling
+
+- **Ownership before sharing.** Services publish snapshots or shared
+  ownership handles; callbacks that may outlive a stop capture a weak or
+  generation-checked target. A stopped executor does not prove that pending
+  work has drained.
+- **Signed bytes are canonical.** Parser and serializer paths preserve the
+  exact signed representation. Validation failures refuse the record rather
+  than repairing it in memory.
+- **No silent authority escalation.** A failed delegated write, sandbox
+  install, provider probe or mandatory service start fails closed. It never
+  falls back to unrestricted filesystem access or a different provider.
+- **Bounded admission.** Network, IPC, SAM/I2CP, torrent and Android
+  boundaries reject oversized frames, counts and paths before allocation or
+  dispatch. Per-operation limits may be smaller than the framing ceiling.
+- **Fail startup before dependent services.** Transport startup failure tears
+  down UPnP/NTP and the database; a configured I2PControl failure stops the
+  services that already started. Optional TUI socket failure leaves the
+  router running headless.
+- **Ambiguous writes are not retried automatically.** Once an administrative
+  mutation may have been admitted, a lost acknowledgment requires
+  reconnecting, observing current state and obtaining a fresh decision.
+- **Secrets stay out of diagnostics.** Private keys, credentials, tokens and
+  full user requests are not logged, placed in snapshots or copied into test
+  reports. Status and log paths bound and sanitize data before presentation.
 
 ## Administration and applications
 

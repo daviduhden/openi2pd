@@ -19,8 +19,14 @@ self-signed HTTPS fallback when `IO::Socket::SSL` is unavailable.
 ## Syntax
 
 ```sh
-i2pdctl [-h] {exec,raw_info,info} ...
+i2pdctl [-h | --help]
+i2pdctl exec [-h | --help] [-j | --json-output] METHOD PARAMETERS
+i2pdctl raw_info [-h | --help] [METHOD ...]
+i2pdctl info [-h | --help]
 ```
+
+With no command, the client prints main help and exits zero. Each subcommand
+also accepts its own help flag.
 
 ## Environment
 

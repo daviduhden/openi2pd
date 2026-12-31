@@ -14,7 +14,7 @@ depends on destination lookup, tunnels, and remote delivery.
 
 The [reference](reference.md) identifies the Java code used for comparison.
 The [test matrix](test-matrix.md) separates byte-level comparisons from
-live transfers. See the [compatibility overview](../INTEROPERABILITY.md)
+live transfers. See the [compatibility overview](../compatibility/interoperability.md)
 for release scope.
 
 | Question | Read |

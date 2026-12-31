@@ -8,8 +8,9 @@ and explicit cache export.
 
 # routerinfo
 
-Print addresses from one or more RouterInfo files and, optionally, generate
-outbound firewall rules for the peers those addresses describe.
+Print addresses from one or more RouterInfo files, optionally generate
+outbound firewall rules for the peers those addresses describe, or export an
+unsigned cache sample for offline review.
 
 **Review the generated text before using it.** A peer can publish an address
 it does not control. Check each destination, port, local process and existing
@@ -50,7 +51,11 @@ sample, an existing output or a write failure yields a nonzero exit.
 ```sh
 routerinfo [-6] [-p] [-y] [-f] routerinfo.dat...
 routerinfo [-6] [-y] --firewall=BACKEND [options] routerinfo.dat...
+routerinfo --export-reseed --acknowledge-cache-disclosure DATADIR NEW.zip
 ```
+
+The export form must be the first argument and is described under
+[offline bootstrap export](#offline-bootstrap-export).
 
 | Option | Meaning |
 |---|---|

@@ -5,17 +5,44 @@ and license details.
 
 # Testing a change
 
-Follow the [build guide](development/README.md) with `BUILD_TESTING=ON`.
-From the repository root, list available tests before selecting a subset.
+Follow the [build guide](development/README.md) with `BUILD_TESTING=ON`. From
+the repository root, list available tests before selecting a subset.
 
 ```sh
 ctest --test-dir out/native -N
 ctest --test-dir out/native --output-on-failure --no-tests=error --output-junit results.xml
 ```
 
-Use the matching configuration with a multi-configuration generator.
+Use the matching configuration with a multi-configuration generator, for
+example `ctest --test-dir build-msvc -C Release`. Native tests have a
+120-second default timeout per test (300 seconds in sanitizer builds).
 `OPENI2PD_TEST_LOG_LEVEL` controls diagnostic output for native tests
-(default `info`). Remove identities, tokens and local paths from reports.
+(`none`, `critical`, `error`, `warn`, `info` or `debug`; `warning` is accepted
+as an alias; default `info`). Remove identities, tokens and local paths from
+reports.
+
+## Choose a group
+
+CTest labels group registered tests. Select one group at a time while
+iterating, then run the full suite for integration:
+
+```sh
+ctest --test-dir out/native -L unit --output-on-failure
+ctest --test-dir out/native -L interop --output-on-failure
+ctest --test-dir out/native -L static --output-on-failure
+```
+
+Labels include `unit`, `integration`, `platform`, `ipc`, `security`,
+`memory`, `tui`, `torrent`, `interop`, `static`, `docs`, `perl`, `packaging`,
+`services`, `android` and `ci`. A test absent from `-N` was excluded at
+configure time because its platform, dependency, sanitizer or external
+reference was not available; check the configure summary before interpreting
+an empty result. Compile-free checks such as `build-system-static`,
+`services-static`, `language-modernization-static` and `interop-static` verify
+source contracts and fixtures without building the corresponding target
+behavior.
+
+## Sanitizers
 
 Use a fresh build directory per sanitizer. Configure with `BUILD_TESTING=ON`
 and `WITH_STATIC=OFF`. Rebuild the affected libraries as well as tests.
@@ -30,17 +57,26 @@ and `WITH_STATIC=OFF`. Rebuild the affected libraries as well as tests.
 
 The [standalone LeakSanitizer runtime](https://clang.llvm.org/docs/LeakSanitizer.html)
 links without address instrumentation. It requires its own dynamic Unix
-desktop build and a successful runtime link probe. The ASan jobs also
-enable leak detection where available. Keep each result with its exact
-configuration. Avoid using sanitizer builds for production traffic.
+desktop build and a successful runtime link probe. The ASan jobs also enable
+leak detection where available. Keep each result with its exact configuration.
+Avoid using sanitizer builds for production traffic.
 
-Record the first failure, platform, compiler, provider and revision.
-A skipped platform fixture leaves the behavior unverified.
+Record the first failure, platform, compiler, provider and revision. A
+skipped platform fixture leaves the behavior unverified.
 
-For [interoperability](interoperability/test-matrix.md), use isolated
-routers, fresh identities and synthetic data. Establish same-implementation
-controls, swap peer roles, check actual data and repeat after restart.
-Keep fixture provenance separate from the Java version under test.
+## Interoperability and mixed-network checks
+
+For [interoperability](interoperability/test-matrix.md), use isolated routers,
+fresh identities and synthetic data. Establish same-implementation controls,
+swap peer roles, check actual data and repeat after restart. Keep fixture
+provenance separate from the Java version under test.
+
+Configure the read-only Java comparison checkout with
+`-DI2PD_INTEROP_REFERENCE=/path/to/i2p.i2p` and enable the relevant checks
+(`I2PD_INTEROP_HYBRID`, `I2PD_INTEROP_IDENTITY`, `I2PD_INTEROP_SU3`). Use
+`-DI2PD_INTEROP_FIXTURE_REFERENCE` for the historical fixture corpus. The
+[validation guide](interoperability/validation.md) explains which results
+belong to the current source and which are historical release evidence.
 
 ## Fuzz targets
 
@@ -63,3 +99,16 @@ Use Clang with `WITH_FUZZERS=ON`, `BUILD_TESTING=ON`, `WITH_ADDRSANITIZER=ON`,
 - `fuzz-i2np-database` — DatabaseSearchReply body parser.
 - `fuzz-base-blinding` — Base32/Base64 decoders and strict b33 parsing.
 - `fuzz-signature-der` — ECDSA P-521 DER sizing and verification with a fixed identity.
+
+## Perl and script checks
+
+When Perl is available, the build registers syntax, portability, client and
+maintenance checks. `-DI2PD_REQUIRE_PERL=ON` turns missing Perl into a
+configure error, and `-DI2PD_PERL_CRITIC=ON` adds the optional Perl::Critic
+check (requires `BUILD_TESTING=ON` and `perlcritic`). See
+[maintaining the Perl tools](development/perl-migration.md) for direct
+commands.
+
+Android unit, lint, JNI and instrumentation verification is described in
+[Java 25 on Android](android-java25.md#verification-stages) and the
+[Android build guide](devs/building/android.md).

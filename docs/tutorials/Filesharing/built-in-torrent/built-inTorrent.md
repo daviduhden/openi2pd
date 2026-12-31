@@ -10,7 +10,7 @@ Documents project documentation.
 
 # openi2pd Built-in Torrent Client
 
-> **Requirements:** compiled in by default unless built with `NO_TORRENTS`.
+> **Requirements:** compiled in by default unless configured with `-DWITH_TORRENTS=OFF` (`NO_TORRENTS` is the internal compile definition).
 > The optional Transmission-compatible JSON-RPC surface requires Boost ≥ 1.81
 > and is not available on Android. The native ncurses TUI has no browser,
 > HTML, CSS or JavaScript dependency.

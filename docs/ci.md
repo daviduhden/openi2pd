@@ -5,20 +5,25 @@ and license details.
 
 # Continuous integration
 
-Read the [approval prerequisites for all manual workflows](ci/SUPERVISOR-APPROVAL.md).
-The [validation matrix](ci/VALIDATION-MATRIX.md) maps jobs to platforms.
-Entry workflows run manually. Select the intended revision and record
-the full commit, inputs and job identifiers with the results.
+All build and test entry workflows are manual (`workflow_dispatch`); reusable
+workflows are called only from those manual entries. Maintainers select the
+intended revision, record the full commit, inputs and job identifiers, and
+inspect results on that exact revision. See
+[continuous integration procedures](maintainers/continuous-integration.md) for
+the workflow inventory, dispatch examples and evidence rules.
 
 - Linux jobs cover install components, interoperability and separate
   OpenSSL branches. OpenBSD exercises LibreSSL. Windows uses native jobs.
-- Android builds and device tests have separate requirements. Signing
-  uses a protected environment isolated from build steps.
-- `validation.yml` covers source documentation, static contracts,
-  sanitizers and fuzzing. `security.yml` covers dependency review and
-  software inventory. Check the applicable inputs before comparing runs.
+- Android builds and device tests have separate requirements. Signing uses a
+  protected environment isolated from build steps.
+- `validation.yml` covers source documentation, static contracts, sanitizers
+  and fuzzing. `security.yml` covers dependency review and software inventory.
+  Check the applicable inputs before comparing runs.
 - Package installation, upgrades and release bundles require separate
-  evidence. See [maintenance](maintainers/README.md).
+  evidence. See the [release process](maintainers/release-process.md) and
+  [reproducible builds](maintainers/reproducible-builds.md).
 
 Inspect warnings even in successful jobs. Download the matching reports,
-identify skipped checks and follow the [regression guide](BUILD-REGRESSIONS.md).
+identify skipped checks and follow the [regression guide](testing.md).
+A successful job covers only the cases actually run on that commit; cancelled
+or skipped required cases are not validation evidence.

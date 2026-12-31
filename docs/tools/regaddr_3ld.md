@@ -10,7 +10,7 @@ Documents project documentation.
 
 # regaddr_3ld
 
-Create a signed three-level subdomain registration record.
+Create a three-level subdomain registration record in three steps.
 
 ## Syntax
 
@@ -35,9 +35,20 @@ stderr with status 1, and stdout stays empty. A rejected name or an unreadable
 step file/key file also reports the reason on stderr with status 2. Only the
 signed record is written to stdout.
 
+## Steps
+
+`step1` reads the subdomain key file and writes the initial unsigned
+`name=destination#!action=addsubdomain` record.
+`step2` reads that record and the old domain key file, adds the current
+date, old destination and old name, and appends the old destination
+signature.
+`step3` reads the step2 record and the subdomain key file and appends the
+final signature.
+
 ## Security
 
-Each step signs with the corresponding private key. Keep step files and keys
+Step2 and step3 sign with the corresponding private keys; step1 only needs the
+subdomain public destination and writes no signature. Keep step files and keys
 private until the final record is submitted.
 
 ## Compatibility

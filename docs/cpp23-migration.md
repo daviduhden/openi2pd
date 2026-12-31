@@ -12,7 +12,7 @@ Documents project documentation.
 
 ## Standard and compiler floor
 
-`CMAKE_CXX_STANDARD` is now 23 with `CXX_STANDARD_REQUIRED ON` and
+`CMAKE_CXX_STANDARD` is 23 with `CXX_STANDARD_REQUIRED ON` and
 `CXX_EXTENSIONS OFF`. The configure step rejects GCC < 13, Clang < 17 and
 MSVC < 19.35. There is no C++20 fallback.
 
@@ -45,7 +45,8 @@ are not proven by the build probes or the manual CI matrix remain unavailable.
 | modules | not assumed by CMake/toolchain matrix | no module migration |
 
 New feature usage must be covered by a source-level regression where practical;
-dynamic availability remains a manual-CI claim, never a local inference.
+dynamic availability must be established by authorized CI runs, not inferred
+from source inspection.
 
 ## Modernization seams and limits
 
@@ -70,10 +71,10 @@ dynamic availability remains a manual-CI claim, never a local inference.
 
 | Facility | Where | Why it improves the code |
 |---|---|---|
-| Optional RAII executor work guard | `libi2pd/util.*` | Owns idle service work per run; Stop releases it for immediate cancellation or an admitted-work drain. Normal completion exits rather than spinning on a stopped context. Pending manual CI. |
+| Optional RAII executor work guard | `libi2pd/util.*` | Owns idle service work per run; Stop releases it for immediate cancellation or an admitted-work drain. Normal completion exits rather than spinning on a stopped context. Dynamic validation pending. |
 | `std::expected` (portable shim on OpenBSD libc++) | `libi2pd/TuiProtocol.h`, `tui/TuiClient.*` | Parsing and socket operations return typed errors instead of sentinel values or exceptions across the IPC boundary |
 | `std::jthread` / `std::stop_token` | `daemon/TuiServer.*` | RAII thread ownership and cooperative cancellation; `Stop()` requests cancellation and joins |
-| `std::jthread` / shared executor authority | `libi2pd_client/I2CP.*` | Serialized controller lifecycle joins before exclusive cancellation drain; stopped session snapshots retain executor lifetime. Implemented statically, pending platform/sanitizer CI. |
+| `std::jthread` / shared executor authority | `libi2pd_client/I2CP.*` | Serialized controller lifecycle joins before exclusive cancellation drain; stopped session snapshots retain executor lifetime. Static implementation; platform and sanitizer validation pending. |
 | `std::span` | `libi2pd/Base.*`, `Streaming`, `tools/common/file.hpp` | Base64 encode/decode and tool/file writes receive explicit extents; pointer/length overloads remain |
 | `consteval` table construction | `libi2pd/Base.cpp` | Removes lazy, racy initialization of the base64 reverse table |
 | `constexpr` `std::array`/`std::optional`/ranges registry | `libi2pd/Identity.cpp` | Signing-key wire sizes are one compile-time table instead of a duplicated switch |

@@ -20,10 +20,12 @@ the [contribution guide](https://github.com/daviduhden/openi2pd/blob/main/CONTRI
 | Manage a router | [I2PControl](../devs/api/I2PControl.md) | Authentication and supported methods |
 | Embed the native router | [libi2pd](../devs/api/libi2pd.md) | Startup order, callback lifetime and shutdown |
 
-The [upstream API introduction](../devs/api/index.md) and
-[protocol notes](../devs/i2pd-specifics.md) provide background. Check the
-fork's [interoperability matrix](../INTEROPERABILITY.md) for differences and
-evidence. The terminal's [local protocol](../tui-ipc.md) and the daemon's
+The [API reference](../devs/api/index.md) and
+[protocol notes](../devs/i2pd-specifics.md) provide background. The
+[protocol reference](../protocols/README.md) summarizes supported versions
+and limits, and the [compatibility summaries](../compatibility/README.md)
+cover Java I2P, platforms and known limitations. The terminal's
+[local protocol](../tui-ipc.md) and the daemon's
 [worker protocol](../security/ipc-protocol.md) serve different trust
 boundaries. Neither is a general application API.
 

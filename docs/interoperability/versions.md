@@ -22,11 +22,11 @@ For local components, check the per-message minimum in the
 workers together. Features found only on Java development branches are
 outside this stable comparison.
 
-## Comparison boundaries on December 29, 2026
+## Comparison boundaries
 
 * Stable [2.14.1](https://i2p.net/en/downloads/) remains the required
   target. The November 4 announcement and November 6 GitHub publication
-  refer to the same [tag](../parity/reference.md). Keep 2.14.0 as the
+  refer to the same [tag](../compatibility/java-i2p.md). Keep 2.14.0 as the
   previous stable comparison and 2.13.0 as historical corpus provenance.
 * Development snapshot [ad5c5e916](https://github.com/i2p/i2p.i2p/compare/i2p-2.14.1...ad5c5e91689d1ac5c01c191598d21ef006e28b86)
   was 184 commits ahead. SAMHandlerFactory retained the asymmetric 3.0

@@ -88,9 +88,10 @@ clients.
 ### Optional native clients on Windows
 
 The optional Windows mail and IRC clients use the same console backend and
-protected named pipe. They are **STATICALLY_REVIEWED** and require manual
-Windows compilation/runtime validation; the release helper/installer does
-not yet stage them. Build plain clients without extra provider packages:
+protected named pipe. Their source has been statically reviewed, but manual
+Windows compilation and runtime validation remain pending; the release
+helper/installer does not yet stage them. Build plain clients without extra
+provider packages:
 
 ```powershell
 cmake -S build -B build-output-clients -G Ninja `

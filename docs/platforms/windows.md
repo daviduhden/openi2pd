@@ -108,4 +108,4 @@ process is required before claiming parity with the POSIX provider boundary.
   [ReactOS page](reactos.md).
 - No current revision claims Windows runtime validation for the new clients,
   providers, installer payload or interactive console behavior. The exact
-  pending cases are listed in the [pending validation register](../ci/PENDING-VALIDATIONS.md).
+  pending cases are listed in the [pending validation register](../compatibility/known-limitations.md).

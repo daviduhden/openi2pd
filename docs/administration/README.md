@@ -25,19 +25,36 @@ the output privately. Explicit options can override file settings.
 | [Linux Homebrew](../packaging/HOMEBREW.md) | Login user, under the Homebrew prefix | Check prefix-relative `etc/i2pd` and `var` paths before moving the service. |
 | [Windows](../packaging/WINDOWS.md) | Desktop user or separately configured service account | Desktop state normally lives in `%APPDATA%\i2pd`. Check the service arguments before using a desktop profile. |
 
+### Users, ownership and directories
+
 Keep site configuration administrator-owned and readable by the intended
-service. Give only the owner access to private state directories (0700)
-and secret files (0600) on Unix. A separate worker may own its delegated
-directory. Avoid recursive permission changes. The default TUI socket
-under the data directory grants administrative access. Protect it like a
-credential. Keep PID files in a private directory owned by the daemon.
-The packaged systemd unit creates `/run/i2pd` on startup.
+service. Typical packaged Linux locations are:
+
+| Path | Purpose | Typical permissions |
+|---|---|---|
+| `/etc/i2pd` | `i2pd.conf`, `tunnels.conf`, `tunnels.conf.d` | Root-owned, readable by the service; writable only by administrators |
+| `/var/lib/i2pd` | Router keys, netDb, profiles, destinations, torrents | Owned by `i2pd`, mode `0700` on private directories |
+| `/run/i2pd` | PID file and local runtime socket | Owned by `i2pd`, private; recreated at boot |
+| `/var/log/i2pd` | Optional log files | Owned by `i2pd`, directory `0700`, files `0600` |
+| `/var/i2pd` | OpenBSD service state | Owned by `_i2pd`, private |
+
+Give only the owner access to private state directories (0700) and secret
+files (0600) on Unix. Never make the data directory group- or
+world-writable. A separate worker may own its delegated directory. Avoid
+recursive permission changes. The default TUI socket under the data
+directory grants administrative access; protect it like a credential. Keep
+PID files in a private directory owned by the daemon. The packaged systemd
+unit creates `/run/i2pd` on startup.
 
 ## Operate one service manager
 
 Use the row matching the installed service. The examples assume the
 standard service name and, for s6, a live directory at `/run/service/i2pd`.
-Use the appropriate administrative account for system services.
+Use the appropriate administrative account for system services. Do not
+combine commands from different managers in one procedure or enable two
+service definitions for the same router. The table is a reference; the
+worked examples below use systemd only. Substitute your installed manager's
+commands from its section in the [service guide](../service-management.md).
 
 | Manager | Start | Inspect | Stop |
 |---|---|---|---|
@@ -58,10 +75,17 @@ excludes [FreeBSD](../packaging/FREEBSD.md) and [macOS](../packaging/MACOS.md).
 There is no supported FreeBSD rc.d or macOS launchd recipe.
 
 After startup, inspect the log and connect to the TUI as the daemon user.
-For packaged Linux defaults use `sudo -u i2pd i2pd-tui --service`. On
-OpenBSD use `doas -u _i2pd i2pd-tui --service` when the client is installed.
-Check for connected peers and established exploratory tunnels. A successful
-start command alone cannot confirm network readiness.
+For a packaged systemd Linux service, use the following as the `i2pd`
+account:
+
+```sh
+sudo -u i2pd i2pd-tui --service
+```
+
+On OpenBSD use `doas -u _i2pd i2pd-tui --service` when the client is
+installed. Check for connected peers and established exploratory tunnels.
+A successful start command alone cannot confirm network readiness; there is
+no readiness handshake in the service definitions.
 
 For a restart use the manager's restart action or stop, wait for the daemon
 and workers to exit, then start. Allow the service's full stop budget.
@@ -76,9 +100,10 @@ for signal behavior, supervision differences and boot integration.
    `bandwidth = O` selects 256 KB/s and `share = 50` assigns up to half
    of the limit to transit traffic. Both belong before the first section.
 2. Restart after main file changes. For changes confined to existing
-   [tunnel files](../user-guide/tunnels.md), use the manager's tunnel reload
-   action, for example `sudo systemctl reload i2pd`. A new filesystem path
-   can require a full restart to update sandbox access.
+   [tunnel files](../user-guide/tunnels.md), use the same manager's tunnel
+   reload action; for a packaged systemd unit this is
+   `sudo systemctl reload i2pd`. A new filesystem path can require a full
+   restart to update sandbox access.
 3. Check effective settings in the TUI and look for rejected entries or
    listener errors. If behavior changes unexpectedly, restore the saved
    copy and repeat the same restart or reload.
@@ -146,6 +171,14 @@ A router port forward should never include these client listeners.
 
 ### Check worker prerequisites
 
+Keep the service manager's hardening and any installed AppArmor or SELinux
+profile enabled. On OpenBSD keep pledge and unveil enabled. Do not disable a
+sandbox or switch it to complain/permissive mode to work around a path or
+service error; correct the configured path, ownership or service definition
+instead. Service-manager confinement is not a substitute for privilege
+separation, and the router core retains network, persistence and key access
+unless a supported worker role is delegated.
+
 1. Review the [configuration options](../user-guide/configuration.md)
    and [process capabilities](../security/process-capabilities.md).
    The core still handles network traffic, persistent data and keys.
@@ -170,24 +203,49 @@ A router port forward should never include these client listeners.
 See the [security model](../security/threat-model.md), [OpenBSD policy](../security/openbsd-validation.md),
 [AppArmor](../packaging/APPARMOR.md) and [SELinux](../packaging/SELINUX.md).
 
-## Backup, migration and removal
+## Backup, migration, upgrade and recovery
 
 Before an upgrade or move, follow the [backup and recovery checklist](../user-guide/install.md#upgrade-and-recovery).
 Keep an encrypted offline copy of configuration, all state and external
 payloads. Record separate mounts, worker roots, local service overrides and
-file ownership. Exclude live sockets and PID files from a restore. Never
-delete a lock file to bypass a live owner. Start only one copy of an
-identity. Verify destination continuity, tunnel status and access to
-existing payloads before retiring the old host.
+file ownership. Include the zero-length `i2pd.lock`, `i2pcontrol.passwd`
+when present, and opt-in `sybil-analysis/` files; treat them as private.
+Exclude live sockets and PID files from a restore. Never delete a lock file
+to bypass a live owner. Start only one copy of an identity. Verify
+destination continuity, tunnel status and access to existing payloads
+before retiring the old host.
 
-If startup fails, check the selected directory, ownership, available
-space, worker diagnostics and configuration syntax before restoring the
-matching binary and backup. A new identity after a move can indicate
-a different data directory. Stop the new instance before troubleshooting.
+### Upgrade
+
+1. Record the installed version, package source and service manager. Pause
+   transfers and active work.
+2. Stop the service cleanly and wait for the daemon and its workers to exit.
+   Copy the complete private configuration, data directory, logs you need
+   and external payloads to an offline backup.
+3. Install the matching daemon, tools, TUI and optional client packages from
+   the same release. Preserve local configuration files and merge package
+   `.pacnew` or equivalent files deliberately.
+4. Start the service through the same manager, verify `i2pd --version`,
+   existing router/destination identities, listeners, tunnel status and
+   payload access before resuming transfers.
+
+### Recovery after a failed upgrade or move
+
+If startup fails, stop the new instance and check the selected directory,
+ownership, available space, worker diagnostics and configuration syntax
+before restoring the matching binary and backup. A new identity after a
+move usually indicates a different data directory or a fresh key file.
+Restore the complete consistent snapshot and matching binaries; do not mix
+new and old key, resume or worker state. Keep modified payloads separate
+until their integrity is checked.
+
+### Removal
 
 To retire an installation, first stop and disable the service. On Debian,
 `sudo apt remove i2pd i2pd-tui` preserves configuration and router data.
-**Purge can delete router data.** Check [Debian removal behavior](../service-management.md#debian-and-ubuntu)
-before cleaning up. On other platforms use the original installer or
-package manager. Review retained state and backups separately before
-deleting keys or payloads.
+**Purge can delete router data.** Check
+[Debian removal behavior](../service-management.md#debian-and-ubuntu) before
+cleaning up. On other platforms use the original installer or package
+manager. Review retained configuration, state, keys and backups separately
+before deleting anything. Removing the TUI package does not stop a router
+service; the client is a separate process.

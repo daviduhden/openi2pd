@@ -22,6 +22,7 @@ famtool [-v] -V -n family -c family.crt -f router.info
 ```
 
 The `-n family` option is required for every mode.
+The historical `-o outfile` option is accepted and ignored for compatibility.
 
 ## Examples
 

@@ -30,6 +30,19 @@ This diagram covers one logging configuration. It does not imply that
 every filesystem operation follows this route. See
 [process capabilities](../security/process-capabilities.md) for other roles.
 
+Cross-cutting invariants for changes across these boundaries:
+
+- An operation carries both sender/role authorization and a bounded codec;
+  a capability probe only reports availability and never grants authority.
+- Startup failures unwind in reverse dependency order, and shutdown stops
+  control entry points before the services they observe. Storage and logging
+  remain usable until their consumers are quiescent.
+- A lost or ambiguous write acknowledgment is reported as failure rather than
+  retried through another channel. Generation checks reject stale replies.
+- Optional applications reuse shared platform adapters and fail closed when a
+  required mechanism is absent; provider libraries stay out of the router,
+  TUI and JNI targets except where documented above.
+
 ## ADR-002 — Encode and authorize each worker operation
 
 `privsep/Protocol.h` defines version 8. The network-byte-order header carries

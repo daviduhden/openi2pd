@@ -66,3 +66,6 @@ Documentation and synchronization
   apply to this tree.
 - MkDocs is optional publication tooling. The daemon and build must not depend
   on it.
+- Maintainer procedures for versioning, releases, manual CI, reproducible
+  builds and upstream synchronization are indexed in the
+  [maintainer guide](../maintainers/README.md).

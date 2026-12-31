@@ -11,7 +11,12 @@ Documents project documentation.
 # Choosing an API
 
 openi2pd provides the same I2P client-facing protocols as the C++ router while
-keeping all administration local and bounded.
+keeping all administration local and bounded. SAM negotiates versions 3.0
+through 3.3; BOB is a legacy bridge; I2CP and I2PControl are disabled by
+default. The [protocol reference](../../protocols/README.md) summarizes
+versions and native limits, and the
+[Java compatibility summary](../../compatibility/java-i2p.md) lists evidence
+boundaries.
 
 | API | Use it for | Reference |
 |---|---|---|

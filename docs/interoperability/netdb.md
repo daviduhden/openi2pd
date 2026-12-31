@@ -73,9 +73,11 @@ and search termination separately with each floodfill implementation.
 - DatabaseStore admission distinguishes tokenless direct, tunnel-origin,
   matched lookup reply, update and reseed sources. Token-bearing
   DatabaseStore down a client tunnel follows Java incremental rules.
-- DatabaseLookup targeting uses the shared usable-store predicate. Reply
-  key `0x12` remains intentionally fail-closed because Java 2.14.1 has no
-  sender/KDF.
+- DatabaseLookup targeting uses the shared usable-store predicate. Java
+  accepts the reply key `0x12` wire form, but the native implementation
+  rejects it fail-closed because the proposal-154 derived KDF is not
+  implemented. The checked-in vector is a documented `known_gap`, not a
+  completed parity result; see the [fixture inventory](https://github.com/daviduhden/openi2pd/blob/main/tests/interop/FIXTURES.md).
 - LeaseSet receipt metadata (`receivedAsPublished`, `receivedAsReply`,
   optional `receivedBy`) lives in the cache entry. The cache updates
   it under its lock, independently of the shared signed LeaseSet.

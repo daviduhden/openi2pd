@@ -15,12 +15,13 @@ Use this reference to select targets, generators and install components.
 
 ## Configuration and API documentation
 
-OpenSSL capability-cache identity now includes exact selected SSL/Crypto files,
-required compile/link inputs, compiler/target/sysroots, runtime and per-config
-flags. A versioned length-prefixed hash invalidates all old answers together.
-`build/cmake/OpenSSLProbeStamp.cmake` is exercised by a pure prepared contract
-within build-system-static; it does not itself compile or access libraries.
-Reconfigure and link with the selected provider to exercise real libraries.
+The OpenSSL capability cache binds stored answers to the exact selected
+SSL/Crypto files, required compile and link inputs, compiler, target,
+sysroots, runtime and per-configuration flags. A versioned length-prefixed
+hash invalidates all old answers together. `build/cmake/OpenSSLProbeStamp.cmake`
+is exercised by a pure prepared contract within `build-system-static`; it does
+not itself compile or access libraries. Reconfigure and link with the selected
+provider to exercise real libraries.
 
 Source API documentation runs with the manual CI lanes. The `Validation`
 workflow's `source-docs` job always generates the C++ API from
@@ -63,7 +64,7 @@ Targets:
 - `libi2pdlang` — language data.
 - `i2pd_privsep` — local IPC, supervisor/worker lifecycle and platform
   sandbox adapters; linked by `i2pd` and kept separate from the core library.
-- `i2pd` — router daemon.
+- `i2pd` — router daemon. Builds only when `WITH_BINARY=ON`.
 - `i2pd-tui` — optional client; does not link the router libraries. Unix uses
   ncursesw, Windows uses the Win32 console/VT backend and a local named pipe.
   See [TUI on Windows](TUI-WINDOWS.md).
@@ -73,15 +74,22 @@ Targets:
   `i2pd-tui`. `i2pd_application_support` holds the shared local socket,
   private storage, credential, console and capability adapters without
   linking router archives. The `Mail` and `Irc` components include their
-  respective manual pages when documentation installation is enabled. See
+  respective manual pages independently of `I2PD_INSTALL_DOCS`. See
   [mail](user-guide/mail/terminal.md), [Windows mail](user-guide/mail/windows.md),
   [OpenPGP](architecture/mail.md#optional-openpgp-provider),
   [IRC](user-guide/irc/README.md), [Windows IRC](user-guide/irc/windows.md)
   and [platform capabilities](architecture/platform-capabilities.md).
+- `i2pd_jni` — Android-only shared library built when `I2PD_BUILD_JNI=ON`;
+  rejected on other platforms.
+- `i2pd_application_support` and `i2pd_application_ipc` — shared adapters and
+  IPC support for the optional desktop clients.
 - test executables from `tests/CMakeLists.txt`, registered with CTest
   (including the WIN32-only `test-tui-win32-pipe` target,
   `test-privsep-windows-ipc`, `test-application-platform` when the shared
   application support target exists, and `test-irc-tunnel` on Unix/Windows).
+  Auxiliary tools are built by `tools/CMakeLists.txt` when
+  `I2PD_BUILD_TOOLS=ON`; `i2pdctl` is installed as a Perl script rather than
+  built as an executable.
 
 Options:
 
@@ -102,6 +110,7 @@ Options:
 | `I2PD_REMOTE_CLIENT_ONLY` | OFF | Experimental remote-client-only gate; currently fails closed until a reviewed authenticated remote gateway/client exists. |
 | `I2PD_BUILD_TOOLS` | ON | Build and install the auxiliary tools |
 | `I2PD_BUILD_JNI` | OFF | Android-only JNI shared library; rejected on other platforms |
+| `I2PD_EXPERIMENTAL_UNIX` | OFF | Allow development-only FreeBSD, NetBSD and macOS source builds; requires `I2PD_SERVICE_MANAGER=none` and produces no release package |
 | `I2PD_BUILD_WINDOWS_MANUAL` | OFF | Generate Windows HTML Help and include it in the `Documentation` install component |
 | `I2PD_INSTALL_DOCS` | ON | Install the documentation tree and branding assets |
 | `I2PD_INSTALL_CONFIG` | ON | Install the sample `i2pd.conf`, `subscriptions.txt` and `tunnels.conf`; set OFF when the packager ships its own examples |
@@ -120,8 +129,13 @@ Options:
 | `WITH_THREADSANITIZER` | OFF | TSan (mutually exclusive with ASan) |
 | `WITH_UNDEFSANITIZER` | OFF | UBSan |
 | `WITH_LEAKSANITIZER` | OFF | Standalone LeakSanitizer, in its own dynamically linked Unix desktop build |
+| `I2PD_OPENSSL_EXPECT` | empty | Optional guard that fails configure unless the selected provider is `OpenSSL` or `LibreSSL` |
+| `I2PD_OPENSSL_EXPECT_VERSION` / `I2PD_OPENSSL_EXPECT_MAJOR` | empty | Optional exact-version or major-version provider guard |
 | `BUILD_TESTING` | OFF | Build and register tests |
 | `WITH_FUZZERS` | OFF | Build the libFuzzer targets; requires `BUILD_TESTING=ON`, Clang, ASan+UBSan and `WITH_TORRENTS=ON` |
+| `I2PD_INTEROP_REFERENCE` | empty | Read-only Java comparison checkout for prepared interoperability tests (Linux, with `BUILD_TESTING=ON`) |
+| `I2PD_INTEROP_IDENTITY` / `I2PD_INTEROP_HYBRID` / `I2PD_INTEROP_SU3` | OFF | Enable the identity, hybrid-transport or SU3 comparison tests; require `BUILD_TESTING=ON`, Linux and `I2PD_INTEROP_REFERENCE` |
+| `I2PD_INTEROP_FIXTURE_REFERENCE` | empty | Read-only historical fixture-provenance checkout for reference-vector checks |
 
 Sources are explicit lists. This intentionally replaces `file(GLOB ...)`:
 glob results are not reliable dependency information and made installs depend
@@ -266,6 +280,8 @@ Staging can select one CMake install component at a time:
 |---|---|
 | `Runtime` | `i2pd`, its `i2pd.1` manual page, configuration and certificates |
 | `Tui` | `i2pd-tui`, its `i2pd-tui.1` manual page, desktop launcher and icons; no service definition |
+| `Mail` | `i2pd-mail` and `i2pd-mail.1` when the optional desktop mail client is built |
+| `Irc` | `i2pd-irc` and `i2pd-irc.1` when the optional desktop IRC client is built |
 | `Libraries` | `libi2pd`, `libi2pdclient`, `libi2pdlang` and the internal privilege-separation archive |
 | `Development` | Public headers, the exported `privsep/` headers, `i2pd-targets.cmake`, `i2pdConfig.cmake` and the version file |
 | `Tools` | Native auxiliary tools, `i2pdctl`, its manual, the shared native-tool reference and command aliases, and the renamed `LICENSE.i2pd-tools` when `I2PD_INSTALL_DOCS=OFF` (otherwise `Documentation` owns the shared licence path) |
@@ -275,8 +291,9 @@ Staging can select one CMake install component at a time:
 
 Man pages are tied to the binary component rather than to
 `I2PD_INSTALL_DOCS`, so a static or OpenBSD package that disables the optional
-documentation tree still installs `i2pd.1`/`i2pd-tui.1`/`i2pdctl.1` on Unix.
-Windows packages ship the compiled manual described below. The tools
+documentation tree still installs `i2pd.1`/`i2pd-tui.1`/`i2pdctl.1` and the
+enabled `i2pd-mail.1`/`i2pd-irc.1` pages on Unix. Windows packages ship the
+compiled manual described below. The tools
 licence is installed as `LICENSE.i2pd-tools` by the `Documentation` component
 when documentation is enabled, or by the `Tools` component when
 `I2PD_INSTALL_DOCS=OFF`, so a component-selective install keeps the
@@ -485,7 +502,7 @@ service/sandbox files and validation notes are in
 
 ## Packaging contracts
 
-- Debian `rules` now configures and builds with CMake/Ninja and installs via
+- Debian `rules` configures and builds with CMake/Ninja and installs via
   `cmake --install`. Obsolete Makefile patches and EOL-distribution packaging
   copies were removed. The package set separates the router/service package
   (`i2pd`) from the interactive client (`i2pd-tui`). Debian keeps
@@ -547,19 +564,16 @@ service/sandbox files and validation notes are in
   from the release source asset with CMake/Ninja, Homebrew Boost (including
   JSON/URL), OpenSSL, MiniUPnPc, ncurses, `zlib-ng-compat` and Perl, and keeps
   configuration/state under the Homebrew prefix rather than the Cellar. It is
-  not a macOS package; see [Homebrew on Linux](packaging/HOMEBREW.md). Manual
-  run `51614061005` on `79cf34a95` validated the formula metadata, style,
-  strict audit, source install and test by building the formula's published
-  v4.1.0 release source archive, not the current-tree source revision.
-  Run `52099468814` validated the updated formula against the published
-  4.2.0 source on Linux x86_64 and ARM64. Bottle checks remain separate.
+  not a macOS package; see [Homebrew on Linux](packaging/HOMEBREW.md).
+  Historical formula validation built published release source archives on
+  Linux x86_64 and ARM64; it did not build the current source tree. Bottle
+  checks remain separate and require their own validation.
 - The Windows helper builds with CMake/Ninja; the Windows XP path was removed.
 - Build, test and package workflows use manual entry points.
-  Linux native, sanitizer and
-  fuzz jobs install the latest GCC, LLVM, CMake, Ninja, Boost, OpenSSL, zlib,
-  MiniUPnPc and ncurses from Homebrew. The Debian package job deliberately
-  retains the distribution toolchain so the produced package is validated
-  against its declared build environment.
+  Linux native, sanitizer and fuzz jobs install the latest GCC, LLVM, CMake,
+  Ninja, Boost, OpenSSL, zlib, MiniUPnPc and ncurses from Homebrew. The Debian
+  package job deliberately retains the distribution toolchain so the produced
+  package is validated against its declared build environment.
 
 ## Reproducibility and install paths
 
@@ -622,8 +636,8 @@ Boost components and platform definitions as the producer. On Windows,
 check the icon and product version in the resulting executable as well as
 the availability of the resource compiler.
 
-Consult the [validation matrix](ci/VALIDATION-MATRIX.md) for platform scope
-and the [regression guide](BUILD-REGRESSIONS.md) for failure diagnosis.
+Consult the [validation matrix](maintainers/continuous-integration.md) for platform scope
+and the [regression guide](testing.md) for failure diagnosis.
 Package installation, service startup and enforcing sandbox checks each
 require their own evidence. See [testing](testing.md) and
 [service management](service-management.md).

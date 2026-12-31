@@ -27,6 +27,31 @@ Intentional, documented differences (not interoperability defects):
   nested local garlic. Valid direct garlic still propagates outer peer
   and session authority to its non-garlic cloves; tunnel-delivered garlic
   never gains netDb reply authority.
+- SAM UDP-forward and BOB `inhost`/`outhost` ASCII hostname resolution is
+  bounded (60 s/8 s) and fails the request closed on resolver timeout or
+  failure, and refuses `.i2p`/`.i2p.alt` names before DNS; Java's
+  `InetSocketAddress` may retain an unresolved endpoint at session creation.
+- Torrent comment deduplication intentionally ignores timestamps (stricter
+  anti-replay than Java's four-hour bucket), wire ages saturate at int32
+  maximum instead of wrapping/narrowing, and `filter` is an ignored hint as
+  in Java; Java's rating/name/text tie ordering vs local-id tie order remains
+  a presentation difference only.
+
+## Tracked parity and evidence gaps (not intentional differences)
+
+- Android optional mail profiles use transient tunnel keys and session-only
+  drafts, attachments and mailbox details; there is no persistent mail cache
+  or Sent folder. Android optional IRC has no OTR provider, multi-network or
+  background session, and NickServ/ChanServ credential commands remain
+  blocked.
+- Checked-in parser fixtures retain historical `i2p-2.13.0` provenance, not
+  `i2p-2.14.1` target evidence. DatabaseLookup reply key `0x12` is a
+  fail-closed `known_gap` because the proposal-154 derived KDF is absent, not
+  a validated compatibility result. Current pending formats and mixed-role
+  scenarios are listed in the [validation guide](validation.md) and
+  [parity validation register](../compatibility/known-limitations.md).
+- Native/Java migration of keys, configuration, metainfo and resume state is
+  not automatic; backup and separately validate any migration.
 
 See the [application comparison](applications.md) for mailbox limitations,
 [netDb](netdb.md) for cache and publication behavior, and

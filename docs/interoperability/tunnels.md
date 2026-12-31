@@ -22,7 +22,7 @@ openi2pd: interoperable tunnels.
 
 Prepared mixed-router scenarios are listed in
 [test-matrix.md](test-matrix.md). See also
-[INTEROPERABILITY.md](../INTEROPERABILITY.md).
+[compatibility/interoperability.md](../compatibility/interoperability.md).
 
 ## Destination peer policy
 
