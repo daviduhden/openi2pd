@@ -40,7 +40,7 @@ RUN apk add --no-cache build-base cmake ninja boost-dev \
 WORKDIR /src
 COPY . .
 RUN cmake -S build -B build-output -G Ninja \
-      -DCMAKE_BUILD_TYPE=Release -DWITH_UPNP=ON \
+      -DCMAKE_BUILD_TYPE=Release -DWITH_HARDENING=ON -DWITH_UPNP=ON \
       -DWITH_LIBRARY=OFF -DI2PD_BUILD_TOOLS=OFF -DI2PD_BUILD_TUI=OFF \
     && cmake --build build-output --parallel "$(nproc)" \
     && strip build-output/i2pd

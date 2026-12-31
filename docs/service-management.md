@@ -21,23 +21,14 @@ The router is the only managed service: **there is no TUI service**.
 its local IPC socket. It does not start, stop or supervise the daemon and
 must not be placed in a service unit.
 
-The commands below describe the installed files and manager behaviour. Runtime
-service-manager start/stop checks on a booted host and `systemd-analyze`
-remain **pending manual CI**. Historical manual run `51612650351` on
-`79cf34a95` passed the service-contract and `service-install-matrix` jobs
-(and the published 4.1.0 Packaging and service validation run recorded
-Debian `lintian`/`autopkgtest`, package lifecycle, service-install matrix and
-static service-contract results in
-[4.1.0 readiness](release/4.1.0-readiness.md)); those results are historical
-evidence for those commits. Current packaging and service corrections,
-including strict Arch/Artix metadata/helper checks, Debian metadata/fixture
-fixes, the public documentation filter, native dinit selection, Artix/Devuan
-layouts, Fedora/SELinux/Homebrew packaging and the reviewed init-script
-corrections, remain **Implemented / static**, **Pending CI compilation** and
-**Pending CI tests** until a fresh manual dispatch passes. Distribution
-selection and validation status are summarized in
-[Init systems](packaging/INIT-SYSTEMS.md). See
-[Validation status](#validation-status).
+The commands below describe the installed files and manager behaviour. A
+package selects one manager and installs only that manager's definition.
+Distribution selection and package layout are summarized in
+[Init systems](packaging/INIT-SYSTEMS.md). The definitions have no generic
+readiness guarantee; verify the running service, its logs and actual network
+state after starting it. Local service-manager behavior can differ from the
+packaged layout, so inspect the installed unit or script. See
+[Support and verification limits](#support-and-verification-limits).
 
 ## Runtime model
 
@@ -354,14 +345,14 @@ blocks kernel log access while leaving userspace syslog (`/dev/log` over
 `AF_UNIX`) usable. `MemoryDenyWriteExecute=yes` is compatible because the
 router has no JIT and creates no writable executable mappings; a dependency
 that needs one would require an explicit, reviewed override. These new
-directives remain pending manual service validation.
+directives have not been exercised on every distribution's booted service.
 
 `PrivateDevices` is deliberately not enabled: `log = syslog` needs
 `/dev/log`, and a private `/dev` can hide that socket from the router or the
 isolated log worker. `SystemCallFilter` is deliberately left unset because
 no tested allow-list exists for OpenSSL, Boost.Asio networking, local IPC and
 the worker processes; a partial filter would break the router at runtime. Do
-not add either directive without focused manual service validation.
+not add either directive without focused testing on the target host.
 
 Do not set `PrivateNetwork=true` for a router that must reach the I2P network.
 Do not enable `ProtectHome=true` when a configured data directory lives under
@@ -388,18 +379,17 @@ summary.
 SELinux policy for the daemon is maintained outside this unit, in the
 `i2pd-selinux` subpackage documented by `docs/packaging/SELINUX.md`. That
 policy must allow the configured filesystem paths, local sockets and the
-`NoNewPrivileges` transition; neither the policy nor the hardened unit has
-been validated by a live service run. On Fedora and ostree/Atomic hosts, keep
+`NoNewPrivileges` transition. On Fedora and ostree/Atomic hosts, keep
 configuration in `/etc/i2pd` and state in `/var/lib/i2pd`, place drop-ins
 under `/etc/systemd/system/i2pd.service.d/`, and do not rely on writes below
 `/usr` or `/home`, which `ProtectSystem=strict` and `ProtectHome=yes` block.
-No SELinux module load, Fedora package run or `systemd-analyze verify` is
-claimed for this revision.
+Install the matching policy package and verify that it loads on the target
+host before relying on confinement.
 
 These unit restrictions are defence in depth, **not full privilege
-separation** and not a promise of full sandboxing. The log worker and the
-opt-in torrent/router storage workers use separate processes; networking,
-crypto and the router core remain pending. See
+separation** and not a promise of full sandboxing. Logging and opt-in
+torrent/router storage can use separate workers; networking, cryptography and
+the router core are not separated by these units. See
 [Privilege separation](security/privilege-separation.md#service-manager-implications).
 
 ## GNU Shepherd
@@ -738,8 +728,8 @@ returns once rc.subr starts the foreground process.
 `rc_bg=YES` has no readiness pipe, so a later startup failure is visible only
 in the log/pidfile, not in the start exit status. The foreground definition
 avoids the legacy self-daemonizing readiness ambiguity. See [OpenBSD configuration](https://github.com/daviduhden/openi2pd/blob/main/contrib/openbsd/README.md) and the
-[OpenBSD validation checklist](security/openbsd-validation.md) for the
-pledge/unveil and runtime evidence that is still pending.
+[OpenBSD validation checklist](security/openbsd-validation.md) for
+pledge/unveil verification steps on the target host.
 
 ## Experimental Unix services
 
@@ -869,8 +859,8 @@ here; consult `apt policy`, `dpkg -s` and the package changelog.
 
 The `Service` install component selects exactly one native Linux definition.
 It does not change the build; it only chooses what `cmake --install` writes.
-Service selection is rejected on Windows and Android, which use their native
-service host or JNI wrapper instead.
+Service selection is rejected on Windows and Android, which use their own
+desktop service host or Android app service lifecycle instead.
 
 | Variable | Purpose |
 |---|---|
@@ -901,7 +891,7 @@ systems; use `I2PD_SERVICE_DIR` explicitly when the package layout requires a
 fixed directory (for example `/etc/runit/sv` on Artix or `/etc/s6/sv` for its
 s6-rc source tree). Confirm the actual files from the install manifest rather
 than assuming these defaults. See [Init systems](packaging/INIT-SYSTEMS.md) for
-the per-distribution selection matrix and pending validation status.
+the per-distribution selection matrix and support notes.
 
 Example for a systemd package staging tree:
 
@@ -932,54 +922,28 @@ OpenRC's `/etc/conf.d` file; it does not relocate `/etc/i2pd` or the daemon's
 configuration. The CMake build and the POSIX make front-end do not require GNU
 make, and service selection does not add a runtime build dependency.
 
-## Validation status
+## Support and verification limits
 
-Service definitions require separate runtime checks for each manager.
-The validated 4.1.0 baseline on commit
-`ebc9f39c1` (run `51190999793`) recorded service static contracts, the
-service-install matrix, Debian package lifecycle, static musl and container
-results in [4.1.0 readiness](release/4.1.0-readiness.md); historical run
-`51612650351` on `79cf34a95` also passed the service static contracts and
-`service-install-matrix`. Those records do not validate later edits. Current
-packaging and service corrections, including native dinit selection, the
-optional s6-rc base dependency, the OpenRC/runit/SysV corrections,
-Artix/Devuan layout guidance, strict Arch/Artix recipe/helper changes,
-Debian metadata/fixture fixes, the public documentation filter and
-Fedora/SELinux/Homebrew packaging, are **Implemented / static**, **Pending
-CI compilation** and **Pending CI tests** until a fresh manual run on the
-current revision passes. The following remain open for later changes or live
-manager execution:
+Service definitions vary by manager and package. Before relying on one on a
+new host, verify the installed unit or script, start and stop it, inspect its
+logs and check that the router reaches peers. In particular, verify:
 
-- `systemd-analyze verify` and `systemctl start/stop/status/reload/enable`
-  for `i2pd.service`, including the `RestrictAddressFamilies`,
-  `ProtectKernelLogs` and `MemoryDenyWriteExecute` restrictions;
-- start/stop/status/reload checks for OpenRC, runit, s6/s6-rc, GNU Shepherd,
-  dinit 0.19+, the unselected Upstart sample and the SysV init script,
-  including runit's conditional `finish` backoff, the runtime
-  `/var/log/i2pd/config` copy, OpenRC's `stopsig`/`retry` handling and the
-  s6 five-second `finish` backoff/`timeout-finish` limit;
-- `rcctl stop`/`rcctl start` on OpenBSD with `rc_stop_signal=INT` and the
-  660-second `daemon_timeout`, plus the port's `@sample`/notice layout;
-- rerun Debian `lintian`, `autopkgtest`, package install/upgrade/remove/purge
-  and `dpkg -L`/conffile checks for each new revision (historical
-  `79cf34a95` default runs passed; current metadata/fixture corrections are
-  still pending), and Devuan SysVinit/runit/OpenRC service and package
-  validation;
-- Artix per-init package install/enable/start/stop/configuration checks for
-  OpenRC, runit, s6/s6-rc and dinit, including account/directory creation,
-  `/etc/runit/sv` and `/etc/s6/sv` layouts, `dinitctl enable`, dinit's
-  no-umask limitation and no automatic service start;
-- verification that no TUI service is installed and that the client remains
-  an interactive local-IPC consumer;
-- runtime confirmation that foreground execution, local sockets, persistence
-  and logging work under each manager's sandbox, including `log = syslog`
-  delivery to `/dev/log` under the hardened systemd unit.
+- systemd unit restrictions and logging, including the configured
+  `RestrictAddressFamilies`, `ProtectKernelLogs`, `MemoryDenyWriteExecute`
+  and writable paths;
+- start, stop, status and tunnel reload under OpenRC, runit, s6/s6-rc, GNU
+  Shepherd, dinit 0.19+, SysVinit and the OpenBSD rc.d recipe;
+- directory ownership and creation for dinit and non-systemd Artix layouts;
+- that no TUI service is installed and that `i2pd-tui` remains an interactive
+  client using the local endpoint;
+- that the service account can read configuration and write its data,
+  runtime, log and socket paths under the selected sandbox policy.
 
-No readiness guarantee (`sd_notify` or equivalent) and no full privilege
-separation or full sandboxing is claimed by any service definition. Logging,
-opt-in storage, Linux direct SSU2/NTCP2 relays, router signing and reseed
-verification have separate process roles; core networking/persistence and
-global separation remain pending.
+No service definition provides a readiness handshake (`sd_notify` or
+equivalent), full privilege separation or full sandboxing. Logging, opt-in
+storage and selected network, signing and reseed workers are separate roles;
+the router core retains networking, persistence and key access unless a
+documented role is delegated.
 
 ## See also
 

@@ -94,6 +94,7 @@
       #:configure-flags
       #~(list "-GNinja"
               "-DCMAKE_BUILD_TYPE=Release"
+              "-DWITH_HARDENING=ON"
               "-DBUILD_TESTING=OFF"
               "-DWITH_BINARY=ON"
               "-DWITH_LIBRARY=OFF"

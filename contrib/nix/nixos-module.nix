@@ -44,6 +44,12 @@ in
       wantedBy = [ "multi-user.target" ];
       wants = [ "network-online.target" ];
       after = [ "network-online.target" ];
+      startLimitIntervalSec = 300;
+      startLimitBurst = 5;
+
+      # Opt into the canonical packaged restart contract with the two
+      # matching exit-status directives below.
+      environment.OPENI2PD_RESTART = "systemd-v1";
 
       serviceConfig = {
         Type = "exec";
@@ -73,13 +79,30 @@ in
         KillSignal = "SIGINT";
         KillMode = "mixed";
         TimeoutStopSec = 660;
+        SendSIGKILL = true;
+        SuccessExitStatus = [ 75 ];
+        RestartForceExitStatus = [ 75 ];
         Restart = "on-failure";
         RestartSec = 5;
         LimitNOFILE = 8192;
         NoNewPrivileges = true;
+        RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" "AF_INET6" "AF_NETLINK" ];
+        ProtectKernelLogs = true;
+        MemoryDenyWriteExecute = true;
         PrivateTmp = true;
         ProtectSystem = "strict";
         ProtectHome = true;
+        ProtectControlGroups = true;
+        ProtectKernelModules = true;
+        ProtectKernelTunables = true;
+        ProtectClock = true;
+        ProtectHostname = true;
+        RestrictNamespaces = true;
+        RestrictRealtime = true;
+        RestrictSUIDSGID = true;
+        LockPersonality = true;
+        SystemCallArchitectures = "native";
+        CapabilityBoundingSet = "";
         ReadWritePaths = [ "/var/lib/i2pd" "/run/i2pd" ];
         StandardOutput = "journal";
         StandardError = "journal";

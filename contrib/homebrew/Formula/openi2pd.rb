@@ -45,6 +45,7 @@ class Openi2pd < Formula
 
     args = [
       "-DCMAKE_BUILD_TYPE=Release",
+      "-DWITH_HARDENING=ON",
       "-DCMAKE_SKIP_RPATH=ON",
       "-DCMAKE_PREFIX_PATH=#{prefixes.join(";")}",
       "-DBOOST_ROOT=#{boost.opt_prefix}",

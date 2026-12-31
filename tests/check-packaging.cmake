@@ -51,6 +51,7 @@ read_file("${PROJECT_ROOT}/contrib/rpm/i2pd-git.spec" rpm_git)
 read_file("${PROJECT_ROOT}/contrib/rpm/i2pd.rpmlintrc" rpm_rpmlintrc)
 read_file("${PROJECT_ROOT}/contrib/ci/fedora-rpm-build.sh" fedora_rpm_build)
 read_file("${PROJECT_ROOT}/contrib/static/package.sh" static_package)
+read_file("${PROJECT_ROOT}/contrib/static/build-musl.sh" static_musl_build)
 read_file("${PROJECT_ROOT}/contrib/static/BUNDLED-NOTICES" static_bundled_notices)
 read_file("${PROJECT_ROOT}/contrib/static/debian/copyright-bundled" static_debian_copyright_bundled)
 read_file("${PROJECT_ROOT}/contrib/static/i2pd.spec" static_rpm_spec)
@@ -73,6 +74,13 @@ read_file("${PROJECT_ROOT}/contrib/static/debian/i2pd.docs" static_debian_docs)
 read_file("${PROJECT_ROOT}/contrib/static/debian/i2pd.manpages" static_debian_manpages)
 read_file("${PROJECT_ROOT}/contrib/static/debian/i2pd.links" static_debian_links)
 read_file("${PROJECT_ROOT}/libi2pd/version.h" version_header)
+read_file("${PROJECT_ROOT}/docs/packaging/SELINUX.md" selinux_policy_doc)
+read_file("${PROJECT_ROOT}/contrib/tunnels.conf" contrib_tunnels)
+read_file("${PROJECT_ROOT}/contrib/tunnels.d/IRC-Ilita.conf" contrib_irc_ilita)
+read_file("${PROJECT_ROOT}/contrib/tunnels.d/IRC-Irc2P.conf" contrib_irc_irc2p)
+read_file("${PROJECT_ROOT}/android/app/src/main/assets/tunnels.conf" android_tunnels)
+read_file("${PROJECT_ROOT}/android/app/src/main/assets/tunnels.d/IRC-Ilita.conf" android_irc_ilita)
+read_file("${PROJECT_ROOT}/android/app/src/main/assets/tunnels.d/IRC-Irc2P.conf" android_irc_irc2p)
 read_file("${PROJECT_ROOT}/debian/changelog" debian_changelog)
 read_file("${PROJECT_ROOT}/debian/control" debian_control)
 read_file("${PROJECT_ROOT}/debian/i2pd.install" debian_i2pd_install)
@@ -263,6 +271,8 @@ foreach(component IN ITEMS
   assert_contains("${static_debian_copyright_bundled}" "${component}"
     "static Debian bundled copyright must list every bundled component")
 endforeach()
+assert_contains("${static_musl_build}" "-DWITH_HARDENING=ON"
+  "static musl build must enable project hardening")
 assert_contains("${static_package}"
   [=[cat "$SRC/debian/copyright" "$PKG/debian/copyright-bundled" >"$PKG/debian/copyright"]=]
   "static package must append the bundled DEP-5 stanza")
@@ -1013,6 +1023,8 @@ assert_contains("${docker_entrypoint}" "umask 077"
   "container entrypoint must keep persisted state private")
 assert_contains("${docker_entrypoint}" "cd \"$DATA_DIR\" || exit 1"
   "container entrypoint must enter the data directory before exec")
+assert_contains("${docker}" "-DWITH_HARDENING=ON"
+  "container build must enable project hardening")
 assert_contains("${docker}" "install -d -m 0700 -o i2pd -g i2pd /home/i2pd/data"
   "container image must create a private i2pd state directory")
 assert_contains("${docker}" "addgroup -S i2pd"
@@ -1122,8 +1134,197 @@ assert_contains("${docker}" "boost-json" "container runtime must install the Boo
 assert_contains("${docker}" "boost-container" "builder must resolve the compiled Boost.Container dependency")
 assert_contains("${docker}" "boost-url" "container runtime must install the Boost.URL library")
 
+# IRC client examples must not share a destination identity across
+# unrelated services or collide on the local listener port. Distributed
+# examples may be active or commented out line by line, so each line
+# allows optional leading whitespace and a comment marker before its
+# section or key/value content. Values are compared exactly because the
+# tunnel parser treats everything after '=' as the value.
+function(validate_irc_example label source section destination port keys out_error)
+  set(error "")
+  set(current_section "")
+  set(found_section FALSE)
+  set(seen_destination FALSE)
+  set(seen_port FALSE)
+  set(seen_keys FALSE)
+  string(REPLACE "\r" "" normalized "${source}")
+  string(REPLACE "\n" ";" lines "${normalized}")
+  foreach(line IN LISTS lines)
+    string(STRIP "${line}" line)
+    if(line STREQUAL "")
+      continue()
+    endif()
+    if(line MATCHES "^#")
+      string(REGEX REPLACE "^#[ \t]*" "" line "${line}")
+      string(STRIP "${line}" line)
+      if(line STREQUAL "")
+        continue()
+      endif()
+    endif()
+    if(line MATCHES "^\\[([^][]+)\\]$")
+      set(current_section "${CMAKE_MATCH_1}")
+      if(current_section STREQUAL section)
+        if(found_section)
+          string(APPEND error "${label} duplicates [${section}]\n")
+        endif()
+        set(found_section TRUE)
+      endif()
+      continue()
+    endif()
+    if(NOT current_section STREQUAL section)
+      continue()
+    endif()
+    if(line MATCHES "^([A-Za-z0-9_.-]+)[ \t]*=[ \t]*(.*)$")
+      set(key "${CMAKE_MATCH_1}")
+      set(value "${CMAKE_MATCH_2}")
+      string(STRIP "${value}" value)
+      if(key STREQUAL "destination")
+        if(seen_destination)
+          string(APPEND error "${label} [${section}] defines destination more than once\n")
+        endif()
+        set(seen_destination TRUE)
+        set(destination_value "${value}")
+      elseif(key STREQUAL "port")
+        if(seen_port)
+          string(APPEND error "${label} [${section}] defines port more than once\n")
+        endif()
+        set(seen_port TRUE)
+        set(port_value "${value}")
+      elseif(key STREQUAL "keys")
+        if(seen_keys)
+          string(APPEND error "${label} [${section}] defines keys more than once\n")
+        endif()
+        set(seen_keys TRUE)
+        set(keys_value "${value}")
+        if(section STREQUAL "IRC-IRC2P" AND "${value}" STREQUAL "irc-keys.dat")
+          string(APPEND error "${label} [${section}] must not reuse the ILITA key file\n")
+        endif()
+      endif()
+    endif()
+  endforeach()
+  if(NOT found_section)
+    string(APPEND error "${label} must contain [${section}]\n")
+  else()
+    if(NOT seen_destination)
+      string(APPEND error "${label} [${section}] missing IRC example setting: destination = ${destination}\n")
+    elseif(NOT destination_value STREQUAL destination)
+      string(APPEND error "${label} [${section}] destination must be ${destination}, found ${destination_value}\n")
+    endif()
+    if(NOT seen_port)
+      string(APPEND error "${label} [${section}] missing IRC example setting: port = ${port}\n")
+    elseif(NOT port_value STREQUAL port)
+      string(APPEND error "${label} [${section}] port must be ${port}, found ${port_value}\n")
+    endif()
+    if(NOT seen_keys)
+      string(APPEND error "${label} [${section}] missing IRC example setting: keys = ${keys}\n")
+    elseif(NOT keys_value STREQUAL keys)
+      string(APPEND error "${label} [${section}] keys must be ${keys}, found ${keys_value}\n")
+    endif()
+  endif()
+  set(${out_error} "${error}" PARENT_SCOPE)
+endfunction()
+
+function(check_irc_example path section destination port keys)
+  file(READ "${path}" source)
+  validate_irc_example("${path}" "${source}" "${section}"
+    "${destination}" "${port}" "${keys}" error)
+  if(NOT error STREQUAL "")
+    message(FATAL_ERROR "${error}")
+  endif()
+endfunction()
+
+# Prepared negative fixtures prove that the commented example format is
+# parsed instead of skipped, and that wrong or reused values fail.
+function(expect_invalid_irc_example label source section destination port keys expected)
+  validate_irc_example("${label}" "${source}" "${section}"
+    "${destination}" "${port}" "${keys}" error)
+  if(error STREQUAL "")
+    message(FATAL_ERROR "IRC example negative fixture was accepted: ${label}")
+  endif()
+  string(FIND "${error}" "${expected}" position)
+  if(position EQUAL -1)
+    message(FATAL_ERROR
+      "IRC example negative fixture failed for the wrong reason: ${label}: ${error}")
+  endif()
+endfunction()
+
+validate_irc_example("indented commented fixture"
+[=[
+  # [IRC-ILITA]
+  # destination = irc.ilita.i2p
+  # port = 6668
+  # keys = irc-keys.dat
+]=]
+  "IRC-ILITA" "irc.ilita.i2p" "6668" "irc-keys.dat" fixture_error)
+if(NOT fixture_error STREQUAL "")
+  message(FATAL_ERROR
+    "Valid indented commented IRC fixture was rejected: ${fixture_error}")
+endif()
+expect_invalid_irc_example("comment-only example"
+[=[
+# No tunnel section remains.
+]=]
+  "IRC-ILITA" "irc.ilita.i2p" "6668" "irc-keys.dat"
+  "must contain [IRC-ILITA]")
+expect_invalid_irc_example("wrong destination example"
+[=[
+[IRC-ILITA]
+destination = irc.ilita.i2p.example
+port = 6668
+keys = irc-keys.dat
+]=]
+  "IRC-ILITA" "irc.ilita.i2p" "6668" "irc-keys.dat"
+  "destination must be irc.ilita.i2p")
+expect_invalid_irc_example("wrong port example"
+[=[
+#[IRC-ILITA]
+#destination = irc.ilita.i2p
+#port = 6667
+#keys = irc-keys.dat
+]=]
+  "IRC-ILITA" "irc.ilita.i2p" "6668" "irc-keys.dat"
+  "port must be 6668")
+expect_invalid_irc_example("reused key example"
+[=[
+#[IRC-IRC2P]
+#destination = irc.postman.i2p
+#port = 6669
+#keys = irc-keys.dat
+]=]
+  "IRC-IRC2P" "irc.postman.i2p" "6669" "irc-irc2p-keys.dat"
+  "must not reuse the ILITA key file")
+expect_invalid_irc_example("wrong section example"
+[=[
+[IRC-OTHER]
+destination = irc.ilita.i2p
+port = 6668
+keys = irc-keys.dat
+]=]
+  "IRC-ILITA" "irc.ilita.i2p" "6668" "irc-keys.dat"
+  "must contain [IRC-ILITA]")
+foreach(example IN ITEMS
+    "${PROJECT_ROOT}/contrib/tunnels.conf"
+    "${PROJECT_ROOT}/android/app/src/main/assets/tunnels.conf")
+  check_irc_example("${example}" "IRC-ILITA" "irc.ilita.i2p" "6668" "irc-keys.dat")
+  check_irc_example("${example}" "IRC-IRC2P" "irc.postman.i2p" "6669" "irc-irc2p-keys.dat")
+endforeach()
+foreach(example IN ITEMS
+    "${PROJECT_ROOT}/contrib/tunnels.d/IRC-Ilita.conf"
+    "${PROJECT_ROOT}/android/app/src/main/assets/tunnels.d/IRC-Ilita.conf")
+  check_irc_example("${example}" "IRC-ILITA" "irc.ilita.i2p" "6668" "irc-keys.dat")
+endforeach()
+foreach(example IN ITEMS
+    "${PROJECT_ROOT}/contrib/tunnels.d/IRC-Irc2P.conf"
+    "${PROJECT_ROOT}/android/app/src/main/assets/tunnels.d/IRC-Irc2P.conf")
+  check_irc_example("${example}" "IRC-IRC2P" "irc.postman.i2p" "6669" "irc-irc2p-keys.dat")
+endforeach()
+
 include("${PROJECT_ROOT}/build/cmake_modules/Version.cmake")
 set_version("${PROJECT_ROOT}/libi2pd/version.h" _version)
+assert_contains("${selinux_policy_doc}" "i2pd-selinux-${_version}-1.fc44.noarch.rpm"
+  "SELinux guide RPM example must match the current candidate version")
+assert_absent("${selinux_policy_doc}" "i2pd-selinux-4.1.0-1.fc44.noarch.rpm"
+  "SELinux guide must not reference the obsolete 4.1.0 subpackage name")
 
 read_file("${PROJECT_ROOT}/android/app/build.gradle" android_product)
 assert_contains("${android_product}" "versionName \"${_version}\"" "Android product version")
@@ -1306,6 +1507,8 @@ assert_contains("${homebrew_formula}" "livecheck do"
   "Homebrew formula must configure livecheck")
 assert_contains("${homebrew_formula}" "deny_network_access!"
   "Homebrew formula must deny network access during build")
+assert_contains("${homebrew_formula}" "-DWITH_HARDENING=ON"
+  "Homebrew formula must enable project hardening")
 assert_contains("${homebrew_formula}" "post_install_steps do"
   "Homebrew formula must use declarative post-install steps")
 assert_absent("${homebrew_formula}" "def post_install"
@@ -1420,26 +1623,46 @@ read_file("${PROJECT_ROOT}/contrib/nix/openi2pd.nix" nix_package)
 read_file("${PROJECT_ROOT}/contrib/nix/nixos-module.nix" nix_module)
 read_file("${PROJECT_ROOT}/contrib/guix/openi2pd.scm" guix_package)
 read_file("${PROJECT_ROOT}/contrib/guix/openi2pd-service.scm" guix_service)
+assert_contains("${guix_package}" "-DWITH_HARDENING=ON"
+  "Guix package must enable project hardening")
 foreach(package IN ITEMS "${nix_package}" "${guix_package}")
   foreach(setting IN ITEMS I2PD_BUILD_MAIL I2PD_BUILD_IRC I2PD_WITH_OTR
-      CMAKE_EXPORT_COMPILE_COMMANDS compile_commands.json I2PD_HAVE_OTR=1
+      I2PD_WITH_OPENPGP CMAKE_EXPORT_COMPILE_COMMANDS compile_commands.json
+      I2PD_HAVE_OTR=1 I2PD_HAVE_OPENPGP=1 I2PD_HAVE_GPGME_IMPORT=1
       I2PD_APPLICATIONS_REQUIRED=ON I2PD_SERVICE_MANAGER=none
       I2PD_INSTALL_CONFIG=OFF BUILD_TESTING=OFF [=[".git" ".agents" "AGENTS.md"]=])
     assert_contains("${package}" "${setting}" "local package selection")
   endforeach()
 endforeach()
-foreach(token IN ITEMS "withMail ? false" "withIrc ? false" "withOtr ? false"
+foreach(token IN ITEMS "withMail ? false" "withOpenpgp ? false"
+    "withIrc ? false" "withOtr ? false"
+    "withOpenpgp requires withMail"
+    "withOpenpgp requires pkg-config, gpgme and gnupg"
+    [=[(lib.cmakeBool "I2PD_WITH_OPENPGP" withOpenpgp)]=]
+    [=[(lib.cmakeBool "CMAKE_EXPORT_COMPILE_COMMANDS" (withIrc || withOpenpgp))]=]
     [=[test "$providerStatus" = ${if withOtr then "0" else "1"}]=]
-    "!withOtr || withIrc" "lib.optional withOtr pkg-config"
-    "lib.optionals withOtr [ libotr libgcrypt ]")
+    "!withOtr || withIrc" "lib.optional (withOtr || withOpenpgp) pkg-config"
+    "lib.optionals withOtr [ libotr libgcrypt ]"
+    "lib.optionals withOpenpgp [ gpgme gnupg ]"
+    [=[grep -Fq 'I2PD_HAVE_OPENPGP=1' compile_commands.json || providerStatus=$?]=]
+    [=[grep -Fq 'I2PD_HAVE_GPGME_IMPORT=1' compile_commands.json || importStatus=$?]=]
+    [=[test "$importStatus" = 0]=])
   assert_contains("${nix_package}" "${token}" "Nix client dependencies")
 endforeach()
-foreach(token IN ITEMS "(mail? #f)" "(irc? #f)" "(otr? #f)"
+foreach(token IN ITEMS "(mail? #f)" "(openpgp? #f)" "(irc? #f)" "(otr? #f)"
     [=[(equal? (status:exit-val status) (if #$otr? 0 1))]=]
-    "(and otr? (not irc?))" "(if otr? (list (specification->package \"pkg-config\"))"
-    "(if otr? (map specification->package '(\"libotr\" \"libgcrypt\"))")
+    "(and openpgp? (not mail?))" [=[(error "OpenPGP requires the mail client")]=]
+    "(and otr? (not irc?))" "(if (or otr? openpgp?)"
+    "(if otr? (map specification->package '(\"libotr\" \"libgcrypt\"))"
+    [=[#$(if openpgp? "-DI2PD_WITH_OPENPGP=ON" "-DI2PD_WITH_OPENPGP=OFF")]=]
+    [=[#$(if (or irc? openpgp?) "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"]=]
+    "(if openpgp? (list gpgme-2 gnupg) '())"
+    "(gnu packages gnupg)"
+    "Unexpected OpenPGP provider selection")
   assert_contains("${guix_package}" "${token}" "Guix client dependencies")
 endforeach()
+assert_absent("${guix_package}" "(specification->package \"gpgme\")"
+  "Guix OpenPGP must select gpgme-2 instead of the 1.x gpgme alias")
 assert_contains("${nix_module}" [=[ExecReload = "${pkgs.coreutils}/bin/kill -HUP $MAINPID";]=]
   "NixOS service reload must use a store executable")
 foreach(token IN ITEMS [=[#$(file-append package "/share/i2pd/certificates")]=]

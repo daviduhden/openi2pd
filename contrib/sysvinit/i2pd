@@ -170,7 +170,20 @@ prepare_directory() {
 	done
 	[ -n "$1" ] || return 1
 	[ ! -L "$1" ] || return 1
-	[ ! -d "$1" ] || return 0
+	# Reuse an existing directory only when it is already private and owned
+	# by the service account; never repair or chmod operator paths.
+	if [ -d "$1" ]; then
+		_dir_uid=$(stat -c '%u' -- "$1" 2>/dev/null) || return 1
+		_dir_gid=$(stat -c '%g' -- "$1" 2>/dev/null) || return 1
+		_dir_mode=$(stat -c '%a' -- "$1" 2>/dev/null) || return 1
+		[ "$_dir_uid" = "$(id -u "$I2PD_USER" 2>/dev/null)" ] || return 1
+		[ "$_dir_gid" = "$(id -g "$I2PD_GROUP" 2>/dev/null)" ] || return 1
+		case "$_dir_mode" in
+		700|0700) ;;
+		*) return 1 ;;
+		esac
+		return 0
+	fi
 	install -d -m 0700 -o "$I2PD_USER" -g "$I2PD_GROUP" "$1"
 }
 

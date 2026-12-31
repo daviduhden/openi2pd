@@ -30,6 +30,7 @@ apk add --no-cache build-base cmake ninja perl linux-headers \
 
 cmake -S build -B build-output -G Ninja \
 	-DCMAKE_BUILD_TYPE=Release \
+	-DWITH_HARDENING=ON \
 	-DWITH_STATIC=ON \
 	-DWITH_UPNP=ON \
 	-DWITH_LIBRARY=OFF \

@@ -152,7 +152,7 @@ installed explicitly from the locally built RPM set described in
 [Fedora RPM packages](FEDORA.md):
 
 ```sh
-sudo dnf install ./i2pd-selinux-4.1.0-1.fc44.noarch.rpm
+sudo dnf install ./i2pd-selinux-4.3.0-1.fc44.noarch.rpm
 ```
 
 Containers and minimal images that do not provide the SELinux policy base
@@ -334,5 +334,5 @@ writes by default. It does not establish global privilege separation, does not
 protect a system with SELinux disabled, and does not replace host firewall,
 systemd hardening or the application's own IPC authentication. See the
 [4.1.0 readiness register](../release/4.1.0-readiness.md) for validated
-4.1.0 evidence and the [build regression guide](../BUILD-REGRESSIONS.md)
+4.1.0 evidence and the [build regression guide](../testing.md)
 for the limits of source review.

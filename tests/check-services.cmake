@@ -357,6 +357,15 @@ foreach(required IN ITEMS
     "umask 0077"
     [=[while [ "${1%/}" != "$1" ]]=]
     [=[[ ! -L "$1" ] || return 1]=]
+    [=[if [ -d "$1" ]; then]=]
+    [=[_dir_uid=$(stat -c '%u' -- "$1" 2>/dev/null) || return 1]=]
+    [=[_dir_gid=$(stat -c '%g' -- "$1" 2>/dev/null) || return 1]=]
+    [=[_dir_mode=$(stat -c '%a' -- "$1" 2>/dev/null) || return 1]=]
+    [=[[ "$_dir_uid" = "$(id -u "$I2PD_USER" 2>/dev/null)" ] || return 1]=]
+    [=[[ "$_dir_gid" = "$(id -g "$I2PD_GROUP" 2>/dev/null)" ] || return 1]=]
+    [=[case "$_dir_mode" in]=]
+    "700|0700)"
+    [=[*) return 1 ;;]=]
     [=[prepare_directory "$_log_dir" || return 1]=]
     [=[--log=file --logfile="$I2PD_LOGFILE"]=]
     "ulimit -n"
@@ -379,6 +388,8 @@ foreach(required IN ITEMS
 endforeach()
 forbid_text("${sysvinit_text}" "Only root or \$I2PD_USER can start"
   "sysvinit script must reject non-root control explicitly")
+forbid_text("${sysvinit_text}" [=[[ ! -d "$1" ] || return 0]=]
+  "sysvinit must validate an existing private directory instead of trusting it")
 foreach(token IN ITEMS "install_owned_file" "install -m 0600" [=[/dev/null "$I2PD_LOGFILE"]=])
   forbid_text("${sysvinit_text}" "${token}"
     "the daemon must open its own log after the SysV privilege drop")
@@ -828,17 +839,38 @@ foreach(required IN ITEMS
     "KillSignal = \"SIGINT\";"
     "KillMode = \"mixed\";"
     "TimeoutStopSec = 660;"
+    "SendSIGKILL = true;"
+    "SuccessExitStatus = [ 75 ];"
+    "RestartForceExitStatus = [ 75 ];"
     "Restart = \"on-failure\";"
+    "RestartSec = 5;"
+    "startLimitIntervalSec = 300;"
+    "startLimitBurst = 5;"
+    "environment.OPENI2PD_RESTART = \"systemd-v1\";"
     "LimitNOFILE = 8192;"
     "NoNewPrivileges = true;"
+    "ProtectKernelLogs = true;"
+    "MemoryDenyWriteExecute = true;"
+    "RestrictAddressFamilies = [ \"AF_UNIX\" \"AF_INET\" \"AF_INET6\" \"AF_NETLINK\" ];"
     "ProtectSystem = \"strict\";"
+    "ProtectControlGroups = true;"
+    "ProtectKernelModules = true;"
+    "ProtectKernelTunables = true;"
+    "ProtectClock = true;"
+    "ProtectHostname = true;"
+    "RestrictNamespaces = true;"
+    "RestrictRealtime = true;"
+    "RestrictSUIDSGID = true;"
+    "LockPersonality = true;"
+    "SystemCallArchitectures = \"native\";"
+    "CapabilityBoundingSet = \"\";"
     "ReadWritePaths = [ \"/var/lib/i2pd\" \"/run/i2pd\" ];"
     "SyslogIdentifier = \"open-i2pd\";")
   require_text("${nix_module_text}" "${required}" "NixOS module")
 endforeach()
 foreach(forbidden IN ITEMS
     "--daemon" "sd_notify" "NOTIFY_SOCKET" "Type = \"notify\""
-    "READY=1" "systemctl enable" "PrivateDevices = true")
+    "READY=1" "systemctl enable" "PrivateDevices = true" "SystemCallFilter")
   forbid_text("${nix_module_text}" "${forbidden}" "NixOS module")
 endforeach()
 
