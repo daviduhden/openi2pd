@@ -75,7 +75,17 @@ route trust, privacy and handling an uncertain SMTP outcome.
   [RFC 2046](https://www.rfc-editor.org/rfc/rfc2046.html) delimiters.
   Encapsulated messages remain opaque. A single
   [RFC 2231](https://www.rfc-editor.org/rfc/rfc2231.html) extended filename
-  is supported. Split filename continuations are rejected.
+  and contiguous numbered continuations (for example `filename*0*` and
+  `filename*1*`) are supported for attachment labels. Continuations must
+  start at 0, be contiguous and not mix encoded and literal parts, and a
+  single and continued form cannot coexist. A filename continuation remains
+  a display label and never supplies a path.
+- Native message ownership cleanses owned metadata, body, attachment labels
+  and bytes, and the protected MIME wire image when moving or discarding a
+  message. This is in-memory hygiene; it does not erase saved drafts,
+  exported files, terminal scrollback or copies already sent. POSIX staging
+  cleanup of a private single-link `0600` `.openi2pd-mail.part` file and the
+  Windows manual-removal rule remain as described under local drafts.
 - A POP3 server that reports approximate octet counts, adds text after
   numeric fields, or repeats a UIDL for identical messages can fail the
   native checks. A server without UIDL cannot support a verified selection

@@ -670,7 +670,7 @@ class Console
 			});
 		auto parsed = Message::Parse (opened->value.entity, Message::Context::ProtectedEntity);
 		Require (parsed.has_value (), Reason::Protection);
-		const auto clear = i2p::modern::ScopeExit ([&] { parsed->ClearContent (); });
+		const auto clear = i2p::modern::ScopeExit ([&] { parsed->Wipe (); });
 		const auto signature = std::move (opened->value.signature);
 		opened.reset ();
 		const auto status = signature.fingerprint.empty () ? tr ("Decrypted · unsigned")

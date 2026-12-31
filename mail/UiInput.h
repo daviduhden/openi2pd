@@ -108,7 +108,9 @@ struct Options
 			return !first.empty () && !second.empty () && i2p::app::PathsOverlap (first, second);
 		};
 		if (overlap (options.openpgp, options.directory) || overlap (options.openpgp, options.drafts)
-			|| overlap (options.drafts, options.directory)) return { };
+			|| overlap (options.drafts, options.directory)
+			|| overlap (options.socket, options.directory) || overlap (options.socket, options.drafts)
+			|| overlap (options.socket, options.openpgp)) return { };
 		if (!options.imapFolder.empty () && options.imap.empty ()) return { };
 		return options;
 	}

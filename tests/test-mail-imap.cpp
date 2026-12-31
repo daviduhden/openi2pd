@@ -76,7 +76,7 @@ void Routes ()
 	const std::string maximumFolder (256, 'a');
 	assert (parse ({ "--imap", "inbox.i2p", "--imap-folder", std::string_view (maximumFolder) }));
 	for (const auto * bad : { "", " ", " Sent", "Sent ", "A*B", "A%B", "A\nB", "A\rB",
-			"A\tB", "A\x7f" "B", "--lang" })
+			"A\tB", "A\x7f" "B", "A\xe2\x81\xa5", "\xcc\x81" "Archive", "--lang" })
 		assert (!parse ({ "--imap", "inbox.i2p", "--imap-folder", bad }));
 	const std::string nulFolder ("A\0B", 3);
 	const std::string invalidUtf8 ("\xC0\xAF", 2);
@@ -496,6 +496,12 @@ void Mailboxes ()
 	assert (!imap::EncodeMailbox ("A*B"));
 	assert (!imap::EncodeMailbox ("A\nB"));
 	assert (imap::QuoteMailbox ("A \"B\" \\ C") == "\"A \\\"B\\\" \\\\ C\"");
+	assert (Refused ([&] { (void)imap::QuoteMailbox ("A\xc2\x80" "B"); }, Reason::InvalidInput));
+	assert (Refused ([&] { (void)imap::QuoteMailbox ("A\xe2\x80\xae" "B"); }, Reason::InvalidInput));
+	assert (!imap::SafeMailboxName ("Archive\xe2\x81\xa5"));
+	assert (!imap::SafeMailboxName ("\xcc\x81" "Archive"));
+	assert (Refused ([&] { (void)imap::QuoteMailbox ("Archive\xe2\x81\xa5"); }, Reason::InvalidInput));
+	assert (Refused ([&] { (void)imap::QuoteMailbox ("\xcc\x81" "Archive"); }, Reason::InvalidInput));
 
 	// A custom folder keeps read-only EXAMINE and the bounded inventory.
 	{
@@ -679,6 +685,18 @@ void MessageExchange ()
 	const auto maximum = lastHeader + std::string (MaxMessage - lastHeader.size (), 'x');
 	Wire large (Single (maximum.size ()) + Data (1, 9, maximum, false, false) + "5 OK done\r\n" + Logout (6));
 	assert (ReadImap (large, "u", "x", 1).second.body.size () == maximum.size () - lastHeader.size ());
+	Wire empty (Single (0) + Data (1, 9, "", false, true) + "5 OK done\r\n" + Logout (6));
+	const auto blank = ReadImap (empty, "u", "x", 0);
+	assert (blank.first == 1 && blank.second.body.empty ());
+	assert (empty.reads == 1 && empty.logouts == 1);
+	Wire zeroInventory (Single (0) + Logout (5));
+	const auto zeroList = ScanImap (zeroInventory, "u", "x", false, nullptr);
+	const auto zeroSelected = zeroList.Select (0);
+	assert (zeroSelected.row.size == 0 && zeroSelected.row.uid == "9");
+	Wire zeroOpen (Single (0) + Data (1, 9, "", false, true) + "5 OK done\r\n" + Logout (6));
+	const auto zeroOpened = OpenImap (zeroOpen, "u", "x", zeroSelected);
+	assert (zeroOpened.first == 1 && zeroOpened.second.body.empty ());
+	assert (zeroOpen.reads == 1 && zeroOpen.logouts == 1);
 }
 }
 

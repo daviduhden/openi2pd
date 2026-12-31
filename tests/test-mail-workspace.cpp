@@ -71,6 +71,17 @@ void OptionsAndFiles ()
 	assert (!Parse ({ "--attachments", "/files", "--drafts", "/files" }));
 	assert (!Parse ({ "--attachments", "/files", "--drafts", "/files/drafts" }));
 	assert (!Parse ({ "--drafts", "/files", "--attachments", "/files/attachments" }));
+	const auto socketOverlap = [&] (std::string_view directory)
+	{
+		assert (!Parse ({ "--socket", "/private/files/socket", directory, "/private/files" }));
+		assert (!Parse ({ directory, "/private/files", "--socket", "/private/files/socket" }));
+		assert (!Parse ({ "--socket", "/private/files", directory, "/private/files/socket" }));
+	};
+	socketOverlap ("--attachments");
+	socketOverlap ("--drafts");
+#if defined(I2PD_HAVE_OPENPGP)
+	socketOverlap ("--openpgp");
+#endif
 	assert (!Parse ({ "--drafts", "/one", "--drafts", "/two" }));
 	assert (!Parse ({ "--drafts", "relative" }));
 	assert (!Parse ({ "--drafts" }));
@@ -955,6 +966,30 @@ void Selections ()
 	auto metadata = ScanReplies ("one", false);
 	const auto basic = Scan (metadata, "a", "x", false, &previous);
 	assert (metadata.replies.empty () && !metadata.headers && !basic.list.messages[0].hasHeaders);
+
+	// A zero-octet message keeps its UIDL and can be selected and
+	// opened through the same verified POP3 path.
+	Inbox empty;
+	empty.generation = "one";
+	empty.list.account = "a";
+	empty.list.capabilities.uidl = true;
+	empty.list.messages.resize (1);
+	empty.list.messages[0].number = 1;
+	empty.list.messages[0].size = 0;
+	empty.list.messages[0].uid = "empty";
+	empty.list.messages[0].account = "a";
+	const auto emptySelected = empty.Select (0);
+	assert (emptySelected.row.size == 0 && emptySelected.row.uid == "empty");
+	assert (empty.SelectHeaders (0).rows.size () == 1);
+	Maildrop emptyBox ("a");
+	emptyBox.inbox = empty;
+	const auto emptyIndex = emptyBox.NumberedIndex (1, Service::POP3);
+	assert (emptyIndex && !*emptyIndex);
+	Channel emptyChannel { "one", { "+OK", "+OK", "UIDL", ".", "+OK", "+OK", "+OK 1 0",
+		"+OK 1 empty", "+OK 1 0", "+OK", ".", "+OK" } };
+	const auto emptyMessage = Open (emptyChannel, "a", "x", emptyBox.inbox->Select (*emptyIndex));
+	assert (emptyMessage.first == 1 && emptyMessage.second.body.empty ());
+	assert (emptyChannel.reads == 1 && emptyChannel.replies.empty ());
 
 	Maildrop box ("a");
 	assert (!box.NumberedIndex (1, Service::POP3));

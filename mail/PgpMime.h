@@ -121,7 +121,7 @@ namespace mime
 		if (!detached) CheckLines (entity, !signature.fingerprint.empty ());
 		auto parsed = Message::Parse (entity, Message::Context::ProtectedEntity);
 		Check (parsed.has_value ());
-		parsed->ClearContent ();
+		parsed->Wipe ();
 	}
 
 	// A provider error has no SMTP status or printable diagnostics.

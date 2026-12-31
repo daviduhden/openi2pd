@@ -203,9 +203,15 @@ namespace detail
 
 	/// Split validated UTF-8 before encoding. The field name and
 	/// each word together fit the RFC 2047 line and word limits.
+	/// An empty subject remains a valid empty Subject field.
 	inline void AppendSubject (std::string & result, std::string_view subject)
 	{
 		result += "Subject:";
+		if (subject.empty ())
+		{
+			result += "\r\n";
+			return;
+		}
 		while (!subject.empty ())
 		{
 			auto count = std::min<size_t> (39, subject.size ());
@@ -249,7 +255,9 @@ namespace detail
 		Require (outgoing.subject.size () <= MaxSubject && outgoing.body.size () <= MaxBody
 				&& outgoing.attachments.size () <= MaxEnclosures,
 			Reason::TooLarge);
-		Require (Account (name) && !outgoing.subject.empty () && !outgoing.body.empty ()
+		// An empty subject or body remains a valid RFC 5322/MIME
+		// message; only the recipient envelope is required.
+		Require (Account (name)
 				&& Display (outgoing.subject, false) == outgoing.subject && Display (outgoing.body, true) == outgoing.body,
 			Reason::InvalidInput);
 		Submission result;
@@ -274,6 +282,10 @@ namespace detail
 		}
 		data += "Content-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n";
 		AppendText (data, outgoing.body);
+		// Inside multipart/mixed, an empty body still needs its own
+		// CRLF before the next delimiter so the header separator is
+		// preserved after the delimiter's CRLF is removed.
+		if (outgoing.body.empty () && !outgoing.attachments.empty ()) data += "\r\n";
 		size_t remaining = MaxOutgoingBytes;
 		for (const auto & item : outgoing.attachments)
 		{

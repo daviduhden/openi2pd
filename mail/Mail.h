@@ -549,12 +549,13 @@ std::pair<unsigned, Message> Read (Channel & channel, std::string_view name, std
 
 /// Revalidate a borrowed selection on a fresh trusted channel.
 /// A missing UIDL must never fall back to the numeric overload.
+/// Zero is a valid size for an empty message.
 template <class Channel>
 std::pair<unsigned, Message> Read (
 	Channel & channel, std::string_view name, std::string_view password, const Summary & selected)
 {
 	Require (selected.account == name && CanonicalUidl (selected.uid) && selected.number
-			&& selected.number <= MaxMessages && selected.size,
+			&& selected.number <= MaxMessages,
 		Reason::Stale);
 	Require (selected.size <= MaxMessage, Reason::TooLarge);
 	Pop3Session<Channel> session (channel);

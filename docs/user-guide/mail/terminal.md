@@ -220,8 +220,8 @@ draft limits, start a new message with **w**.
 ## Write and review
 
 1. Press **w**. Enter comma-separated accounts with or without
-   `@mail.i2p`. Add a subject and enter the body one line at a time.
-   Enter a single dot on its own line to finish.
+   `@mail.i2p`. Add an optional subject and enter the body one line at a
+   time; either may be empty. Enter a single dot on its own line to finish.
 2. Select To, Cc, Bcc, Subject or the message body and press **Enter**
    to edit. In the body, **i** inserts above the selected line, **a**
    appends, **Enter** edits one line and **x** removes it. To include a
@@ -243,7 +243,8 @@ draft limits, start a new message with **w**.
 The limits are 32 recipients across all fields, 512 UTF-8 bytes for
 the subject, 4,096 bytes per edited line and 16 KiB for the body
 including line breaks. Repeated recipients and external domains are
-rejected. At least one recipient, a subject and a body are required.
+rejected. At least one recipient is required; the subject and body may
+be empty.
 
 ## Save and reopen a draft
 
@@ -364,7 +365,11 @@ rejected entry, press Delete to reset the field or cancel it.
 
 **Esc** during a transaction requests cancellation. A network operation
 has a 45-second deadline. A file operation can wait for the local
-filesystem. Canceling cannot recall mail that has already been accepted.
+filesystem. Moving or discarding a message clears its owned metadata,
+body, attachment labels and bytes and protected MIME bytes from native
+storage; this does not erase saved draft files, exported attachments,
+terminal scrollback or copies already sent. Canceling cannot recall mail
+that has already been accepted.
 If delivery is unknown, the draft shows **!** and stays locked. Check
 independently before pressing **s** to review and unlock it. Sending
 again requires a separate review and password. The client never retries

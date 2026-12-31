@@ -105,7 +105,8 @@ std::pair<unsigned, Message> OpenImap (Channel & channel, std::string_view name,
 	const std::span<const Summary> row (&selected.row, 1);
 	const auto generation = ImapGeneration (channel.Generation (), mailbox);
 	CheckImapSelection (name, generation, selected.generation, selected.uidValidity, row);
-	Require (selected.row.size && selected.row.size <= MaxMessage, Reason::TooLarge);
+	// Zero is a valid empty-message size.
+	Require (selected.row.size <= MaxMessage, Reason::TooLarge);
 	imap::Session<Channel> session (channel);
 	const auto & list = session.Inspect (name, password, selected.uidValidity, mailbox);
 	auto message = session.Retrieve (MatchImapSelection (list, row));

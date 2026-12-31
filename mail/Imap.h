@@ -73,16 +73,27 @@ inline bool IsInboxMailbox (std::string_view name)
 	return true;
 }
 
+/// Shared display-safe predicate: prompt-safe UTF-8 with no U+2065
+/// replacement marker and no leading zero-width combining/format
+/// unit. Mirrors Mime Display and StoreDrafts Visible.
+inline bool DisplaySafe (std::string_view value)
+{
+	namespace text = i2p::tui::terminal::text;
+	return text::IsPromptText (value) && value.find ("\u2065") == value.npos
+		&& (value.empty () || text::DisplayUnit (value, 0).width != 0);
+}
+
 /// A folder operand is printable display-safe UTF-8 without list
 /// wildcards or ambiguous outer spaces. Quotes and backslashes are
 /// allowed and escaped by the command serializer; controls, invalid
-/// UTF-8 and bidirectional overrides are rejected.
+/// UTF-8, U+2065, leading zero-width units and bidirectional overrides
+/// are rejected.
 inline bool SafeMailboxName (std::string_view name)
 {
 	if (name.empty () || name.size () > MaxMailboxName) return false;
 	if (name.front () == ' ' || name.back () == ' ') return false;
 	if (name.find_first_of ("*%") != name.npos) return false;
-	return i2p::tui::terminal::text::IsPromptText (name);
+	return DisplaySafe (name);
 }
 
 /// Canonical client-side mailbox identity. Empty selects the special
@@ -169,9 +180,8 @@ inline std::optional<std::string> EncodeMailbox (std::string_view name)
 /// string. Only quote and backslash need escaping; no literal is used.
 inline std::string QuoteMailbox (std::string_view mailbox)
 {
-	namespace text = i2p::tui::terminal::text;
 	Require (!mailbox.empty () && mailbox.size () <= MaxMailboxWire
-		&& text::IsValidUtf8 (mailbox), Reason::InvalidInput);
+		&& DisplaySafe (mailbox), Reason::InvalidInput);
 	std::string result;
 	result.reserve (mailbox.size () + 2);
 	result.push_back ('"');

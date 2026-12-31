@@ -153,7 +153,8 @@ struct Inbox
 		Require (index < list.messages.size (), Reason::Stale);
 		const auto & item = list.messages[index];
 		Require (Stable () && CanonicalUidl (item.uid), Reason::Unsupported);
-		Require (item.account == list.account && item.number == index + 1 && item.size, Reason::Stale);
+		Require (item.account == list.account && item.number == index + 1, Reason::Stale);
+		// Zero is a valid empty-message size.
 		Require (item.size <= MaxMessage, Reason::TooLarge);
 		return { item, generation, uidValidity };
 	}
@@ -340,6 +341,40 @@ inline void EditLine (std::string & body, size_t offset, bool replace, std::stri
 	body.replace (offset, count, std::string (line) + '\n');
 }
 
+/// Remove sensitive strings before releasing their storage.
+inline void WipeString (std::string & value) noexcept
+{
+	if (!value.empty ()) OPENSSL_cleanse (value.data (), value.size ());
+	value.clear ();
+}
+
+inline void WipeHeaders (Headers & headers) noexcept
+{
+	WipeString (headers.date);
+	WipeString (headers.from);
+	WipeString (headers.to);
+	WipeString (headers.cc);
+	WipeString (headers.replyTo);
+	WipeString (headers.messageId);
+	WipeString (headers.subject);
+	WipeString (headers.contentType);
+}
+
+inline void WipeOutgoing (Outgoing & item) noexcept
+{
+	WipeString (item.to);
+	WipeString (item.cc);
+	WipeString (item.bcc);
+	WipeString (item.subject);
+	WipeString (item.body);
+	for (auto & file : item.attachments)
+	{
+		WipeString (file.filename);
+		WipeString (file.data);
+	}
+	item.attachments.clear ();
+}
+
 /// Construct a sensitive result in its final storage. Workers hand
 /// off the owner by unique_ptr, so a canceled or abandoned job also
 /// erases its result before freeing it.
@@ -357,7 +392,8 @@ template <class Value> struct MailContent final
 private:
 	static void Erase (Enclosure & file) noexcept
 	{
-		OPENSSL_cleanse (file.data.data (), file.data.size ());
+		WipeString (file.filename);
+		WipeString (file.data);
 	}
 
 	static void Erase (pgp::Opened & opened) noexcept
@@ -367,7 +403,7 @@ private:
 
 	static void Erase (std::pair<unsigned, Message> & received) noexcept
 	{
-		received.second.ClearContent ();
+		received.second.Wipe ();
 	}
 
 	static void Erase (detail::Submission & wire) noexcept
@@ -443,40 +479,6 @@ private:
 		}
 	}
 };
-
-/// Remove sensitive workspace strings before releasing their storage.
-inline void WipeString (std::string & value) noexcept
-{
-	if (!value.empty ()) OPENSSL_cleanse (value.data (), value.size ());
-	value.clear ();
-}
-
-inline void WipeHeaders (Headers & headers) noexcept
-{
-	WipeString (headers.date);
-	WipeString (headers.from);
-	WipeString (headers.to);
-	WipeString (headers.cc);
-	WipeString (headers.replyTo);
-	WipeString (headers.messageId);
-	WipeString (headers.subject);
-	WipeString (headers.contentType);
-}
-
-inline void WipeOutgoing (Outgoing & item) noexcept
-{
-	WipeString (item.to);
-	WipeString (item.cc);
-	WipeString (item.bcc);
-	WipeString (item.subject);
-	WipeString (item.body);
-	for (auto & file : item.attachments)
-	{
-		WipeString (file.filename);
-		WipeString (file.data);
-	}
-	item.attachments.clear ();
-}
 
 /// The UI owns each account. No login password is part of this model.
 /// Keep sent copies local and omit blind addresses from that folder.

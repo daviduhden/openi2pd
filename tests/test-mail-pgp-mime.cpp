@@ -268,6 +268,32 @@ void RoundTrip ()
 	}
 }
 
+void EmptyFields ()
+{
+	Outgoing blank;
+	blank.to = "To";
+	const auto plain = detail::Prepare ("Writer", blank);
+	assert (plain.data.find ("\r\nSubject:\r\nMIME-Version: 1.0\r\n") != plain.data.npos);
+	const auto entity = plain.data.substr (plain.entityOffset);
+	for (const auto mode : { Mode::Sign, Mode::Encrypt, Mode::SignEncrypt })
+	{
+		Fake fake;
+		Plan plan;
+		plan.mode = mode;
+		if (Signs (mode)) plan.signer = Author;
+		else fake.signature = { };
+		if (Encrypts (mode)) plan.recipients = { { "To", std::string (40, 'B') } };
+		auto submission = Protect (fake, "Writer", blank, plan);
+		assert (fake.entity == entity);
+		auto message = Message::Parse (submission.data);
+		assert (message && message->subject.empty ());
+		const auto opened = Open (fake, message->protectedMime);
+		assert (opened.entity == entity);
+		const auto parsed = Message::Parse (opened.entity);
+		assert (parsed && parsed->body.empty () && parsed->subject.empty ());
+	}
+}
+
 void PlanFailures ()
 {
 	Fake fake;
@@ -508,6 +534,7 @@ int main ()
 	ImportAccounting ();
 	CanonicalText ();
 	RoundTrip ();
+	EmptyFields ();
 	PlanFailures ();
 	SignedInput ();
 	EncryptedInput ();

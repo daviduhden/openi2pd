@@ -104,6 +104,41 @@ namespace detail
 		return data;
 	}
 
+	/// Clear a sensitive string before releasing its storage.
+	inline void WipeString (std::string & value) noexcept
+	{
+		if (!value.empty ()) OPENSSL_cleanse (value.data (), value.size ());
+		value.clear ();
+	}
+
+	inline void WipeHeaders (Headers & headers) noexcept
+	{
+		WipeString (headers.date);
+		WipeString (headers.from);
+		WipeString (headers.to);
+		WipeString (headers.cc);
+		WipeString (headers.replyTo);
+		WipeString (headers.messageId);
+		WipeString (headers.subject);
+		WipeString (headers.contentType);
+	}
+
+	inline void WipeReply (ReplyAddresses & reply) noexcept
+	{
+		WipeString (reply.author);
+		for (auto & address : reply.visible) WipeString (address);
+		reply.visible.clear ();
+		reply.complete = true;
+	}
+
+	inline void WipeAttachment (Attachment & file) noexcept
+	{
+		WipeString (file.filename);
+		WipeString (file.contentType);
+		WipeString (file.data);
+		file.size = 0;
+	}
+
 	// RFC 2047 section 5 forbids encoded words in an addr-spec.
 	// Accept a bare or bracketed mailbox and SusiMail's default
 	// sender label only when it repeats the exact local part.
@@ -319,6 +354,12 @@ namespace detail
 
 	using Parameters = std::map<std::string, std::string>;
 
+	inline void WipeParameters (Parameters & params) noexcept
+	{
+		for (auto & entry : params) WipeString (entry.second);
+		params.clear ();
+	}
+
 	inline bool ContinuationKey (std::string_view key, std::string_view name)
 	{
 		const auto star = std::string (name) + "*";
@@ -511,6 +552,58 @@ namespace detail
 		bool hasType = false, hasDisposition = false, hasEncoding = false;
 		bool hasDate = false, hasFrom = false, hasTo = false, hasCc = false;
 		bool hasReplyTo = false, hasMessageId = false, hasSubject = false;
+
+		HeaderBlock () = default;
+		HeaderBlock (const HeaderBlock &) = delete;
+		HeaderBlock & operator= (const HeaderBlock &) = delete;
+		HeaderBlock (HeaderBlock && other) noexcept
+			: type (std::move (other.type)), disposition (std::move (other.disposition)),
+			  encoding (std::move (other.encoding)), typeParams (std::move (other.typeParams)),
+			  dispositionParams (std::move (other.dispositionParams)), metadata (std::move (other.metadata)),
+			  hasType (other.hasType), hasDisposition (other.hasDisposition), hasEncoding (other.hasEncoding),
+			  hasDate (other.hasDate), hasFrom (other.hasFrom), hasTo (other.hasTo), hasCc (other.hasCc),
+			  hasReplyTo (other.hasReplyTo), hasMessageId (other.hasMessageId), hasSubject (other.hasSubject)
+		{
+			other.Wipe ();
+		}
+		HeaderBlock & operator= (HeaderBlock && other) noexcept
+		{
+			if (this != &other)
+			{
+				Wipe ();
+				type = std::move (other.type);
+				disposition = std::move (other.disposition);
+				encoding = std::move (other.encoding);
+				typeParams = std::move (other.typeParams);
+				dispositionParams = std::move (other.dispositionParams);
+				metadata = std::move (other.metadata);
+				hasType = other.hasType;
+				hasDisposition = other.hasDisposition;
+				hasEncoding = other.hasEncoding;
+				hasDate = other.hasDate;
+				hasFrom = other.hasFrom;
+				hasTo = other.hasTo;
+				hasCc = other.hasCc;
+				hasReplyTo = other.hasReplyTo;
+				hasMessageId = other.hasMessageId;
+				hasSubject = other.hasSubject;
+				other.Wipe ();
+			}
+			return *this;
+		}
+		~HeaderBlock () { Wipe (); }
+		void Wipe () noexcept
+		{
+			WipeString (type);
+			WipeString (disposition);
+			WipeString (encoding);
+			WipeParameters (typeParams);
+			WipeParameters (dispositionParams);
+			WipeHeaders (metadata);
+			hasType = hasDisposition = hasEncoding = false;
+			hasDate = hasFrom = hasTo = hasCc = false;
+			hasReplyTo = hasMessageId = hasSubject = false;
+		}
 	};
 
 	/// Shared strict parser for up to 100 header lines of <=998 bytes.
@@ -524,6 +617,7 @@ namespace detail
 		while (!headers.empty ())
 		{
 			std::string line;
+			const auto clearLine = modern::ScopeExit ([&] { WipeString (line); });
 			do
 			{
 				if (++lines > MaxHeaderLines) return false;
@@ -699,7 +793,7 @@ inline std::optional<Headers> Headers::Parse (std::string_view data)
 	}
 	detail::HeaderBlock block;
 	if (!detail::ParseHeaderBlock (headers, true, block)) return { };
-	return block.metadata;
+	return std::optional<Headers> (std::move (block.metadata));
 }
 
 /// A bounded, owning message. Prefer plain text over extracted
@@ -720,9 +814,9 @@ struct Message
 
 	enum class Context { Envelope, ProtectedEntity };
 
-	// Move-only: body, attachment and protected envelope bytes have one
-	// cleansing owner, and move assignment dismantles the destination
-	// before taking another.
+	// Move-only: all owned metadata, labels, body, attachment and
+	// protected envelope bytes have one cleansing owner, and move
+	// assignment dismantles the destination before taking another.
 	Message () = default;
 	Message (const Message &) = delete;
 	Message & operator= (const Message &) = delete;
@@ -731,12 +825,15 @@ struct Message
 		  headers (std::move (other.headers)), reply (std::move (other.reply)),
 		  attachments (std::move (other.attachments)), htmlProjection (other.htmlProjection),
 		  htmlSeen (other.htmlSeen), textSeen (other.textSeen),
-		  protectedMime (std::move (other.protectedMime)) { }
+		  protectedMime (std::move (other.protectedMime))
+	{
+		other.Wipe ();
+	}
 	Message & operator= (Message && other) noexcept
 	{
 		if (this != &other)
 		{
-			ClearContent ();
+			Wipe ();
 			from = std::move (other.from);
 			subject = std::move (other.subject);
 			body = std::move (other.body);
@@ -747,22 +844,36 @@ struct Message
 			htmlSeen = other.htmlSeen;
 			textSeen = other.textSeen;
 			protectedMime = std::move (other.protectedMime);
+			other.Wipe ();
 		}
 		return *this;
 	}
-	~Message () { ClearContent (); }
+	~Message () { Wipe (); }
 
-	/// Wipe the current body, attachment bytes and protected wire
-	/// image before releasing them. Retain the envelope metadata.
+	/// Wipe the current body, attachment labels and bytes, and
+	/// protected wire image before releasing them. Retain the
+	/// envelope metadata.
 	void ClearContent () noexcept
 	{
-		OPENSSL_cleanse (body.data (), body.size ());
-		body.clear ();
-		for (auto & file : attachments) OPENSSL_cleanse (file.data.data (), file.data.size ());
+		detail::WipeString (body);
+		for (auto & file : attachments) detail::WipeAttachment (file);
 		attachments.clear ();
-		OPENSSL_cleanse (protectedMime.data (), protectedMime.size ());
-		protectedMime.clear ();
+		detail::WipeString (protectedMime);
 		htmlProjection = false;
+	}
+
+	/// Wipe all owned metadata, labels, content and protected wire
+	/// bytes before release or reuse. Safe to call repeatedly.
+	void Wipe () noexcept
+	{
+		ClearContent ();
+		detail::WipeString (from);
+		detail::WipeString (subject);
+		detail::WipeHeaders (headers);
+		detail::WipeReply (reply);
+		htmlProjection = false;
+		htmlSeen = false;
+		textSeen = false;
 	}
 
 	/// Borrow wire data only for this call. Empty input yields an empty
@@ -774,7 +885,7 @@ struct Message
 	{
 		if (data.size () > MaxMessage || data.find ('\0') != data.npos) return { };
 		Message result;
-		auto clear = modern::ScopeExit ([&] { result.ClearContent (); });
+		auto clear = modern::ScopeExit ([&] { result.Wipe (); });
 		if (data.empty ())
 		{
 			clear.dismiss ();
@@ -794,6 +905,7 @@ private:
 	{
 		if (attachments.size () >= MaxAttachments) return false;
 		Attachment item;
+		const auto clear = modern::ScopeExit ([&] { detail::WipeAttachment (item); });
 		item.contentType = fields.type.empty () ? "text/plain" : fields.type;
 		const auto & disposition = fields.dispositionParams;
 		const auto & type = fields.typeParams;
@@ -802,6 +914,7 @@ private:
 		{
 			const bool fromDisposition = detail::HasExtendedParameter (disposition, "filename");
 			std::string filename;
+			const auto clearFilename = modern::ScopeExit ([&] { detail::WipeString (filename); });
 			if (!detail::DecodeExtendedParameter (fromDisposition ? disposition : type,
 					fromDisposition ? "filename" : "name", filename))
 				return false;
@@ -815,9 +928,8 @@ private:
 		if (!decoded) return false;
 		item.size = decoded->size ();
 		item.data = std::move (*decoded);
-		auto clear = modern::ScopeExit ([&] { OPENSSL_cleanse (item.data.data (), item.data.size ()); });
+		detail::WipeString (*decoded);
 		attachments.push_back (std::move (item));
-		clear.dismiss ();
 		return true;
 	}
 
@@ -841,7 +953,7 @@ private:
 		}
 		if (depth == 0)
 		{
-			headers = fields.metadata;
+			headers = std::move (fields.metadata);
 			from = headers.from;
 			subject = headers.subject;
 		}

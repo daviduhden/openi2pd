@@ -37,7 +37,10 @@ operands and SMTP login responses are cleansed at scope exit. Each
 transaction has its own prompt and worker. Protocol failures expose a
 closed set of reasons and carry no account, password or server text.
 Message contents, account labels, blind recipients and mailbox summaries
-remain sensitive while their owners hold them in memory.
+remain sensitive while their owners hold them in memory. Moving or
+destroying a native message wipes owned headers, labels, body, attachment
+bytes and the protected MIME wire image; this is memory hygiene, not
+secure erasure of copies written elsewhere.
 
 ## POP3 reading and refreshing
 

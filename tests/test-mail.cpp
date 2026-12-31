@@ -225,6 +225,27 @@ void MimeFixtures ()
 	assert (!Message::Parse ("Content-Disposition: attachment; filename=a; FILENAME=b\r\n\r\nx"));
 	assert (!Message::Parse ("Content-Type: text/plain; charset=UTF-8; charset=UTF-8\r\n\r\nx"));
 	assert (!Message::Parse ("Content-Type: multipart/mixed; boundary=a; boundary=b\r\n\r\n--a--"));
+
+	// ClearContent retains envelope metadata; Wipe removes all owned
+	// metadata. Move operations preserve ownership without residue.
+	auto owned = Message::Parse ("From: alice <alice@mail.i2p>\r\nSubject: owned\r\n"
+		"Content-Type: text/plain\r\n\r\nbody");
+	assert (owned && owned->reply.author == "alice");
+	owned->ClearContent ();
+	assert (owned->body.empty () && owned->subject == "owned" && owned->reply.author == "alice");
+	owned->Wipe ();
+	assert (owned->from.empty () && owned->subject.empty () && owned->headers.from.empty ()
+		&& owned->headers.subject.empty () && owned->reply.author.empty ()
+		&& owned->reply.visible.empty ());
+	auto source = Message::Parse ("From: alice <alice@mail.i2p>\r\nSubject: move\r\n\r\npayload");
+	assert (source && source->headers.subject == "move");
+	Message moved (std::move (*source));
+	assert (moved.subject == "move" && moved.body == "payload");
+	assert (source->subject.empty () && source->body.empty () && source->headers.subject.empty ());
+	Message destination;
+	destination = std::move (moved);
+	assert (destination.subject == "move" && destination.body == "payload");
+	assert (moved.subject.empty () && moved.body.empty () && moved.headers.subject.empty ());
 }
 
 void OutgoingFixtures ()
@@ -287,6 +308,27 @@ void OutgoingFixtures ()
 	Script tooLarge { { "220", "250-local", "250-AUTH LOGIN", "250 SIZE " + std::to_string (wire.size () - 1) } };
 	assert (FailedWith (Reason::TooLarge, [&] { Send (tooLarge, "a", "x", outgoing); }));
 	assert (!tooLarge.auth && tooLarge.sends == 1);
+
+	// SusiMail permits an empty body and an empty subject (displayed
+	// as its placeholder by readers); keep valid empty fields on wire.
+	Outgoing blank;
+	blank.to = "b";
+	const auto blankWire = Draft ("a", blank);
+	assert (blankWire.find ("\r\nSubject:\r\nMIME-Version: 1.0\r\n") != blankWire.npos);
+	const auto blankParsed = Message::Parse (blankWire);
+	assert (blankParsed && blankParsed->subject.empty () && blankParsed->body.empty ()
+		&& blankParsed->headers.to == "<b@mail.i2p>");
+	blank.attachments.push_back ({ "empty", { } });
+	const auto attachedBlank = Draft ("a", blank);
+	const auto attachedBlankParsed = Message::Parse (attachedBlank);
+	assert (attachedBlankParsed && attachedBlankParsed->subject.empty ()
+		&& attachedBlankParsed->body.empty () && attachedBlankParsed->attachments.size () == 1);
+	assert (attachedBlankParsed->attachments[0].filename == "empty"
+		&& attachedBlankParsed->attachments[0].data.empty ());
+	Script blankAccepted { { "220", "250-local", "250 AUTH LOGIN", "334", "334", "235", "250", "250",
+		"354", "250", "221" } };
+	Send (blankAccepted, "a", "x", "b", "", "");
+	assert (blankAccepted.submissions == 1 && blankAccepted.payload > 0 && blankAccepted.quit);
 
 	outgoing.to.clear ();
 	outgoing.cc.clear ();
@@ -541,6 +583,30 @@ void IncrementalFixtures ()
 	assert (FailedWith (Reason::Stale, [&] { (void)Read (unused, "wrong", "x", selected); }));
 	assert (FailedWith (Reason::Stale, [&] { (void)Read (unused, "a", "x", oversized.messages[0]); }));
 	assert (!unused.sends);
+
+	// A zero-octet message has a valid UIDL and size. Numeric and
+	// selection reads both return an empty message without DELE.
+	Script emptyNumeric { { "+OK", "+OK", "+OK", "+OK 1 0", "+OK 1 0", "+OK", ".", "+OK" } };
+	const auto numericEmpty = Read (emptyNumeric, "a", "x", 0);
+	assert (numericEmpty.first == 1 && numericEmpty.second.body.empty ());
+	assert (emptyNumeric.stat && emptyNumeric.listOne && emptyNumeric.retr
+		&& emptyNumeric.quit && !emptyNumeric.dele && emptyNumeric.replies.empty ());
+	Summary zero;
+	zero.account = "a";
+	zero.number = 1;
+	zero.size = 0;
+	zero.uid = "empty";
+	Script emptySelected = LoggedIn ({ "UIDL" });
+	emptySelected.replies.insert (emptySelected.replies.end (),
+		{ "+OK 1 0", "+OK 1 empty", "+OK 1 0", "+OK", ".", "+OK" });
+	const auto selectedEmpty = Read (emptySelected, "a", "x", zero);
+	assert (selectedEmpty.first == 1 && selectedEmpty.second.body.empty ());
+	assert (emptySelected.uidlOne && emptySelected.listOne && emptySelected.retr
+		&& emptySelected.quit && !emptySelected.dele && emptySelected.replies.empty ());
+	Script grownSelected = LoggedIn ({ "UIDL" });
+	grownSelected.replies.insert (grownSelected.replies.end (), { "+OK 1 1", "+OK 1 empty", "+OK 1 1" });
+	assert (FailedWith (Reason::Stale, [&] { (void)Read (grownSelected, "a", "x", zero); }));
+	assert (grownSelected.uidlOne && grownSelected.listOne && !grownSelected.retr);
 
 	Script empty { { "+OK", "+OK", "+OK", "+OK 0 0", "+OK" } };
 	assert (!Read (empty, "a", "x", 0).first && empty.quit && !empty.retr);
