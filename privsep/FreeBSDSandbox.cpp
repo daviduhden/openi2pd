@@ -8,8 +8,10 @@
 
 #if defined(__FreeBSD__)
 #include "Worker.h"
+#include <array>
 #include <cerrno>
 #include <fcntl.h>
+#include <grp.h>
 #include <sys/capsicum.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -26,6 +28,27 @@ namespace
 		return ::cap_getmode (&mode) == 0 && mode != 0;
 	}
 
+	bool UnprivilegedPrimaryIdentity () noexcept
+	{
+		if (::geteuid () == 0 || ::getegid () == 0) return false;
+		uid_t realUser = 0, effectiveUser = 0, savedUser = 0;
+		gid_t realGroup = 0, effectiveGroup = 0, savedGroup = 0;
+		if (::getresuid (&realUser, &effectiveUser, &savedUser) != 0 || realUser != effectiveUser
+			|| savedUser != effectiveUser || effectiveUser != ::geteuid ())
+			return false;
+		if (::getresgid (&realGroup, &effectiveGroup, &savedGroup) != 0 || realGroup != effectiveGroup
+			|| savedGroup != effectiveGroup || effectiveGroup != ::getegid ())
+			return false;
+		const int count = ::getgroups (0, nullptr);
+		if (count == 0) return true;
+		if (count < 0 || count > 64) return false;
+		std::array<gid_t, 64> groups { };
+		if (::getgroups (count, groups.data ()) != count) return false;
+		for (int index = 0; index < count; ++index)
+			if (groups[index] != ::getegid ()) return false;
+		return true;
+	}
+
 	bool Matches (int fd, const cap_rights_t & allowed) noexcept
 	{
 		cap_rights_t actual { };
@@ -37,10 +60,17 @@ namespace
 
 	bool Restrict (int fd, const cap_rights_t & allowed) noexcept
 	{
+		// Check the reduction before mutating the optional fcntl/ioctl
+		// lists. A rejected attempt to widen a descriptor must leave the
+		// existing capability exactly as it was.
+		cap_rights_t current { };
+		if (::cap_rights_get (fd, &current) != 0 || !cap_rights_contains (&current, &allowed)) return false;
 		// No command in either optional list is needed. FreeBSD permits
 		// F_SETFD for fdopendir independently of CAP_FCNTL.
-		return ::cap_fcntls_limit (fd, 0) == 0 && ::cap_ioctls_limit (fd, nullptr, 0) == 0
-			&& ::cap_rights_limit (fd, &allowed) == 0 && Matches (fd, allowed);
+		if (::cap_fcntls_limit (fd, 0) != 0 || ::cap_ioctls_limit (fd, nullptr, 0) != 0
+			|| ::cap_rights_limit (fd, &allowed) != 0)
+			return false;
+		return Matches (fd, allowed);
 	}
 
 	bool StorageRights (WorkerRole role, cap_rights_t & ipc, cap_rights_t & directory) noexcept
@@ -76,7 +106,7 @@ bool EnterFreeBSDStorageSandbox (WorkerRole role, int channel, int root) noexcep
 	socklen_t optionSize = sizeof (persistent);
 	sockaddr_storage address { };
 	socklen_t size = sizeof (address);
-	if (::geteuid () == 0 || ::getegid () == 0 || ::fstat (root, &status) != 0 || !S_ISDIR (status.st_mode)
+	if (!UnprivilegedPrimaryIdentity () || ::fstat (root, &status) != 0 || !S_ISDIR (status.st_mode)
 		|| status.st_uid != ::geteuid () || (status.st_mode & 0022)
 		|| ::getsockopt (channel, SOL_SOCKET, SO_TYPE, &type, &length) != 0 || length != sizeof (type)
 		|| type != SOCK_SEQPACKET || ::getpeername (channel, reinterpret_cast<sockaddr *> (&address), &size) != 0
@@ -84,6 +114,20 @@ bool EnterFreeBSDStorageSandbox (WorkerRole role, int channel, int root) noexcep
 		|| ::getsockopt (channel, SOL_LOCAL, LOCAL_CREDS_PERSISTENT, &persistent, &optionSize)
 		|| optionSize != sizeof (persistent) || persistent != 1)
 		return false;
+#ifdef SO_DOMAIN
+	int domain = 0;
+	socklen_t domainLength = sizeof (domain);
+	if (::getsockopt (channel, SOL_SOCKET, SO_DOMAIN, &domain, &domainLength) != 0
+		|| domainLength != sizeof (domain) || domain != AF_UNIX)
+		return false;
+#endif
+#ifdef SO_ACCEPTCONN
+	int accepting = 0;
+	socklen_t acceptingLength = sizeof (accepting);
+	if (::getsockopt (channel, SOL_SOCKET, SO_ACCEPTCONN, &accepting, &acceptingLength) != 0
+		|| acceptingLength != sizeof (accepting) || accepting)
+		return false;
+#endif
 
 	// Eliminate aliases, including any inherited directory outside the
 	// delegated tree. The one-shot identity record has already been read.
@@ -96,8 +140,8 @@ bool EnterFreeBSDStorageSandbox (WorkerRole role, int channel, int root) noexcep
 bool VerifyFreeBSDStorageSandbox (WorkerRole role, int channel, int root) noexcept
 {
 	cap_rights_t ipc { }, directory { };
-	return channel == 3 && root == 4 && StorageRights (role, ipc, directory) && InCapabilityMode ()
-		&& Matches (channel, ipc) && Matches (root, directory);
+	return channel == 3 && root == 4 && UnprivilegedPrimaryIdentity () && StorageRights (role, ipc, directory)
+		&& InCapabilityMode () && Matches (channel, ipc) && Matches (root, directory);
 }
 
 bool LimitFreeBSDStorageAccess (int fd, FreeBSDStorageAccess access) noexcept

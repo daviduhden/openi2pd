@@ -33,6 +33,16 @@ inline bool CurrentIdentityAllowsWorkerSpawn ()
 {
 #if defined(__unix__) || defined(__APPLE__)
 	if (::geteuid () == 0 || ::getegid () == 0) return false;
+#if defined(__FreeBSD__)
+	uid_t realUser = 0, effectiveUser = 0, savedUser = 0;
+	gid_t realGroup = 0, effectiveGroup = 0, savedGroup = 0;
+	if (::getresuid (&realUser, &effectiveUser, &savedUser) != 0 || realUser != effectiveUser
+		|| savedUser != effectiveUser || effectiveUser != ::geteuid ())
+		return false;
+	if (::getresgid (&realGroup, &effectiveGroup, &savedGroup) != 0 || realGroup != effectiveGroup
+		|| savedGroup != effectiveGroup || effectiveGroup != ::getegid ())
+		return false;
+#endif
 	const int count = ::getgroups (0, nullptr);
 	if (count < 0) return false;
 	if (count == 0) return true;

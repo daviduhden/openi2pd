@@ -53,7 +53,10 @@ enum class Probe
 	PathOnly,
 	MissingCredentials,
 	ReducedRoot,
-	ReducedChannel
+	ReducedChannel,
+	WrongChannelType,
+	WritableRoot,
+	RegularRoot
 };
 
 bool Denied (int result)
@@ -65,9 +68,11 @@ bool CheckLeafRights ()
 {
 	constexpr auto name = "capsicum-probe";
 	cap_rights_t rights { };
-	if (!Denied (::openat (4, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600))) return false;
+	// The inherited root directory has CAP_CREATE, but the new leaf must
+	// be narrowed to sequential staging before any write.
 	const int output = ::openat (4, name, FREEBSD_STORAGE_STAGE_FLAGS, 0600);
-	if (!LimitFreeBSDStorageAccess (output, FreeBSDStorageAccess::StageFile) || cap_rights_get (output, &rights)
+	if (output < 0 || !LimitFreeBSDStorageAccess (output, FreeBSDStorageAccess::StageFile)
+		|| cap_rights_get (output, &rights)
 		|| !cap_rights_is_set (&rights, CAP_WRITE, CAP_FSYNC, CAP_FSTAT) || cap_rights_is_set (&rights, CAP_SEEK)
 		|| cap_rights_is_set (&rights, CAP_READ) || cap_rights_is_set (&rights, CAP_CREATE)
 		|| ::write (output, "X", 1) != 1 || !Denied (::pwrite (output, "Y", 1, 0))
@@ -103,6 +108,29 @@ int ProbeInChild (int socket, int directory, WorkerRole role, Probe probe)
 		if (path < 0 || ::dup2 (path, 4) < 0) return 18;
 		return EnterFreeBSDStorageSandbox (role, 3, 4) ? 19 : 0;
 	}
+	if (probe == Probe::WrongChannelType)
+	{
+		int stream[2] { };
+		if (::socketpair (AF_UNIX, SOCK_STREAM, 0, stream) != 0) return 22;
+		if (stream[0] != 3 && ::dup2 (stream[0], 3) < 0) return 22;
+		if (stream[0] != 3) ::close (stream[0]);
+		::close (ipc);
+		return EnterFreeBSDStorageSandbox (role, 3, 4) ? 23 : 0;
+	}
+	if (probe == Probe::RegularRoot)
+	{
+		const int regular = ::open ("/dev/null", O_RDONLY | O_CLOEXEC);
+		if (regular < 0 || (regular != 4 && ::dup2 (regular, 4) < 0)) return 24;
+		if (regular != 4) ::close (regular);
+		return EnterFreeBSDStorageSandbox (role, 3, 4) ? 25 : 0;
+	}
+	if (probe == Probe::WritableRoot)
+	{
+		if (::fchmod (4, 0770) != 0) return 26;
+		if (EnterFreeBSDStorageSandbox (role, 3, 4)) return 27;
+		if (::fchmod (4, 0700) != 0) return 26;
+		return 0;
+	}
 	if (probe != Probe::Normal)
 	{
 		// Leave the checks of descriptor type and ownership possible.
@@ -116,6 +144,9 @@ int ProbeInChild (int socket, int directory, WorkerRole role, Probe probe)
 	}
 
 	if (!EnterFreeBSDStorageSandbox (role, 3, 4) || !VerifyFreeBSDStorageSandbox (role, 3, 4)) return 6;
+	// Entering twice must fail closed: capability mode and the reduced
+	// descriptor rights are irreversible.
+	if (EnterFreeBSDStorageSandbox (role, 3, 4)) return 6;
 	const bool data = role == WorkerRole::DataStorageInherited;
 	if (VerifyFreeBSDStorageSandbox (data ? WorkerRole::RouterStorageInherited : WorkerRole::DataStorageInherited, 3, 4))
 		return 7;
@@ -154,12 +185,57 @@ int ProbeInChild (int socket, int directory, WorkerRole role, Probe probe)
 		if (!Denied (::connect (network, reinterpret_cast<sockaddr *> (&local), sizeof (local)))) return 15;
 		::close (network);
 	}
-	const int subdirectory = ::openat (4, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
-	if (!LimitFreeBSDStorageAccess (subdirectory, FreeBSDStorageAccess::ReadDirectory)
-		|| !Denied (::openat (subdirectory, "unexpected", O_WRONLY | O_CREAT | O_EXCL, 0600))
-		|| LimitFreeBSDStorageAccess (subdirectory, FreeBSDStorageAccess::ReplaceInDirectory))
+	if (LimitFreeBSDStorageAccess (3, FreeBSDStorageAccess::ReadDirectory)
+		|| LimitFreeBSDStorageAccess (4, FreeBSDStorageAccess::ReadFile)
+		|| LimitFreeBSDStorageAccess (-1, FreeBSDStorageAccess::ReadFile))
+		return 16;
+	const int subdirectory = ::openat (4, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+	if (subdirectory < 0 || !LimitFreeBSDStorageAccess (subdirectory, FreeBSDStorageAccess::ReadDirectory))
+		return 16;
+	if (!Denied (::openat (subdirectory, "unexpected", O_WRONLY | O_CREAT | O_EXCL, 0600)))
+		return 16;
+	// A limited descriptor can never be widened back to directory
+	// creation or replacement rights, and the failed attempt must leave
+	// its existing rights untouched.
+	if (LimitFreeBSDStorageAccess (subdirectory, FreeBSDStorageAccess::ReplaceInDirectory))
+		return 16;
+	if (!cap_rights_get (subdirectory, &rights) || !cap_rights_is_set (&rights, CAP_READ, CAP_FSTATAT)
+		|| cap_rights_is_set (&rights, CAP_CREATE) || cap_rights_is_set (&rights, CAP_RENAMEAT_SOURCE))
+		return 16;
+	if (LimitFreeBSDStorageAccess (subdirectory, static_cast<FreeBSDStorageAccess> (255)))
 		return 16;
 	::close (subdirectory);
+	// A fresh descriptor inherits the directory capability and can be
+	// narrowed to the replacement operation.
+	const int replacement = ::openat (4, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+	if (replacement < 0
+		|| !LimitFreeBSDStorageAccess (replacement, FreeBSDStorageAccess::ReplaceInDirectory)
+		|| !cap_rights_get (replacement, &rights)
+		|| !cap_rights_is_set (&rights, CAP_FSTATAT, CAP_CREATE, CAP_WRITE, CAP_FSYNC, CAP_UNLINKAT,
+			CAP_RENAMEAT_SOURCE, CAP_RENAMEAT_TARGET)
+		|| cap_rights_is_set (&rights, CAP_READ) || cap_rights_is_set (&rights, CAP_SEEK)
+		|| cap_rights_is_set (&rights, CAP_FTRUNCATE))
+		return 16;
+	::close (replacement);
+	if (data)
+	{
+		const int publishing = ::openat (4, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+		if (publishing < 0 || !LimitFreeBSDStorageAccess (publishing, FreeBSDStorageAccess::PublishInDirectory)
+			|| !cap_rights_get (publishing, &rights)
+			|| !cap_rights_is_set (&rights, CAP_FSTATAT, CAP_CREATE, CAP_WRITE, CAP_FSYNC, CAP_UNLINKAT,
+				CAP_LINKAT_SOURCE, CAP_LINKAT_TARGET)
+			|| cap_rights_is_set (&rights, CAP_READ) || cap_rights_is_set (&rights, CAP_RENAMEAT_SOURCE))
+			return 28;
+		::close (publishing);
+	}
+	const int removing = ::openat (4, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+	if (removing < 0 || !LimitFreeBSDStorageAccess (removing, FreeBSDStorageAccess::RemoveInDirectory)
+		|| !cap_rights_get (removing, &rights)
+		|| !cap_rights_is_set (&rights, CAP_FSTATAT, CAP_UNLINKAT, CAP_FSYNC)
+		|| cap_rights_is_set (&rights, CAP_CREATE) || cap_rights_is_set (&rights, CAP_WRITE)
+		|| cap_rights_is_set (&rights, CAP_READ))
+		return 29;
+	::close (removing);
 	if (!CheckLeafRights ()) return 20;
 	// The readiness check must notice a revoked right even in cap mode.
 	cap_rights_init (&rights, CAP_READ, CAP_FSTATAT);
@@ -189,6 +265,7 @@ void CheckSandbox (int root, WorkerRole role, Probe probe)
 	if (!child) ::_exit (ProbeInChild (sockets[1], root, role, probe));
 	::close (sockets[1]);
 	ReapProbe (child);
+	if (probe == Probe::WritableRoot) assert (::fchmod (root, 0700) == 0);
 	::close (sockets[0]);
 }
 
@@ -408,7 +485,7 @@ int main (int argc, char ** argv)
 	assert (directory >= 0);
 	for (auto role : { WorkerRole::RouterStorageInherited, WorkerRole::DataStorageInherited })
 		for (auto probe : { Probe::Normal, Probe::PathOnly, Probe::MissingCredentials, Probe::ReducedRoot,
-				 Probe::ReducedChannel })
+				 Probe::ReducedChannel, Probe::WrongChannelType, Probe::WritableRoot, Probe::RegularRoot })
 			CheckSandbox (directory, role, probe);
 	for (const bool extraDescriptor : { false, true })
 	{
