@@ -15,6 +15,7 @@
 #include <ctime>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
@@ -55,6 +56,42 @@ namespace detail
 		std::string data;
 		std::vector<std::string> recipients;
 		size_t entityOffset = 0;
+
+		Submission () = default;
+		Submission (std::string body, std::vector<std::string> envelope, size_t offset)
+			: data (std::move (body)), recipients (std::move (envelope)), entityOffset (offset)
+		{
+		}
+		Submission (const Submission &) = delete;
+		Submission & operator= (const Submission &) = delete;
+		Submission (Submission && other) noexcept { MoveFrom (std::move (other)); }
+		Submission & operator= (Submission && other) noexcept
+		{
+			if (this == &other) return *this;
+			Clear ();
+			MoveFrom (std::move (other));
+			return *this;
+		}
+		~Submission () { Clear (); }
+
+		void Clear () noexcept
+		{
+			if (!data.empty ()) OPENSSL_cleanse (data.data (), data.size ());
+			data.clear ();
+			for (auto & recipient : recipients)
+				if (!recipient.empty ()) OPENSSL_cleanse (recipient.data (), recipient.size ());
+			recipients.clear ();
+			entityOffset = 0;
+		}
+
+	private:
+		void MoveFrom (Submission && other) noexcept
+		{
+			Clear ();
+			data.swap (other.data);
+			recipients.swap (other.recipients);
+			entityOffset = std::exchange (other.entityOffset, 0);
+		}
 	};
 
 	/// Keep account case on the wire. Reject repeated addresses
@@ -267,7 +304,7 @@ namespace detail
 
 	struct Extensions
 	{
-		bool auth = false, login = false, size = false;
+		bool auth = false, login = false, plain = false, size = false;
 		std::uint64_t limit = 0;
 
 		void Add (std::string_view line)
@@ -291,6 +328,7 @@ namespace detail
 					Require (!mechanism.empty () && mechanism.size () <= 20
 						&& mechanism.find_first_not_of ("abcdefghijklmnopqrstuvwxyz0123456789-_") == mechanism.npos);
 					if (mechanism == "login") login = true;
+					else if (mechanism == "plain") plain = true;
 					if (next == arguments.npos) break;
 					arguments = Trim (arguments.substr (next + 1));
 				}
@@ -358,6 +396,27 @@ namespace detail
 		channel.Send (response.View ());
 		channel.Send ("\r\n");
 	}
+
+	template <class Channel> void PlainResponse (Channel & channel, std::string_view name, std::string_view password)
+	{
+		Require (!name.empty () && !password.empty () && name.size () + password.size () + 2 <= MaxMessage);
+		Expect (Reply (channel, nullptr, true), 334, Reason::Authentication);
+		// SASL PLAIN payload: authzid NUL authcid NUL password. The leading
+		// NUL leaves authorization to the authenticated account; Secret is
+		// value-initialized, so both separators are already zero.
+		Secret raw, encoded;
+		raw.used = name.size () + password.size () + 2;
+		const auto length = 4 * ((raw.used + 2) / 3);
+		Require (raw.used <= raw.bytes.size () && length < encoded.bytes.size ());
+		std::copy (name.begin (), name.end (), raw.bytes.data () + 1);
+		std::copy (password.begin (), password.end (), raw.bytes.data () + name.size () + 2);
+		const int written = EVP_EncodeBlock (reinterpret_cast<unsigned char *> (encoded.bytes.data ()),
+			reinterpret_cast<const unsigned char *> (raw.bytes.data ()), static_cast<int> (raw.used));
+		Require (written > 0 && static_cast<size_t> (written) == length);
+		encoded.used = length;
+		channel.Send (encoded.View ());
+		channel.Send ("\r\n");
+	}
 }
 
 /// Return an owning wire message for local preflight. There is
@@ -375,7 +434,7 @@ inline std::string Draft (std::string_view name, std::string_view to, std::strin
 namespace detail
 {
 /// Submit exactly once through a caller-owned trusted channel.
-/// AUTH LOGIN only encodes credentials. This layer has no TLS.
+/// AUTH LOGIN and AUTH PLAIN only encode credentials. This layer has no TLS.
 /// Discard the channel on every return or exception. A final
 /// 250 confirms server acceptance, never recipient delivery.
 template <class Channel>
@@ -402,11 +461,22 @@ void Transmit (Channel & channel, std::string_view name, std::string_view passwo
 	channel.Send ("EHLO localhost\r\n");
 	detail::Extensions extensions;
 	detail::Expect (detail::Reply (channel, &extensions), 250, Reason::Unsupported);
-	Require (extensions.login, Reason::Unsupported);
+	Require (extensions.login || extensions.plain, Reason::Unsupported);
 	Require (!extensions.limit || submission.data.size () <= extensions.limit, Reason::TooLarge);
-	channel.Send ("AUTH LOGIN\r\n");
-	detail::LoginResponse (channel, name);
-	detail::LoginResponse (channel, password);
+	// Prefer AUTH LOGIN when both mechanisms are advertised. AUTH PLAIN
+	// is used only when explicitly advertised and still expects the
+	// 334 challenge before the encoded payload is sent.
+	if (extensions.login)
+	{
+		channel.Send ("AUTH LOGIN\r\n");
+		detail::LoginResponse (channel, name);
+		detail::LoginResponse (channel, password);
+	}
+	else
+	{
+		channel.Send ("AUTH PLAIN\r\n");
+		detail::PlainResponse (channel, name, password);
+	}
 	detail::Expect (detail::Reply (channel), 235, Reason::Authentication);
 	std::string sender = "MAIL FROM:<" + std::string (name) + "@mail.i2p>";
 	if (extensions.size) sender += " SIZE=" + std::to_string (submission.data.size ());
@@ -415,7 +485,10 @@ void Transmit (Channel & channel, std::string_view name, std::string_view passwo
 	for (const auto & recipient : submission.recipients)
 	{
 		channel.Send ("RCPT TO:<" + recipient + "@mail.i2p>\r\n");
-		detail::Expect (detail::Reply (channel), 250, Reason::Recipient);
+		const auto reply = detail::Reply (channel);
+		// RFC 5321 section 4.1.1.3: 251 forwarding and 252 unverified
+		// recipient are positive acceptance replies just like 250.
+		Require (reply == 250 || reply == 251 || reply == 252, Reason::Recipient);
 	}
 	channel.Send ("DATA\r\n");
 	detail::Expect (detail::Reply (channel), 354, Reason::Rejected);

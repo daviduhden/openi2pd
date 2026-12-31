@@ -249,6 +249,10 @@ void RoundTrip ()
 		}
 		auto message = Message::Parse (wire);
 		assert (message && message->protectedMime == wire && message->subject == "Public");
+		for (const auto & attachment : message->attachments)
+			assert (attachment.contentType != "application/pgp-signature"
+				&& attachment.contentType != "application/pgp-encrypted");
+		assert (message->attachments.size () == (mode == Mode::Sign ? 1u : 0u));
 		wire.clear ();
 		const auto opened = Open (fake, message->protectedMime);
 		message->ClearContent ();

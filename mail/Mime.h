@@ -319,6 +319,16 @@ namespace detail
 
 	using Parameters = std::map<std::string, std::string>;
 
+	inline bool ContinuationKey (std::string_view key, std::string_view name)
+	{
+		const auto star = std::string (name) + "*";
+		if (!key.starts_with (star)) return false;
+		key.remove_prefix (star.size ());
+		if (key.ends_with ('*')) key.remove_suffix (1);
+		if (key.empty () || key.size () > 3 || (key.size () > 1 && key.front () == '0')) return false;
+		return key.find_first_not_of ("0123456789") == key.npos;
+	}
+
 	/// Parse one unfolded MIME field. Delimiters inside quoted
 	/// values are literal. A duplicate key is ambiguous.
 	inline bool ParseParameters (std::string_view value, Parameters & result, bool strict = false)
@@ -337,13 +347,15 @@ namespace detail
 			constexpr std::string_view keys = "abcdefghijklmnopqrstuvwxyz0123456789-_*.";
 			if (key.empty () || key.find_first_not_of (keys) != key.npos)
 				return false;
-			if ((key.starts_with ("filename*") && key != "filename*")
-				|| (key.starts_with ("name*") && key != "name*"))
+			if ((key.starts_with ("filename*") && key != "filename*"
+					&& !ContinuationKey (key, "filename"))
+				|| (key.starts_with ("name*") && key != "name*" && !ContinuationKey (key, "name")))
 				return false;
 			// A second encoding of a boundary or charset could
 			// give another reader a different protected entity.
 			// Only display labels support RFC 2231 here.
-			if (strict && key.find ('*') != key.npos && key != "filename*" && key != "name*") return false;
+			if (strict && key.find ('*') != key.npos && key != "filename*" && key != "name*"
+				&& !ContinuationKey (key, "filename") && !ContinuationKey (key, "name")) return false;
 			value = Trim (value.substr (split + 1));
 			std::string raw;
 			if (value.starts_with ('"'))
@@ -374,6 +386,28 @@ namespace detail
 		return true;
 	}
 
+	inline bool PercentDecode (std::string_view value, std::string & decoded)
+	{
+		decoded.clear ();
+		while (!value.empty ())
+		{
+			const auto c = value.front ();
+			value.remove_prefix (1);
+			if (c != '%')
+				decoded += c;
+			else
+			{
+				if (value.size () < 2) return false;
+				unsigned byte = 0;
+				const auto parsed = std::from_chars (value.data (), value.data () + 2, byte, 16);
+				if (parsed.ec != std::errc { } || parsed.ptr != value.data () + 2) return false;
+				decoded += static_cast<char> (byte);
+				value.remove_prefix (2);
+			}
+		}
+		return true;
+	}
+
 	/// Decode a single RFC 2231 extended value. Do not treat
 	/// percent escapes as filesystem syntax.
 	inline std::optional<std::string> ExtendedValue (std::string_view value)
@@ -383,25 +417,81 @@ namespace detail
 		const auto second = value.find ('\'', first + 1);
 		if (second == value.npos) return { };
 		const auto charset = value.substr (0, first);
-		value.remove_prefix (second + 1);
 		std::string decoded;
-		while (!value.empty ())
-		{
-			const auto c = value.front ();
-			value.remove_prefix (1);
-			if (c != '%')
-				decoded += c;
-			else
-			{
-				if (value.size () < 2) return { };
-				unsigned byte = 0;
-				const auto parsed = std::from_chars (value.data (), value.data () + 2, byte, 16);
-				if (parsed.ec != std::errc { } || parsed.ptr != value.data () + 2) return { };
-				decoded += static_cast<char> (byte);
-				value.remove_prefix (2);
-			}
-		}
+		if (!PercentDecode (value.substr (second + 1), decoded)) return { };
 		return Utf8 (decoded, charset);
+	}
+
+	inline bool HasExtendedParameter (const Parameters & params, std::string_view name)
+	{
+		const auto star = std::string (name) + "*";
+		if (params.contains (star)) return true;
+		for (const auto & entry : params)
+			if (ContinuationKey (entry.first, name)) return true;
+		return false;
+	}
+
+	/// Decode one single or continued RFC 2231 display parameter. A
+	/// single and a continuation cannot coexist. Continuations are
+	/// either all encoded with an initial charset or all literal UTF-8.
+	inline bool DecodeExtendedParameter (const Parameters & params, std::string_view name, std::string & out)
+	{
+		out.clear ();
+		const auto star = std::string (name) + "*";
+		std::map<unsigned, std::pair<bool, std::string_view>> parts;
+		for (const auto & [key, value] : params)
+		{
+			if (!ContinuationKey (key, name)) continue;
+			auto suffix = std::string_view (key).substr (star.size ());
+			const bool encoded = suffix.ends_with ('*');
+			if (encoded) suffix.remove_suffix (1);
+			unsigned index = 0;
+			const auto parsed = std::from_chars (suffix.data (), suffix.data () + suffix.size (), index);
+			if (parsed.ec != std::errc { } || parsed.ptr != suffix.data () + suffix.size () || index > 31
+				|| !parts.emplace (index, std::make_pair (encoded, std::string_view (value))).second)
+				return false;
+		}
+		if (params.contains (star))
+		{
+			if (!parts.empty ()) return false;
+			auto value = ExtendedValue (params.at (star));
+			if (!value) return false;
+			out = std::move (*value);
+			return true;
+		}
+		if (parts.empty ()) return true;
+		if (!parts.contains (0)) return false;
+		const bool encoded = parts.begin ()->second.first;
+		for (const auto & entry : parts)
+			if (entry.second.first != encoded) return false;
+		std::string decoded;
+		std::string charset = "utf-8";
+		for (unsigned expected = 0; expected < parts.size (); ++expected)
+		{
+			const auto it = parts.find (expected);
+			if (it == parts.end ()) return false;
+			auto value = it->second.second;
+			if (encoded)
+			{
+				if (expected == 0)
+				{
+					const auto first = value.find ('\'');
+					const auto second = first == value.npos ? value.npos : value.find ('\'', first + 1);
+					if (!first || first == value.npos || second == value.npos) return false;
+					charset = Lower (value.substr (0, first));
+					value.remove_prefix (second + 1);
+				}
+				std::string piece;
+				if (!PercentDecode (value, piece)) return false;
+				decoded += piece;
+			}
+			else
+				decoded += value;
+		}
+		auto converted = Utf8 (decoded, charset);
+		if (!converted) return false;
+		out = std::move (*converted);
+		return true;
 	}
 
 	/// Sanitize a filename for display only. Never a path or key.
@@ -622,11 +712,45 @@ struct Message
 	ReplyAddresses reply;
 	std::vector<Attachment> attachments;
 	bool htmlProjection = false;
+	bool htmlSeen = false;
+	bool textSeen = false;
 	// Retain the original bytes of a top-level PGP/MIME envelope.
 	// The ordinary projection and all its headers remain unverified.
 	std::string protectedMime { };
 
 	enum class Context { Envelope, ProtectedEntity };
+
+	// Move-only: body, attachment and protected envelope bytes have one
+	// cleansing owner, and move assignment dismantles the destination
+	// before taking another.
+	Message () = default;
+	Message (const Message &) = delete;
+	Message & operator= (const Message &) = delete;
+	Message (Message && other) noexcept
+		: from (std::move (other.from)), subject (std::move (other.subject)), body (std::move (other.body)),
+		  headers (std::move (other.headers)), reply (std::move (other.reply)),
+		  attachments (std::move (other.attachments)), htmlProjection (other.htmlProjection),
+		  htmlSeen (other.htmlSeen), textSeen (other.textSeen),
+		  protectedMime (std::move (other.protectedMime)) { }
+	Message & operator= (Message && other) noexcept
+	{
+		if (this != &other)
+		{
+			ClearContent ();
+			from = std::move (other.from);
+			subject = std::move (other.subject);
+			body = std::move (other.body);
+			headers = std::move (other.headers);
+			reply = std::move (other.reply);
+			attachments = std::move (other.attachments);
+			htmlProjection = other.htmlProjection;
+			htmlSeen = other.htmlSeen;
+			textSeen = other.textSeen;
+			protectedMime = std::move (other.protectedMime);
+		}
+		return *this;
+	}
+	~Message () { ClearContent (); }
 
 	/// Wipe the current body, attachment bytes and protected wire
 	/// image before releasing them. Retain the envelope metadata.
@@ -641,17 +765,28 @@ struct Message
 		htmlProjection = false;
 	}
 
-	/// Borrow wire data only for this call. Refuse malformed
-	/// structure and messages with no accessible content.
+	/// Borrow wire data only for this call. Empty input yields an empty
+	/// message. Otherwise refuse malformed structure and non-empty input
+	/// with no accessible content: an empty plain-text part is valid,
+	/// while HTML must project visible text unless another part supplies
+	/// the body, attachment or protected envelope.
 	static std::optional<Message> Parse (std::string_view data, Context context = Context::Envelope)
 	{
-		if (data.empty () || data.size () > MaxMessage || data.find ('\0') != data.npos) return { };
+		if (data.size () > MaxMessage || data.find ('\0') != data.npos) return { };
 		Message result;
 		auto clear = modern::ScopeExit ([&] { result.ClearContent (); });
+		if (data.empty ())
+		{
+			clear.dismiss ();
+			return std::optional<Message> (std::move (result));
+		}
 		unsigned parts = 0;
-		if (!result.Part (data, 0, parts, context) || (result.body.empty () && result.attachments.empty ())) return { };
+		if (!result.Part (data, 0, parts, context)
+			|| (result.body.empty () && result.attachments.empty () && result.protectedMime.empty ()
+				&& (!result.textSeen || result.htmlSeen)))
+			return { };
 		clear.dismiss ();
-		return result;
+		return std::optional<Message> (std::move (result));
 	}
 
 private:
@@ -662,12 +797,15 @@ private:
 		item.contentType = fields.type.empty () ? "text/plain" : fields.type;
 		const auto & disposition = fields.dispositionParams;
 		const auto & type = fields.typeParams;
-		if (disposition.contains ("filename*") || (!disposition.contains ("filename") && type.contains ("name*")))
+		if (detail::HasExtendedParameter (disposition, "filename")
+			|| (!disposition.contains ("filename") && detail::HasExtendedParameter (type, "name")))
 		{
-			const auto & extended = disposition.contains ("filename*") ? disposition.at ("filename*") : type.at ("name*");
-			const auto filename = detail::ExtendedValue (extended);
-			if (!filename) return false;
-			item.filename = detail::Filename (*filename);
+			const bool fromDisposition = detail::HasExtendedParameter (disposition, "filename");
+			std::string filename;
+			if (!detail::DecodeExtendedParameter (fromDisposition ? disposition : type,
+					fromDisposition ? "filename" : "name", filename))
+				return false;
+			item.filename = detail::Filename (filename);
 		}
 		else if (disposition.contains ("filename"))
 			item.filename = detail::Filename (disposition.at ("filename"));
@@ -683,7 +821,8 @@ private:
 		return true;
 	}
 
-	bool Part (std::string_view data, unsigned depth, unsigned & parts, Context context, bool digest = false)
+	bool Part (std::string_view data, unsigned depth, unsigned & parts, Context context, bool digest = false,
+		bool securityLeaf = false)
 	{
 		if (++parts > MaxParts || depth > MaxPartDepth) return false;
 		const auto wire = data;
@@ -706,6 +845,16 @@ private:
 			from = headers.from;
 			subject = headers.subject;
 		}
+		if (securityLeaf)
+		{
+			// Validate the signature/control/ciphertext leaf without
+			// exposing it as a user attachment for export.
+			if (fields.type.empty () || fields.type.starts_with ("multipart/")) return false;
+			auto decoded = detail::Decode (data, fields.encoding);
+			if (!decoded) return false;
+			if (!decoded->empty ()) OPENSSL_cleanse (decoded->data (), decoded->size ());
+			return true;
+		}
 		// In multipart/digest, an untyped child is an encapsulated
 		// message. Its internal headers must stay out of the body.
 		if (digest && !fields.hasType) fields.type = "message/rfc822";
@@ -716,8 +865,9 @@ private:
 		if (inner && ((!depth && !fields.hasType) || media == "multipart/signed" || media == "multipart/encrypted"
 			|| media == "application/pgp-signature" || media == "application/pgp-encrypted")) return false;
 		if ((!fields.disposition.empty () && fields.disposition != "inline") || params.contains ("name")
-			|| params.contains ("name*") || fields.dispositionParams.contains ("filename")
-			|| fields.dispositionParams.contains ("filename*"))
+			|| detail::HasExtendedParameter (params, "name")
+			|| fields.dispositionParams.contains ("filename")
+			|| detail::HasExtendedParameter (fields.dispositionParams, "filename"))
 		{
 			if (inner && media.starts_with ("multipart/")) return false;
 			return AddAttachment (data, fields);
@@ -732,21 +882,30 @@ private:
 				const auto pair = detail::SecurityParts (data, boundary);
 				if (!pair) return false;
 				protectedMime = wire;
-				// Share one tree budget across the signed entity and the
-				// signature or ciphertext leaf. Reserve that leaf before
-				// parsing the protected content so the total cannot exceed
-				// MaxParts, and require the second envelope part to be one
-				// leaf rather than a nested container.
+				// Share one tree budget across the content and security
+				// leaf. Security leaves stay out of the exportable attachment
+				// list; encrypted control/ciphertext leaves are parsed only
+				// for structural validation.
 				if (++parts > MaxParts) return false;
-				unsigned signatureParts = 0;
-				return Part ((*pair)[0], 1, parts, context)
-					&& Part ((*pair)[1], 1, signatureParts, context) && signatureParts == 1;
+				unsigned leafParts = 0;
+				if (fields.type == "multipart/signed")
+				{
+					if (!Part ((*pair)[0], 1, parts, context)) return false;
+					if (!Part ((*pair)[1], 1, leafParts, context, false, true) || leafParts != 1) return false;
+					return true;
+				}
+				if (!Part ((*pair)[0], 1, parts, context, false, true)
+					|| !Part ((*pair)[1], 1, leafParts, context, false, true) || leafParts != 1)
+					return false;
+				return true;
 			}
 			return detail::Multipart (data, boundary, [&] (std::string_view part)
 				{ return Part (part, depth + 1, parts, context, media == "multipart/digest"); }, inner);
 		}
 		const bool html = media == "text/html";
 		if (!media.empty () && media != "text/plain" && !html) return AddAttachment (data, fields);
+		if (html) htmlSeen = true;
+		textSeen = true;
 		// Check the transfer encoding and charset of every
 		// protected text alternative, including hidden ones.
 		const bool display = body.empty () || (htmlProjection && !html);

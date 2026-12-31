@@ -17,6 +17,7 @@
 #include <ctime>
 #ifndef _WIN32
 #include <dirent.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 #endif
 #include <limits>

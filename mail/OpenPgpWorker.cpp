@@ -550,11 +550,8 @@ namespace
 		// A lowered RLIMIT_NOFILE need not cover inherited descriptors.
 		Check (::syscall (SYS_close_range, 4U, ~0U, 0U) == 0);
 #elif defined(__OpenBSD__)
-		for (;;)
-		{
-			if (::closefrom (4) == 0 || errno == EBADF) break;
-			Check (errno == EINTR);
-		}
+		// unistd/BSD closefrom(3) returns void and is uninterruptible.
+		::closefrom (4);
 #else
 		Check (false);
 #endif

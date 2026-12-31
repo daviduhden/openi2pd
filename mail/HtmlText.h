@@ -39,15 +39,84 @@ inline std::optional<std::uint32_t> HtmlEntity (std::string_view token)
 	return scalar;
 }
 
+/// Return a bounded, printable HTTP(S) or mailto link target from an
+/// anchor tag. Other schemes, malformed quoting and oversize values
+/// are ignored; the URL is display text and is never opened.
+inline std::string HtmlHref (std::string_view tag)
+{
+	size_t pos = 0;
+	auto space = [] (char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'; };
+	auto lower = [] (char c) { return c >= 'A' && c <= 'Z' ? static_cast<char> (c + 32) : c; };
+	if (tag.empty () || lower (tag.front ()) != 'a') return { };
+	++pos;
+	if (pos < tag.size () && !space (tag[pos]) && tag[pos] != '/' && tag[pos] != '>') return { };
+	while (pos < tag.size ())
+	{
+		while (pos < tag.size () && space (tag[pos])) ++pos;
+		if (pos >= tag.size () || tag[pos] == '/' || tag[pos] == '>') break;
+		const auto start = pos;
+		while (pos < tag.size () && tag[pos] != '=' && !space (tag[pos]) && tag[pos] != '/'
+			&& tag[pos] != '>') ++pos;
+		std::string name;
+		for (size_t i = start; i < pos; ++i) name += lower (tag[i]);
+		while (pos < tag.size () && space (tag[pos])) ++pos;
+		std::string value;
+		if (pos < tag.size () && tag[pos] == '=')
+		{
+			++pos;
+			while (pos < tag.size () && space (tag[pos])) ++pos;
+			if (pos < tag.size () && (tag[pos] == '"' || tag[pos] == '\''))
+			{
+				const char quote = tag[pos++];
+				const auto begin = pos;
+				while (pos < tag.size () && tag[pos] != quote) ++pos;
+				if (pos == tag.size ()) return { };
+				value.assign (tag.substr (begin, pos - begin));
+				++pos;
+			}
+			else
+			{
+				const auto begin = pos;
+				while (pos < tag.size () && !space (tag[pos]) && tag[pos] != '>') ++pos;
+				value.assign (tag.substr (begin, pos - begin));
+			}
+			while (pos < tag.size () && space (tag[pos])) ++pos;
+		}
+		if (name != "href") continue;
+		if (value.empty () || value.size () > 512) return { };
+		for (char c : value)
+			if (static_cast<unsigned char> (c) < 0x21 || static_cast<unsigned char> (c) > 0x7e) return { };
+		const auto scheme = [&] (std::string_view prefix)
+		{
+			return value.size () >= prefix.size ()
+				&& std::equal (prefix.begin (), prefix.end (), value.begin (),
+					[] (char a, char b) { return a == lower (b); });
+		};
+		if (!scheme ("http://") && !scheme ("https://") && !scheme ("mailto:")) return { };
+		return value;
+	}
+	return { };
+}
+
 /// Extract text from a bounded UTF-8 part. Omit all attributes,
 /// comments and active content. Never fetch resources, interpret
-/// styles or expose markup as a fallback. The caller must still
-/// sanitize controls after character references have been decoded.
+/// styles or expose markup as a fallback. Safe anchor targets are
+/// retained as visible bracketed text. The caller must still sanitize
+/// controls after character references have been decoded.
 inline std::optional<std::string> HtmlText (std::string_view input)
 {
 	std::string result;
 	std::vector<std::string> suppressed;
+	std::vector<std::string> links;
 	char separator = 0;
+	auto appendLink = [&] (const std::string & href)
+	{
+		if (href.empty ()) return;
+		if (!result.empty () && result.back () != ' ' && result.back () != '\n') result += ' ';
+		result += '[';
+		result += href;
+		result += ']';
+	};
 	while (!input.empty ())
 	{
 		if (!suppressed.empty ())
@@ -106,6 +175,16 @@ inline std::optional<std::string> HtmlText (std::string_view input)
 			{
 				if (suppressed.size () >= 32) return { };
 				suppressed.push_back (name);
+			}
+			else if (!closing && suppressed.empty () && name == "a" && !tag.empty ())
+			{
+				if (links.size () >= 32) return { };
+				links.push_back (HtmlHref (tag));
+			}
+			else if (closing && suppressed.empty () && name == "a" && !links.empty ())
+			{
+				appendLink (links.back ());
+				links.pop_back ();
 			}
 			if (suppressed.empty () && (name == "p" || name == "div" || name == "br" || name == "li"
 				|| name == "blockquote" || name == "tr" || name == "hr" || name == "pre"

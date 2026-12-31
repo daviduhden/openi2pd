@@ -19,6 +19,7 @@
 #include "../libi2pd/Modern.h"
 
 #include <openssl/crypto.h>
+#include <type_traits>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -129,7 +130,14 @@ class ProviderWorker::State::Proxy final : public Provider
 		auto provider = LocalProvider (m_State->root, m_Account, cancel.get_token ());
 		Require (provider != nullptr && !cancel.stop_requested () && !m_Stop.stop_requested (), Reason::Protection);
 		auto result = operation (*provider);
-		Require (!cancel.stop_requested () && !m_Stop.stop_requested (), Reason::Protection);
+		if (cancel.stop_requested () || m_Stop.stop_requested ())
+		{
+			// Cancellation can arrive after the provider produced plaintext;
+			// wipe an opened entity before converting success into failure.
+			if constexpr (std::is_same_v<decltype (result), Opened>)
+				if (!result.entity.empty ()) OPENSSL_cleanse (result.entity.data (), result.entity.size ());
+			throw Failure { Reason::Protection };
+		}
 		return result;
 	}
 	catch (...)

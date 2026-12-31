@@ -27,7 +27,8 @@ struct Script
 	bool capa = false, stat = false, list = false, listOne = false;
 	bool uidl = false, top = false, retr = false, rset = false;
 	bool quit = false, dele = false;
-	bool uidlOne = false, auth = false, canceled = false, data = false, blind = false, leaked = false;
+	bool uidlOne = false, auth = false, plain = false, plainPayload = false, canceled = false, data = false,
+		 blind = false, leaked = false;
 	bool failPayload = false, failDot = false;
 	unsigned recipients = 0, submissions = 0, headerRequests = 0;
 	size_t declared = 0, payload = 0;
@@ -51,6 +52,12 @@ struct Script
 		if (input == "QUIT\r\n") quit = true;
 		if (input.starts_with ("DELE")) dele = true;
 		if (input == "AUTH LOGIN\r\n") auth = true;
+		if (input == "AUTH PLAIN\r\n")
+		{
+			auth = true;
+			plain = true;
+		}
+		if (input == "AGEAeA==\r\n") plainPayload = true;
 		if (input == "*\r\n") canceled = true;
 		if (input.starts_with ("MAIL FROM:"))
 		{
@@ -145,6 +152,10 @@ void MimeFixtures ()
 	assert (latin && latin->subject == "caf\xc3\xa9" && latin->body == latin->subject);
 	const auto controls = Headers::Parse ("Subject: =?UTF-8?Q?=1B=0D=0A=E2=80=AE?=\r\n\r\n");
 	assert (controls && controls->subject == "    ");
+	const auto emptyBody = Message::Parse ("Subject: empty\r\nContent-Type: text/plain\r\n\r\n");
+	assert (emptyBody && emptyBody->subject == "empty" && emptyBody->body.empty ());
+	const auto emptyWire = Message::Parse ("");
+	assert (emptyWire && emptyWire->body.empty ());
 	assert (!Message::Parse ("Content-Type: text/plain; charset=utf-8\r\n\r\n\xc0\xaf"));
 	assert (!Message::Parse ("Content-Type: text/plain; charset=us-ascii\r\n\r\n\xc3\xa9"));
 	assert (!Message::Parse ("Content-Type: text/plain; charset=utf-16\r\n\r\nx"));
@@ -164,11 +175,22 @@ void MimeFixtures ()
 		"<body><p onclick=\"alert('x')\">A &amp; B</p><!--hidden-->"
 		"<script>if (1 < 2) alert(1)</script><a href='https://invalid/'>link</a>"
 		"<img alt='>' src='cid:private'><br>&#x4E2D;&#27;&#x202E;</body></html>");
-	assert (html && html->htmlProjection && html->body == "A & B\nlink\n\xe4\xb8\xad  ");
+	assert (html && html->htmlProjection
+		&& html->body == "A & B\nlink [https://invalid/]\n\xe4\xb8\xad  ");
 	assert (html->attachments.empty ());
+	const auto unsafeLink = Message::Parse (
+		"Content-Type: text/html\r\n\r\n<a href=\"javascript:alert(1)\">bad</a> "
+		"<a href=\"http://ok.i2p/a?x=1&amp;y=2\">good</a> <A HREF='mailto:user@mail.i2p'>mail</A>");
+	assert (unsafeLink && unsafeLink->body.find ("javascript:") == unsafeLink->body.npos);
+	assert (unsafeLink->body.find ("[http://ok.i2p/a?x=1&amp;y=2]") != unsafeLink->body.npos);
+	assert (unsafeLink->body.find ("[mailto:user@mail.i2p]") != unsafeLink->body.npos);
 	assert (!Message::Parse ("Content-Type: text/html\r\n\r\n<img src=\"unfinished>"));
 	assert (!Message::Parse ("Content-Type: text/html\r\n\r\ntext<script>unclosed"));
 	assert (!Message::Parse ("Content-Type: text/html\r\n\r\n<object>hidden</object>"));
+	const auto suppressedLink = Message::Parse (
+		"Content-Type: text/html\r\n\r\n<script></a></script><p>visible</p>");
+	assert (suppressedLink && suppressedLink->body == "visible"
+		&& suppressedLink->body.find ('[') == suppressedLink->body.npos);
 	const auto preferred = Message::Parse ("Content-Type: multipart/alternative; boundary=alt\r\n\r\n"
 		"--alt\r\nContent-Type: text/html\r\n\r\n<b>html</b>\r\n"
 		"--alt \t\r\nContent-Type: text/plain\r\n\r\nplain\r\n--alt-- \t\r\n");
@@ -189,6 +211,15 @@ void MimeFixtures ()
 	assert (extended && extended->body.empty () && extended->attachments.size () == 1);
 	assert (extended->attachments[0].filename == "_\xe4\xb8\xad.bin");
 	assert (extended->attachments[0].data == std::string ("\0\1\2", 3));
+	const auto continued = Message::Parse ("Content-Type: application/octet-stream\r\n"
+		"Content-Disposition: attachment;\r\n filename*0*=UTF-8''%E4%B8; filename*1*=%AD.bin\r\n"
+		"Content-Transfer-Encoding: base64\r\n\r\nAAEC\r\n");
+	assert (continued && continued->attachments.size () == 1);
+	assert (continued->attachments[0].filename == "\xe4\xb8\xad.bin");
+	assert (continued->attachments[0].data == std::string ("\0\1\2", 3));
+	assert (!Message::Parse ("Content-Disposition: attachment; filename*=UTF-8''a; filename*0=b\r\n\r\nx"));
+	assert (!Message::Parse ("Content-Disposition: attachment; filename*0=a; filename*2=b\r\n\r\nx"));
+	assert (!Message::Parse ("Content-Disposition: attachment; filename*0=a; filename*1*=b\r\n\r\nx"));
 	assert (!Message::Parse ("Content-Disposition: attachment; filename=\"unclosed\r\n\r\nx"));
 	assert (!Message::Parse ("Content-Disposition: attachment; filename*=UTF-8''%ZZ\r\n\r\nx"));
 	assert (!Message::Parse ("Content-Disposition: attachment; filename=a; FILENAME=b\r\n\r\nx"));
@@ -244,6 +275,15 @@ void OutgoingFixtures ()
 	assert (accepted.blind && !accepted.leaked && accepted.recipients == 4 && accepted.submissions == 1);
 	assert (accepted.declared == wire.size () && accepted.payload == accepted.declared);
 	assert (accepted.quit && accepted.replies.empty ());
+	Script plainOnly { { "220", "250-local", "250 AUTH PLAIN", "334 ", "235", "250", "250", "354",
+		"250", "221" } };
+	Send (plainOnly, "a", "x", "b", "s", "body");
+	assert (plainOnly.plain && plainOnly.plainPayload && !plainOnly.leaked && plainOnly.recipients == 1
+		&& plainOnly.submissions == 1 && plainOnly.quit);
+	Script forwarding { { "220", "250-local", "250 AUTH LOGIN", "334", "334", "235", "250", "251", "252",
+		"354", "250", "221" } };
+	Send (forwarding, "a", "x", "b,c", "s", "body");
+	assert (forwarding.recipients == 2 && forwarding.submissions == 1 && forwarding.quit);
 	Script tooLarge { { "220", "250-local", "250-AUTH LOGIN", "250 SIZE " + std::to_string (wire.size () - 1) } };
 	assert (FailedWith (Reason::TooLarge, [&] { Send (tooLarge, "a", "x", outgoing); }));
 	assert (!tooLarge.auth && tooLarge.sends == 1);
@@ -294,7 +334,6 @@ void SmtpFailures ()
 		assert (FailedWith (reason, [&] { submit (script); }));
 		assert (!script.auth && script.sends <= 1 && !script.data);
 	};
-	beforeAuth ({ "220", "250-local", "250 AUTH PLAIN" }, Reason::Unsupported);
 	beforeAuth ({ "220", "250-local", "250 AUTH XLOGIN" }, Reason::Unsupported);
 	beforeAuth ({ "220", "250-local", "250 AUTH=LOGIN" }, Reason::Unsupported);
 	beforeAuth ({ "220", "250 AUTH LOGIN" }, Reason::Unsupported);

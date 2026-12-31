@@ -195,10 +195,10 @@ template <class Channel> class Pop3Session
 		Require (line.starts_with (prefix));
 		auto size = ParseUnsigned (std::string_view (line).substr (prefix.size ()));
 		Require (size.has_value ());
-		// Invalidate an old selection even when the new size
-		// would independently prevent opening the message.
+		// Invalidate an old selection before checking the new size so a
+		// changed message reports Stale even when its new size is also
+		// oversized. Zero is a valid empty-message size.
 		Require (!expected || *expected == *size, Reason::Stale);
-		Require (*size != 0);
 		Require (*size <= MaxMessage, Reason::TooLarge);
 		// A single-message LIST must agree with this transaction's
 		// STAT, even for direct reads without a complete inventory.

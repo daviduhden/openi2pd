@@ -143,8 +143,8 @@ inline detail::Submission Protect (Provider & provider, std::string_view sender,
 	const auto clear = i2p::modern::ScopeExit ([&] { OPENSSL_cleanse (plain.data.data (), plain.data.size ()); });
 	mime::CheckPlan (plan, sender, plain);
 	const auto entity = std::string_view (plain.data).substr (plain.entityOffset);
-	detail::Submission submission { plain.data.substr (0, plain.entityOffset), std::move (plain.recipients),
-		plain.entityOffset };
+	detail::Submission submission (plain.data.substr (0, plain.entityOffset), std::move (plain.recipients),
+		plain.entityOffset);
 	auto & wire = submission.data;
 	auto clearWire = i2p::modern::ScopeExit ([&] { OPENSSL_cleanse (wire.data (), wire.size ()); });
 	std::string block;
