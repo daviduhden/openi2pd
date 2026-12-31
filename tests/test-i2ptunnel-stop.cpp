@@ -156,7 +156,7 @@ int main ()
 		// Fragmented USER, CRLF and hostname-only rewriting.
 		assert (client.Feed ("USER alice local", output, now) && output.empty ());
 		assert (client.Feed ("host server :Alice Smith\r\n", output, now));
-		assert (output == "USER alice hostname server :Alice Smith\r\n");
+		assert (output == "USER alice hostname localhost :Alice Smith\r\n");
 		assert (client.Feed ("USER bob 0 * :Bob Jones\r\n", output, now));
 		assert (output == "USER bob 0 * :Bob Jones\r\n");
 		assert (client.Feed ("USER carol 127.0.0.1 * :Carol\r\n", output, now));

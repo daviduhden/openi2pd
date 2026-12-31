@@ -88,10 +88,11 @@ std::shared_ptr<const View> Collect (const Networks & networks, std::size_t acti
 	const auto & target = selection.target;
 	const auto & members = session.Members (target);
 	const auto topic = session.Topic (target);
-	const bool complete = session.MembersComplete (target);
+	const auto complete = session.MembersComplete (target);
+	const auto smp = IsPrivatePeer (target) ? session.Smp (target) : SmpStatus { };
 	if (sameEvents && previous->completed == completed && previous->selection == selection
 		&& previous->members == members && previous->complete == complete && previous->topic == topic
-		&& previous->channels == session.Channels ()
+		&& previous->smp == smp && previous->channels == session.Channels ()
 		&& std::ranges::equal (previous->queries, session.Queries ())
 		&& std::ranges::equal (previous->capabilities, session.Capabilities ())
 		&& std::ranges::equal (previous->networks, networks, std::ranges::equal_to { }, std::identity { },
@@ -108,6 +109,7 @@ std::shared_ptr<const View> Collect (const Networks & networks, std::size_t acti
 	view->members = members;
 	view->topic = topic;
 	view->complete = complete;
+	view->smp = smp;
 	view->selection = std::move (selection);
 	if (network.provider) view->localFingerprint = network.provider->LocalFingerprint ();
 	view->events = sameEvents ? previous->events : std::make_shared<const std::deque<Event>> (session.Events ());

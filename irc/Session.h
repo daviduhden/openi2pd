@@ -27,8 +27,9 @@ namespace openi2pd::irc
 enum class Phase { Offline, Connecting, Registering, Online, Waiting, Closing, Closed };
 enum class Privacy { Block, RequireOtr, VerifiedOnly, Manual, Opportunistic, AllowPlain };
 enum class Security { Unavailable, Plain, Negotiating, Unverified, Verified, Changed, Finished, Failed };
-enum class Operation { Start, End, Verify, Untrust, Encrypt, Decrypt };
-enum class Kind { Message, Action, Notice, Join, Part, Quit, Nick, Kick, Topic, Names, Mode, Reply, Error, Status, Otr };
+enum class Operation { Start, End, Verify, Untrust, Encrypt, Decrypt, Smp, AbortSmp };
+enum class SmpState { Idle, Requested, InProgress, Failed, Answered };
+enum class Kind { Message, Action, Notice, Join, Part, Quit, Nick, Kick, Topic, Names, Mode, Reply, Error, Status, Otr, Invite };
 
 /// One operator-selected plaintext ircclient tunnel per session. The
 /// destination identifies the expected route. Only port goes to connect().
@@ -40,6 +41,7 @@ struct Configuration
 	std::vector<std::string> channels;
 	bool reconnect = false;
 	Privacy privacy = Privacy::RequireOtr;
+	std::string altNick;
 };
 
 bool Valid (const Configuration & config);
@@ -65,11 +67,25 @@ struct Event
 	~Event ();
 };
 
+struct SmpStatus
+{
+	SmpState state = SmpState::Idle;
+	unsigned progress = 0;
+	bool question = false;
+	bool operator== (const SmpStatus &) const = default;
+};
+
 struct PrivateResult
 {
 	bool ok = false;
 	std::vector<std::string> frames;
 	std::optional<std::string> plaintext;
+};
+
+struct PrivateFrames
+{
+	std::string peer;
+	std::vector<std::string> frames;
 };
 
 /// One provider per network and local account, owned by the caller.
@@ -82,12 +98,16 @@ public:
 	virtual ~PrivateProvider () = default;
 	virtual Security State (std::string_view peer) const = 0;
 	virtual std::string Fingerprint (std::string_view peer) const = 0;
+	virtual SmpStatus Smp (std::string_view) const { return { }; }
 	virtual PrivateResult Process (Operation op, std::string_view peer, std::string_view data) = 0;
 	virtual void Reset () noexcept = 0;
 	virtual void Forget (std::string_view) noexcept { Reset (); }
 	/// A non-frame direct message interrupts this peer's reassembly.
 	virtual void DiscardPartial (std::string_view) noexcept { }
 	virtual void Poll () noexcept { }
+	/// Provider-initiated frames (for example an SMP timeout abort) that
+	/// must be queued through the same bounded private-message path.
+	virtual std::vector<PrivateFrames> TakePendingFrames () noexcept { return { }; }
 };
 
 /// A session, its transport and the optional provider share one owner
@@ -98,7 +118,18 @@ public:
 	using Clock = std::chrono::steady_clock;
 	using Time = Clock::time_point;
 	static constexpr std::size_t MaxEvents = 512, MaxQueued = 64, MaxChannels = 16, MaxPeers = 64;
+	static constexpr std::size_t MaxSmpSecret = 256;
 	static constexpr std::size_t MaxMembers = 512, MaxMembersTotal = 2048, MaxChanges = 128;
+
+	static std::string_view SmpSecret (std::string_view arguments) noexcept
+	{
+		return arguments.size () > 4 && arguments[3] == ' ' ? arguments.substr (4) : std::string_view { };
+	}
+	static bool ValidSmpSecret (std::string_view secret) noexcept
+	{
+		return !secret.empty () && secret.size () <= MaxSmpSecret && secret.find ('\0') == secret.npos
+			&& IsText (secret);
+	}
 
 	explicit Session (Configuration config, PrivateProvider * provider = nullptr);
 	~Session ();
@@ -127,6 +158,7 @@ public:
 	CaseMap Mapping () const { return m_Mapping; }
 	Security Protection (std::string_view peer) const;
 	std::string Fingerprint (std::string_view peer) const;
+	SmpStatus Smp (std::string_view peer) const;
 	void Clear () { m_Events.clear (); }
 
 	/// Synchronous adapter boundary. Retire the old stream on each new
@@ -179,6 +211,7 @@ private:
 	void Begin (Time now);
 	void Finish ();
 	bool Queue (std::string line, std::string_view target = { }, bool frame = false);
+	bool QueueProviderFrames (std::string_view peer, const std::vector<std::string> & frames);
 	bool CancelUnsent (std::string_view command, std::string_view target = { });
 	bool PendingPrivate (std::string_view peer, bool includeFrames) const;
 	bool Chat (Kind kind, std::string_view target, std::string_view text);
@@ -223,7 +256,7 @@ private:
 	PrivateProvider * m_Provider;
 	Phase m_Phase = Phase::Offline;
 	std::uint64_t m_Epoch = 0, m_EventSerial = 0, m_SelectionSerial = 0;
-	bool m_Quit = false;
+	bool m_Quit = false, m_AltAttempted = false;
 	std::optional<std::uint64_t> m_PingWrite;
 	std::uint64_t m_Writes = 0, m_WritesAtLineStart = 0, m_WelcomeWrite = 0, m_NickWrite = 0, m_CapWrite = 0;
 	unsigned int m_Attempts = 0;
@@ -240,7 +273,7 @@ private:
 	std::deque<Event> m_Events;
 	CaseMap m_Mapping = CaseMap::Rfc1459;
 	std::size_t m_NickLimit = MaxNick, m_ChannelLimit = MaxChannel;
-	std::string m_Types = "#&", m_Prefixes = "@+", m_Roles = "ov";
+	std::string m_Types = "#&+!", m_Prefixes = "@+", m_Roles = "ov";
 	std::array<std::string, 4> m_Groups { "beI", "k", "l", "imnpst" };
 	std::set<std::string> m_Offered, m_Enabled, m_Requested, m_Acknowledged, m_Withdrawn;
 	Negotiation m_Cap = Negotiation::Initial;

@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -32,10 +33,15 @@ extern "C"
 #include <libotr/proto.h>
 #include <libotr/message.h>
 #include <libotr/privkey.h>
+#include <libotr/sm.h>
 }
 
 namespace openi2pd::irc
 {
+// Deterministic SMP timeout seam for tests/test-irc-otr.cpp. Production
+// leaves the offset at zero and keeps the provider single-owner.
+void SetOtrTestClockOffset (std::chrono::seconds offset) noexcept;
+
 namespace
 {
 using namespace std::chrono_literals;
@@ -44,10 +50,18 @@ using User = std::unique_ptr<std::remove_pointer_t<OtrlUserState>, decltype (&ot
 using Prints = std::map<std::string, std::string, std::less<>>;
 using Frames = std::vector<std::string>;
 
+std::chrono::seconds TestClockOffset { };
+
+Session::Time Now ()
+{
+	return Session::Clock::now () + TestClockOffset;
+}
+
 constexpr char Protocol[] = "openi2pd-irc";
 constexpr char Query[] = "?OTRv3?";
 constexpr char KeyFile[] = "identity.key", TrustFile[] = "verified";
 constexpr std::size_t MaxFile = 16 * 1024;
+constexpr auto SmpTimeout = 120s;
 // libotr 4.1.1 reserves 36 envelope bytes and the terminating NUL.
 // Leave space for the server-added nick, host and IRCv3 tags.
 constexpr std::size_t Outgoing = 256, MaxParts = 64, Envelope = 37, Payload = Outgoing - Envelope;
@@ -236,7 +250,7 @@ struct Assembly
 			from = source;
 			to = target;
 			count = total;
-			deadline = Session::Clock::now () + 30s;
+			deadline = Now () + 30s;
 		}
 		else if (from != source || to != target || count != total) return false;
 		frame.remove_suffix (1);
@@ -246,6 +260,14 @@ struct Assembly
 	}
 };
 
+struct SmpEvent
+{
+	OtrlSMPEvent event = OTRL_SMPEVENT_NONE;
+	unsigned short progress = 0;
+	bool question = false;
+	bool seen = false;
+};
+
 // One synchronous library call may produce a protocol reply or a
 // heartbeat. Collect the entire result before exposing any frames.
 struct Batch
@@ -253,8 +275,11 @@ struct Batch
 	OtrlUserState user;
 	const std::string & account, & peer;
 	unsigned local, remote;
+	bool requireData = false;
 	bool failed = false;
+	SmpEvent smp { };
 	Frames frames { };
+	std::map<std::string, Frames> * pollPending = nullptr;
 
 	bool Matches (const char * name, const char * protocol, const char * recipient) const noexcept
 	{
@@ -298,6 +323,24 @@ struct Batch
 		}
 		return check.index == count && check.count == count && check.to == remote && check.wire == value;
 	}
+
+	// Poll can emit frames for several conversations in one libotr call.
+	// Validate and fragment each one with the same per-peer Batch path
+	// used by Process before queuing it for delivery.
+	bool AddPoll (const char * peer, const char * wire)
+	{
+		if (!pollPending || !peer || !wire) return false;
+		Header header;
+		if (!header.Read (wire) || header.from != local || !header.to) return false;
+		const std::string peerName (peer);
+		Batch one { user, account, peerName, local, header.to };
+		if (!one.Matches (account, Protocol, peer) || !one.Add (wire, false) || one.failed || one.frames.empty ())
+			return false;
+		auto & frames = (*pollPending)[peer];
+		frames.insert (frames.end (), std::make_move_iterator (one.frames.begin ()),
+			std::make_move_iterator (one.frames.end ()));
+		return true;
+	}
 };
 
 const OtrlMessageAppOps Operations = []
@@ -306,7 +349,14 @@ const OtrlMessageAppOps Operations = []
 	ops.policy = [] (void *, ConnContext *) noexcept -> OtrlPolicy
 		{ return OTRL_POLICY_ALLOW_V3 | OTRL_POLICY_REQUIRE_ENCRYPTION; };
 	ops.is_logged_in = [] (void * data, const char * account, const char * protocol, const char * peer) noexcept
-		{ return data && static_cast<Batch *> (data)->Matches (account, protocol, peer) ? 1 : 0; };
+	{
+		if (!data) return 0;
+		const auto & batch = *static_cast<Batch *> (data);
+		if (batch.pollPending)
+			return account && batch.account == account && protocol && std::string_view (protocol) == Protocol
+				&& peer && IsPrivatePeer (peer) ? 1 : 0;
+		return batch.Matches (account, protocol, peer) ? 1 : 0;
+	};
 	ops.inject_message = [] (void * data, const char * account, const char * protocol, const char * peer,
 		const char * wire) noexcept
 	{
@@ -314,7 +364,11 @@ const OtrlMessageAppOps Operations = []
 		auto & batch = *static_cast<Batch *> (data);
 		try
 		{
-			if (!batch.Matches (account, protocol, peer) || !batch.Add (wire, false)) batch.failed = true;
+			const bool valid = batch.pollPending
+				? account && batch.account == account && protocol && std::string_view (protocol) == Protocol
+					&& batch.AddPoll (peer, wire)
+				: batch.Matches (account, protocol, peer) && batch.Add (wire, batch.requireData);
+			if (!valid) batch.failed = true;
 		}
 		catch (...) { batch.failed = true; }
 	};
@@ -324,24 +378,45 @@ const OtrlMessageAppOps Operations = []
 			&& event != OTRL_MSGEVENT_LOG_HEARTBEAT_SENT)
 			static_cast<Batch *> (data)->failed = true;
 	};
-	// No question, answer, symmetric key or automatic trust crosses
-	// this interface. Only the operator's fingerprint check can pin.
-	ops.handle_smp_event = [] (void * data, OtrlSMPEvent, ConnContext *, unsigned short, char *) noexcept
+	// Record only the event kind, progress and question presence.
+	// Never read the library's question pointer: libotr may pass it
+	// without a bounded terminator. A later explicit check or a
+	// completed shared-secret comparison persists verification.
+	ops.handle_smp_event = [] (void * data, OtrlSMPEvent event, ConnContext *,
+		unsigned short progress, char * question) noexcept
 	{
-		if (data) static_cast<Batch *> (data)->failed = true;
+		if (!data) return;
+		try
+		{
+			auto & batch = *static_cast<Batch *> (data);
+			if (event == OTRL_SMPEVENT_NONE) return;
+			if (batch.smp.seen)
+			{
+				batch.failed = true;
+				return;
+			}
+			batch.smp = { event, progress, question != nullptr, true };
+		}
+		catch (...) { static_cast<Batch *> (data)->failed = true; }
 	};
 	return ops;
 } ();
+
+enum class SmpPhase { None, Requested, InProgress, Failed, Answered };
 
 struct Conversation
 {
 	unsigned remote = 0;
 	bool answeredQuery = false;
 	Security state = Security::Negotiating;
-	Session::Time deadline = Session::Clock::now () + 60s;
+	Session::Time deadline = Now () + 60s;
 	Assembly incoming;
 	Frames withheld;
 	std::string print;
+	SmpPhase smp = SmpPhase::None;
+	unsigned short smpProgress = 0;
+	bool smpQuestion = false;
+	Session::Time smpDeadline { };
 };
 
 class Provider final : public OtrProvider
@@ -391,9 +466,30 @@ public:
 		return it == m_Peers.end () || m_Failed ? std::string { } : it->second.print;
 	}
 
+	SmpStatus Smp (std::string_view peer) const override
+	{
+		if (m_Failed) return { SmpState::Failed, 0, false };
+		const auto it = m_Peers.find (peer);
+		if (it == m_Peers.end ()) return { };
+		const auto & chat = it->second;
+		SmpStatus status;
+		switch (chat.smp)
+		{
+		case SmpPhase::None: return { };
+		case SmpPhase::Requested: status.state = SmpState::Requested; break;
+		case SmpPhase::InProgress: status.state = SmpState::InProgress; break;
+		case SmpPhase::Failed: status.state = SmpState::Failed; break;
+		case SmpPhase::Answered: status.state = SmpState::Answered; break;
+		}
+		status.progress = status.state == SmpState::InProgress ? std::min<unsigned> (chat.smpProgress, 100u) : 0;
+		status.question = status.state == SmpState::Requested ? chat.smpQuestion : false;
+		return status;
+	}
+
 	void Reset () noexcept override
 	{
 		m_Peers.clear ();
+		m_Pending.clear ();
 		otrl_context_forget_all (m_User.get ());
 		otrl_instag_forget_all (m_User.get ());
 		m_Instance = 0;
@@ -401,10 +497,19 @@ public:
 
 	void Forget (std::string_view peer) noexcept override
 	{
+		std::erase_if (m_Pending, [&] (const PrivateFrames & item)
+			{ return std::string_view (item.peer) == peer; });
 		const auto it = m_Peers.find (peer);
 		if (it == m_Peers.end ()) return;
 		if (Retire (it->first, it->second)) m_Peers.erase (it);
 		else Reset ();
+	}
+
+	std::vector<PrivateFrames> TakePendingFrames () noexcept override
+	{
+		auto pending = std::move (m_Pending);
+		m_Pending.clear ();
+		return pending;
 	}
 
 	void DiscardPartial (std::string_view peer) noexcept override
@@ -415,15 +520,61 @@ public:
 
 	void Poll () noexcept override
 	{
-		const auto now = Session::Clock::now ();
+		const auto now = Now ();
 		if (now >= m_NextPoll)
 		{
-			otrl_message_poll (m_User.get (), &Operations, nullptr);
+			try
+			{
+				std::map<std::string, Frames> pendingPoll;
+				const std::string noPeer;
+				Batch pollBatch { m_User.get (), m_Account, noPeer, m_Instance, 0 };
+				pollBatch.pollPending = &pendingPoll;
+				otrl_message_poll (m_User.get (), &Operations, &pollBatch);
+				if (pollBatch.failed)
+				{
+					m_Failed = true;
+					return;
+				}
+				for (auto & [peer, frames] : pendingPoll)
+					if (!frames.empty ()) m_Pending.push_back ({ peer, std::move (frames) });
+			}
+			catch (...)
+			{
+				m_Failed = true;
+				return;
+			}
 			m_NextPoll = now + std::chrono::seconds (otrl_message_poll_get_default_interval (m_User.get ()));
 		}
 		for (auto it = m_Peers.begin (); it != m_Peers.end ();)
 		{
-			const auto & chat = it->second;
+			auto & chat = it->second;
+			if ((chat.smp == SmpPhase::Requested || chat.smp == SmpPhase::InProgress)
+				&& now >= chat.smpDeadline)
+			{
+				// Build a real SMP_ABORT TLV for the peer and release the
+				// library's secret-derived MPIs before marking the attempt
+				// failed. Poll may not emit a second frame for a stale
+				// conversation.
+				try
+				{
+					if (auto * context = Context (it->first, chat.remote); context && context->smstate)
+					{
+						Batch batch { m_User.get (), m_Account, it->first, m_Instance, chat.remote };
+						batch.requireData = true;
+						otrl_message_abort_smp (m_User.get (), &Operations, &batch, context);
+						if (!batch.failed && !batch.frames.empty ())
+							m_Pending.push_back ({ it->first, std::move (batch.frames) });
+					}
+				}
+				catch (...)
+				{
+				}
+				ClearSmp (it->first, chat);
+				chat.smp = SmpPhase::Failed;
+				chat.smpProgress = 0;
+				chat.smpQuestion = false;
+				chat.smpDeadline = { };
+			}
 			if (((chat.state == Security::Negotiating || !chat.withheld.empty ()) && now >= chat.deadline)
 				|| (chat.incoming.index && now >= chat.incoming.deadline))
 			{
@@ -543,6 +694,13 @@ private:
 	bool Trust (Batch & batch, Conversation & chat, Operation op, std::string_view data);
 	bool Encrypt (Batch & batch, const Conversation & chat, std::string_view text);
 	bool Receive (Batch & batch, Conversation & chat, std::string_view data, PrivateResult & result);
+	bool SendSmp (Batch & batch, Conversation & chat, std::string_view secret);
+	bool AbortSmp (Batch & batch, Conversation & chat);
+	bool AbortSmpQuiet (Batch & batch, Conversation & chat) noexcept;
+	bool ApplySmp (Batch & batch, Conversation & chat);
+	bool MarkVerified (const std::string & peer, Conversation & chat, const std::string & print);
+	void ClearSmp (const std::string & peer, Conversation & chat) noexcept;
+	std::vector<std::string> TakePendingFor (std::string_view peer);
 
 	Profile m_Profile;
 	User m_User { otrl_userstate_create (), &otrl_userstate_free };
@@ -553,7 +711,207 @@ private:
 	bool m_Failed = false;
 	Prints m_Verified, m_Known;
 	std::map<std::string, Conversation, std::less<>> m_Peers;
+	std::vector<PrivateFrames> m_Pending;
 };
+
+void Provider::ClearSmp (const std::string & peer, Conversation & chat) noexcept
+{
+	try
+	{
+		// libotr owns the OtrlSMState allocation for the connection lifetime;
+		// otrl_sm_state_free releases and resets its MPIs (g1 becomes NULL)
+		// while keeping the struct pointer valid for lazy reinitialization.
+		if (auto * context = Context (peer, chat.remote); context && context->smstate)
+			otrl_sm_state_free (context->smstate);
+	}
+	catch (...)
+	{
+	}
+	chat.smp = SmpPhase::None;
+	chat.smpProgress = 0;
+	chat.smpQuestion = false;
+	chat.smpDeadline = { };
+}
+
+bool Provider::AbortSmpQuiet (Batch & batch, Conversation & chat) noexcept
+{
+	try
+	{
+		if (chat.smp == SmpPhase::Requested || chat.smp == SmpPhase::InProgress)
+		{
+			if (auto * context = Context (batch.peer, chat.remote); context && context->smstate)
+			{
+				batch.requireData = true;
+				otrl_message_abort_smp (m_User.get (), &Operations, &batch, context);
+			}
+		}
+		ClearSmp (batch.peer, chat);
+		return !batch.failed;
+	}
+	catch (...)
+	{
+		batch.failed = true;
+		ClearSmp (batch.peer, chat);
+		return false;
+	}
+}
+
+bool Provider::MarkVerified (const std::string & peer, Conversation & chat, const std::string & print)
+{
+	if (print.empty () || !ValidPrint (print) || chat.print != print) return false;
+	const auto verified = m_Verified.find (peer);
+	if (verified != m_Verified.end () && verified->second == print)
+	{
+		chat.state = Security::Verified;
+		return true;
+	}
+	Prints updated = m_Verified;
+	updated.insert_or_assign (peer, print);
+	// Shared-secret success follows the same durable trust replacement
+	// rule as an explicit fingerprint check. A failed save blocks use.
+	if (!Save (updated, true))
+	{
+		m_Failed = true;
+		return false;
+	}
+	m_Verified.swap (updated);
+	m_Known.insert_or_assign (peer, print);
+	chat.state = Security::Verified;
+	return true;
+}
+
+std::vector<std::string> Provider::TakePendingFor (std::string_view peer)
+{
+	std::vector<std::string> frames;
+	for (auto it = m_Pending.begin (); it != m_Pending.end ();)
+	{
+		if (std::string_view (it->peer) == peer)
+		{
+			frames.insert (frames.end (), std::make_move_iterator (it->frames.begin ()),
+				std::make_move_iterator (it->frames.end ()));
+			it = m_Pending.erase (it);
+		}
+		else
+			++it;
+	}
+	return frames;
+}
+
+bool Provider::ApplySmp (Batch & batch, Conversation & chat)
+{
+	if (!batch.smp.seen) return true;
+	const auto now = Now ();
+	const auto progress = static_cast<unsigned short> (std::min<unsigned> (batch.smp.progress, 100u));
+	switch (batch.smp.event)
+	{
+	case OTRL_SMPEVENT_NONE:
+		return true;
+	case OTRL_SMPEVENT_ASK_FOR_SECRET:
+	case OTRL_SMPEVENT_ASK_FOR_ANSWER:
+		chat.smp = SmpPhase::Requested;
+		chat.smpProgress = 0;
+		chat.smpQuestion = batch.smp.event == OTRL_SMPEVENT_ASK_FOR_ANSWER;
+		chat.smpDeadline = now + SmpTimeout;
+		return true;
+	case OTRL_SMPEVENT_IN_PROGRESS:
+		if (chat.smp != SmpPhase::InProgress) chat.smpDeadline = now + SmpTimeout;
+		chat.smp = SmpPhase::InProgress;
+		chat.smpProgress = progress;
+		return true;
+	case OTRL_SMPEVENT_SUCCESS:
+	{
+		if (chat.smpQuestion)
+		{
+			// Answering a peer's question proves our identity to the
+			// asker. It does not authenticate the asker to us.
+			const bool verified = chat.state == Security::Verified;
+			ClearSmp (batch.peer, chat);
+			if (!verified) chat.smp = SmpPhase::Answered;
+			return true;
+		}
+		const bool verified = MarkVerified (batch.peer, chat, chat.print);
+		ClearSmp (batch.peer, chat);
+		return verified;
+	}
+	case OTRL_SMPEVENT_FAILURE:
+		ClearSmp (batch.peer, chat);
+		chat.smp = SmpPhase::Failed;
+		chat.smpProgress = 0;
+		chat.smpQuestion = false;
+		chat.smpDeadline = { };
+		return true;
+	case OTRL_SMPEVENT_ABORT:
+		ClearSmp (batch.peer, chat);
+		return true;
+	case OTRL_SMPEVENT_CHEATED:
+	case OTRL_SMPEVENT_ERROR:
+		try
+		{
+			if (auto * context = Context (batch.peer, chat.remote); context && context->smstate)
+			{
+				batch.requireData = true;
+				otrl_message_abort_smp (m_User.get (), &Operations, &batch, context);
+			}
+		}
+		catch (...)
+		{
+			batch.failed = true;
+		}
+		ClearSmp (batch.peer, chat);
+		chat.smp = SmpPhase::Failed;
+		chat.smpProgress = 0;
+		chat.smpQuestion = false;
+		chat.smpDeadline = { };
+		return true;
+	}
+	return false;
+}
+
+bool Provider::SendSmp (Batch & batch, Conversation & chat, std::string_view secret)
+{
+	if (!Session::ValidSmpSecret (secret)) return false;
+	if (chat.state != Security::Verified && chat.state != Security::Unverified) return false;
+	if (chat.smp == SmpPhase::InProgress) return false;
+	auto * context = Context (batch.peer, chat.remote);
+	if (!context || !context->smstate || context->msgstate != OTRL_MSGSTATE_ENCRYPTED
+		|| context->protocol_version != 3 || chat.print.empty () || ActivePrint (context) != chat.print)
+		return false;
+	const bool respond = chat.smp == SmpPhase::Requested;
+	const bool question = respond && chat.smpQuestion;
+	std::vector<unsigned char> key (secret.size ());
+	std::memcpy (key.data (), secret.data (), key.size ());
+	auto erase = ScopeExit ([&] { OPENSSL_cleanse (key.data (), key.size ()); });
+	batch.requireData = true;
+	if (respond)
+		otrl_message_respond_smp (m_User.get (), &Operations, &batch, context, key.data (), key.size ());
+	else
+		otrl_message_initiate_smp (m_User.get (), &Operations, &batch, context, key.data (), key.size ());
+	if (batch.failed || batch.smp.seen || batch.frames.empty ()) return false;
+	chat.smp = SmpPhase::InProgress;
+	chat.smpProgress = 0;
+	chat.smpQuestion = question;
+	chat.smpDeadline = Now () + SmpTimeout;
+	return true;
+}
+
+bool Provider::AbortSmp (Batch & batch, Conversation & chat)
+{
+	if (chat.state != Security::Verified && chat.state != Security::Unverified) return false;
+	auto * context = Context (batch.peer, chat.remote);
+	if (!context || !context->smstate || context->msgstate != OTRL_MSGSTATE_ENCRYPTED
+		|| context->protocol_version != 3 || chat.print.empty () || ActivePrint (context) != chat.print)
+		return false;
+	if (chat.smp != SmpPhase::Requested && chat.smp != SmpPhase::InProgress)
+	{
+		ClearSmp (batch.peer, chat);
+		return true;
+	}
+	batch.requireData = true;
+	otrl_message_abort_smp (m_User.get (), &Operations, &batch, context);
+	const bool sent = !batch.failed && !batch.frames.empty ();
+	ClearSmp (batch.peer, chat);
+	return sent;
+}
 
 bool Provider::Trust (Batch & batch, Conversation & chat, Operation op, std::string_view data)
 {
@@ -580,7 +938,16 @@ bool Provider::Trust (Batch & batch, Conversation & chat, Operation op, std::str
 	m_Verified.swap (updated);
 	known->second.swap (print);
 	chat.state = op == Operation::Verify ? Security::Verified : Security::Unverified;
-	batch.frames.swap (chat.withheld);
+	if (chat.smp == SmpPhase::Requested || chat.smp == SmpPhase::InProgress)
+		(void)AbortSmpQuiet (batch, chat);
+	else
+		ClearSmp (batch.peer, chat);
+	if (!chat.withheld.empty ())
+	{
+		batch.frames.insert (batch.frames.end (), std::make_move_iterator (chat.withheld.begin ()),
+			std::make_move_iterator (chat.withheld.end ()));
+		chat.withheld.clear ();
+	}
 	return true;
 }
 
@@ -647,12 +1014,27 @@ bool Provider::Receive (Batch & batch, Conversation & chat, std::string_view dat
 	if (batch.failed || !context || context != Context (batch.peer, chat.remote)
 		|| context->our_instance != m_Instance || context->their_instance != chat.remote)
 		return false;
+	bool sawSmpAbort = false;
 	for (const auto * tlv = tlvs; tlv; tlv = tlv->next)
-		if (tlv->type != OTRL_TLV_PADDING && tlv->type != OTRL_TLV_DISCONNECTED) return false;
+	{
+		if (tlv->type == OTRL_TLV_SMP_ABORT) sawSmpAbort = true;
+		switch (tlv->type)
+		{
+		case OTRL_TLV_PADDING:
+		case OTRL_TLV_DISCONNECTED:
+		case OTRL_TLV_SMP1:
+		case OTRL_TLV_SMP2:
+		case OTRL_TLV_SMP3:
+		case OTRL_TLV_SMP4:
+		case OTRL_TLV_SMP_ABORT:
+		case OTRL_TLV_SMP1Q: break;
+		default: return false;
+		}
+	}
 	if (context->msgstate == OTRL_MSGSTATE_FINISHED)
 	{
 		chat.state = Security::Finished;
-		return internal && !plain;
+		return internal && (!plain || !*plain);
 	}
 	if (context->msgstate != OTRL_MSGSTATE_ENCRYPTED)
 		return internal && !plain && chat.state == Security::Negotiating && !batch.frames.empty ();
@@ -690,9 +1072,17 @@ bool Provider::Receive (Batch & batch, Conversation & chat, std::string_view dat
 		return true;
 	}
 	if (print != chat.print || header.type != OTRL_MSGTYPE_DATA) return false;
-	if (internal) return !plain;
-	// A null replacement is libotr's ordinary plaintext path.
-	if (!plain || !IsChatText (plain)) return false;
+	if (sawSmpAbort && !batch.smp.seen) ClearSmp (batch.peer, chat);
+	if (batch.smp.seen && !ApplySmp (batch, chat)) return false;
+	if (internal)
+	{
+		if (plain && *plain) return false;
+		return true;
+	}
+	// A null replacement is libotr's ordinary plaintext path. An SMP
+	// TLV-only data message may also have an empty decrypted body.
+	if (!plain || !*plain) return batch.smp.seen;
+	if (!IsChatText (plain)) return false;
 	// Keep short plaintext out of moved-from inline string storage.
 	result.plaintext.emplace ().reserve (MaxLine);
 	result.plaintext->assign (plain);
@@ -705,7 +1095,34 @@ PrivateResult Provider::Process (Operation op, std::string_view peer, std::strin
 	{
 		if (m_Failed || !ValidPeer (peer)) return { };
 		Poll ();
+		if (m_Failed)
+		{
+			Reset ();
+			return { };
+		}
+		// Reject malformed operations before taking the peer's pending
+		// asynchronous frames, otherwise an invalid request would discard a
+		// timeout abort that the next Tick or valid operation must deliver.
+		if (op == Operation::Smp && !Session::ValidSmpSecret (data)) return { };
+		if (op == Operation::AbortSmp && !data.empty ()) return { };
 		if (op == Operation::Decrypt && !data.starts_with ("?OTR|")) DiscardPartial (peer);
+		if (op == Operation::Smp)
+		{
+			const auto existing = m_Peers.find (peer);
+			if (existing != m_Peers.end () && existing->second.smp == SmpPhase::InProgress) return { };
+		}
+		// Take pending asynchronous frames only when returning a successful
+		// result; invalid requests and failure paths leave them for Tick (or
+		// let Forget/Reset retire the conversation) instead of dropping them.
+		auto complete = [this, peer] (PrivateResult result)
+		{
+			auto pending = TakePendingFor (peer);
+			if (pending.empty ()) return result;
+			pending.insert (pending.end (), std::make_move_iterator (result.frames.begin ()),
+				std::make_move_iterator (result.frames.end ()));
+			result.frames = std::move (pending);
+			return result;
+		};
 		const bool start = op == Operation::Start && data.empty ();
 		if (start || (op == Operation::Decrypt && data == Query))
 		{
@@ -715,12 +1132,13 @@ PrivateResult Provider::Process (Operation op, std::string_view peer, std::strin
 				const auto & chat = previous->second;
 				// Repeated remote queries cannot reset the original
 				// deadline or displace a pending comparison.
-				if (!start && chat.state == Security::Changed) return { true, { }, { } };
+				if (!start && chat.state == Security::Changed) return complete (PrivateResult { true, { }, { } });
 				if (!start && chat.state == Security::Negotiating)
 				{
-					if (chat.answeredQuery || chat.remote) return { true, { }, { } };
+					if (chat.answeredQuery || chat.remote) return complete (PrivateResult { true, { }, { } });
 				}
-				else Forget (peer);
+				else if (Retire (previous->first, previous->second)) m_Peers.erase (previous);
+				else Reset ();
 			}
 			else if (m_Peers.size () >= Session::MaxPeers) return { };
 			if (!BeginEpoch ())
@@ -731,7 +1149,7 @@ PrivateResult Provider::Process (Operation op, std::string_view peer, std::strin
 			auto & conversation = m_Peers.try_emplace (std::string (peer)).first->second;
 			// The protocol query is complete. libotr's default query
 			// also contains an account name, HTML and line breaks.
-			if (start) return { true, { Query }, { } };
+			if (start) return complete (PrivateResult { true, { Query }, { } });
 			conversation.answeredQuery = true;
 		}
 		const auto it = m_Peers.find (peer);
@@ -766,6 +1184,19 @@ PrivateResult Provider::Process (Operation op, std::string_view peer, std::strin
 			case Operation::Decrypt:
 				result.ok = Receive (batch, chat, data, result);
 				break;
+			case Operation::Smp:
+				if (chat.state != Security::Verified && chat.state != Security::Unverified) return { };
+				result.ok = SendSmp (batch, chat, data);
+				break;
+			case Operation::AbortSmp:
+				if (chat.state != Security::Verified && chat.state != Security::Unverified) return { };
+				result.ok = AbortSmp (batch, chat);
+				break;
+		}
+		if (m_Failed)
+		{
+			Reset ();
+			return { };
 		}
 		if (!result.ok || batch.failed)
 		{
@@ -774,7 +1205,7 @@ PrivateResult Provider::Process (Operation op, std::string_view peer, std::strin
 		}
 		result.frames.swap (batch.frames);
 		if (chat.state == Security::Finished) Forget (peer);
-		return result;
+		return complete (std::move (result));
 	}
 	catch (...)
 	{
@@ -782,6 +1213,11 @@ PrivateResult Provider::Process (Operation op, std::string_view peer, std::strin
 		return { };
 	}
 }
+}
+
+void SetOtrTestClockOffset (std::chrono::seconds offset) noexcept
+{
+	TestClockOffset = offset;
 }
 
 std::unique_ptr<OtrProvider> OpenOtr (const Configuration & config, std::uint16_t servicePort,

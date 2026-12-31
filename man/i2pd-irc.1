@@ -5,13 +5,14 @@
 .Os openi2pd 4.3.0
 .Sh NAME
 .Nm i2pd-irc
-.Nd use IRC over I2P in a Unix terminal
+.Nd use IRC over I2P in a Unix terminal (Win32 console source builds also supported)
 .Sh SYNOPSIS
 .Nm
 .Op Fl -lang Ar language
 .Op Fl -keymap Ar profile
 .Op Fl -socket Ar path | Fl -trust-external-tunnel
 .Fl -network Ar label destination local-port service-port nickname
+.Op Fl -alt-nick Ar nickname
 .Op Fl -join Ar channel
 .Op Fl -connect
 .Op Fl -reconnect
@@ -33,6 +34,19 @@ tunnel bound to 127.0.0.1 and run the program under the same account
 as the router.
 The program checks each listener before and after connecting.
 It starts offline unless you request a connection.
+.Pp
+Global options such as
+.Fl -lang ,
+.Fl -keymap ,
+.Fl -socket
+and
+.Fl -trust-external-tunnel
+must precede the first
+.Fl -network
+group.
+Options after a
+.Fl -network
+group apply to that network until the next group.
 .Sh OPTIONS
 .Bl -tag -width Ds
 .It Fl -lang Ar language
@@ -41,15 +55,24 @@ Select en, es, ru or zh-Hans.
 Select default, vi or emacs editing.
 .It Fl -socket Ar path
 Select the local console socket by absolute path.
+This option excludes
+.Fl -trust-external-tunnel .
 .It Fl -trust-external-tunnel
 Skip the native listener checks for all networks.
+This option excludes
+.Fl -socket .
 Use only with independently verified I2P tunnels.
 .It Fl -network Ar label destination local-port service-port nickname
 Define a local label, I2P destination, loopback listener port,
 remote I2P service port and IRC nickname.
+The local listener port must be between 1024 and 65535.
+The remote I2P service port may be zero to select the destination's default
+service port.
 Repeat the group for up to eight networks.
 Use distinct labels, local ports and profile directories.
 The following connection and profile options apply to the preceding network.
+.It Fl -alt-nick Ar nickname
+Request this nickname once if the primary nickname is in use during registration.
 .It Fl -join Ar channel
 Request a channel after registration.
 Repeat for additional channels.
@@ -60,6 +83,7 @@ Connect at startup.
 Retry lost connections with increasing delays.
 .It Fl -otr-profile Ar directory
 Use a private Off-the-Record Messaging (OTR) profile by absolute path.
+Profiles for distinct networks must not overlap.
 This option requires a build with OTR support.
 .It Fl -create-identity Ar label
 Create an identity offline for the single named network after confirmation
@@ -68,6 +92,7 @@ Use an existing private parent and an unused directory name.
 Omit tunnel, channel and connection options.
 .It Fl h , Fl -help
 Print usage and exit.
+Accepted as the sole argument.
 .El
 .Sh COMMANDS
 Use

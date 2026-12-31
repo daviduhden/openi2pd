@@ -103,13 +103,32 @@ void Session::ReadNames (std::string_view channel, std::string_view names)
 		const auto full = TakeWord (names);
 		const auto count = full.find_first_not_of (m_Prefixes);
 		if (count == full.npos || count > m_Prefixes.size () || (count > 1 && !multiple)
-			|| (count > 1 && full.substr (0, count) != Ranked (full.substr (0, count), m_Prefixes))
-			|| !IsNick (full.substr (count)))
+			|| (count > 1 && full.substr (0, count) != Ranked (full.substr (0, count), m_Prefixes)))
 		{
 			room.partial = true;
 			continue;
 		}
-		const auto nick = full.substr (count);
+		auto nick = full.substr (count);
+		if (const auto bang = nick.find ('!'); bang != nick.npos)
+		{
+			if (!m_Enabled.contains ("userhost-in-names") || !bang || nick.size () > MaxNick + 256)
+			{
+				room.partial = true;
+				continue;
+			}
+			const auto at = nick.find ('@', bang + 1);
+			if (at == nick.npos || at + 1 >= nick.size ())
+			{
+				room.partial = true;
+				continue;
+			}
+			nick = nick.substr (0, bang);
+		}
+		if (!IsNick (nick))
+		{
+			room.partial = true;
+			continue;
+		}
 		const auto prefixes = full.substr (0, count);
 		const auto found = std::ranges::find_if (room.staging, [&] (const auto & member) { return Same (member.nick, nick); });
 		if (found != room.staging.end ())

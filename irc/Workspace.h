@@ -116,6 +116,11 @@ struct Preferences
 				}
 				else if (arg == "--connect" && !account.connect) account.connect = true;
 				else if (arg == "--reconnect" && !account.config.reconnect) account.config.reconnect = true;
+				else if (arg == "--alt-nick" && account.config.altNick.empty ())
+				{
+					account.config.altNick = next ();
+					if (!Valid (account.config)) return { };
+				}
 				else if (arg == "--otr-profile" && account.identity.empty ())
 				{
 					const auto profile = next ();
@@ -123,7 +128,8 @@ struct Preferences
 						|| !IsText (profile))
 						return { };
 					for (const auto & existing : prefs.accounts)
-						if (existing.identity == profile) return { };
+						if (!existing.identity.empty ()
+							&& i2p::app::PathsOverlap (existing.identity, profile)) return { };
 					account.identity = profile;
 				}
 				else return { };
@@ -135,7 +141,7 @@ struct Preferences
 			const auto & account = prefs.accounts.front ();
 			if (prefs.accounts.size () != 1 || account.name != prefs.create || account.identity.empty ()
 				|| account.connect || account.config.reconnect || !account.config.channels.empty ()
-				|| prefs.external || !prefs.socket.empty ()) return { };
+				|| !account.config.altNick.empty () || prefs.external || !prefs.socket.empty ()) return { };
 		}
 		return prefs;
 	}
@@ -177,7 +183,7 @@ struct Selection
 	}
 };
 
-enum class Review { None, Policy, Verify, Untrust, Invalid };
+enum class Review { None, Policy, Verify, Untrust, Smp, Invalid };
 
 /// Trust changes apply to the active peer only. Require a fingerprint
 /// supplied independently by the operator. Do not turn the displayed
@@ -188,6 +194,7 @@ inline Review RequiredReview (const Selection & selection, std::string_view line
 	if (!line.starts_with ('/')) return Review::None;
 	line.remove_prefix (1);
 	if (Fold (TakeWord (line)) != "otr") return Review::None;
+	const auto arguments = line;
 	const auto verb = Fold (TakeWord (line));
 	if (verb == "policy" && !line.empty ())
 	{
@@ -201,6 +208,18 @@ inline Review RequiredReview (const Selection & selection, std::string_view line
 	{
 		if (!IsPrivatePeer (selection.target) || (!line.empty () && !Equal (line, selection.target, selection.mapping)))
 			return Review::Invalid;
+		return Review::None;
+	}
+	if (verb == "smp")
+	{
+		if (!IsPrivatePeer (selection.target) || selection.fingerprint.empty ()
+			|| !Session::ValidSmpSecret (Session::SmpSecret (arguments)))
+			return Review::Invalid;
+		return Review::Smp;
+	}
+	if (verb == "smp-abort")
+	{
+		if (!IsPrivatePeer (selection.target) || !line.empty ()) return Review::Invalid;
 		return Review::None;
 	}
 	const bool verify = verb == "verify" || verb == "trust";

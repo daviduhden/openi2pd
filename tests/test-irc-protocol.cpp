@@ -43,6 +43,7 @@ void Names ()
 		assert (!IsNick (value));
 	assert (!IsNick (std::string (33, 't')));
 	assert (IsChannel ("#测试") && IsChannel ("&local") && IsChannel ("#Canal"));
+	assert (IsChannel ("+local") && IsChannel ("!local"));
 	assert (IsChannel ("#" + std::string (49, 'x')) && !IsChannel ("#" + std::string (50, 'x')));
 	for (const auto value : { "", "#", "target", "0", "#one,#two", "#one key", "#one:two", "#bad\001" })
 		assert (!IsChannel (value));
@@ -92,6 +93,7 @@ void Frames ()
 	assert (IsFrame ("?OTR|abc|0,00001,00001,?OTR:AA==.,"));
 	assert (IsFrame ("?OTR:" + std::string (MaxFrame - 6, 'a') + "."));
 	assert (!IsFrame ("?OTR:" + std::string (MaxFrame - 5, 'a') + "."));
+	assert (MaxFrame > 350 && IsFrame ("?OTR:" + std::string (400, 'a') + "."));
 	for (const auto value : { "plain", "?OTR", "?OTR?", "?OTRv1?", "?OTRv3? message", "?OTRv3?\r\nQUIT",
 		"?OTR:.", "?OTR:AAAA", "?OTR:AAAA.\n", "?OTR,0,1,msg,", "?OTR,2,1,msg,", "?OTR,1,65,?OTR:AA,",
 		"?OTR,1,2,,", "?OTR,1,1,AA.,", "?OTR,2,2,AA,", "?OTR|bad|zz,1,2,?OTR:AA,",

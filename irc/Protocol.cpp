@@ -160,7 +160,8 @@ bool IsPrivatePeer (std::string_view nick)
 
 bool IsChannel (std::string_view value)
 {
-	return value.size () >= 2 && value.size () <= MaxChannel && (value.starts_with ('#') || value.starts_with ('&'))
+	return value.size () >= 2 && value.size () <= MaxChannel
+		&& (value.starts_with ('#') || value.starts_with ('&') || value.starts_with ('+') || value.starts_with ('!'))
 		&& value.find_first_of (" ,:") == value.npos && IsText (value);
 }
 

@@ -50,8 +50,8 @@ void Usage ()
 {
 	std::puts ("i2pd-irc [--lang TAG] [--keymap default|vi|emacs] [--socket PATH | --trust-external-tunnel]\n"
 		"          --network NAME DEST.i2p LOCAL_PORT I2P_PORT NICK\n"
-		"          [--join CHANNEL] [--connect] [--reconnect] [--otr-profile DIRECTORY]\n"
-		"          [--network ...]\n"
+		"          [--alt-nick NICK] [--join CHANNEL] [--connect] [--reconnect]\n"
+		"          [--otr-profile DIRECTORY] [--network ...]\n"
 		"i2pd-irc --network NAME DEST.i2p LOCAL_PORT I2P_PORT NICK --otr-profile DIRECTORY --create-identity NAME");
 	std::puts (std::string (tr ("Use an I2P IRC client tunnel. Private messages require OTR by default.")).c_str ());
 	std::puts (std::string (tr ("F1 for help. Use /connect to start and /quit to exit.")).c_str ());
@@ -102,6 +102,19 @@ std::string_view Policy (Privacy value)
 	return { };
 }
 
+std::string_view SmpName (SmpState value)
+{
+	switch (value)
+	{
+	case SmpState::Idle: return tr ("SMP not started");
+	case SmpState::Requested: return tr ("SMP requested");
+	case SmpState::InProgress: return tr ("SMP in progress");
+	case SmpState::Failed: return tr ("SMP failed");
+	case SmpState::Answered: return tr ("SMP answered · peer not verified");
+	}
+	return { };
+}
+
 std::string_view EventName (Kind value)
 {
 	switch (value)
@@ -121,6 +134,7 @@ std::string_view EventName (Kind value)
 	case Kind::Error: return tr ("Server error");
 	case Kind::Status: return tr ("Status");
 	case Kind::Otr: return "OTR";
+	case Kind::Invite: return tr ("Invited");
 	}
 	return { };
 }
@@ -227,7 +241,15 @@ public:
 			if (key == term::KEY_NONE)
 			{
 				if (m_Editor.Pending () && Session::Clock::now () >= m_Expiry)
-					Edited (m_Editor.ExpirePrefix ());
+				{
+					const auto result = m_Editor.ExpirePrefix ();
+					if (m_SmpPrompt)
+					{
+						if (result == Editor::Result::Cancel) CancelSmpPrompt ();
+						else m_Dirty = true;
+					}
+					else Edited (result);
+				}
 				continue;
 			}
 			if (key == term::KEY_RESIZE)
@@ -236,7 +258,7 @@ public:
 				m_Dirty = true;
 				continue;
 			}
-			if (key == term::KEY_CTRL_C && (m_Small || !m_View || (m_Editor.Text ().empty ()
+			if (key == term::KEY_CTRL_C && (m_Small || !m_View || (!m_SmpPrompt && m_Editor.Text ().empty ()
 				&& !m_Editor.Rejected () && !m_Editor.Pending () && !Reviewing () && m_Page == Page::Conversation)))
 				return EXIT_SUCCESS;
 			if (!m_View || m_Small)
@@ -261,8 +283,82 @@ private:
 		m_Editor.Reset (m_Prefs.profile, { }, true, MaxLine);
 		m_Binding.reset ();
 		m_Review = Review::None;
+		m_SmpPrompt = false;
 		m_Pasted = m_Stale = false;
 		m_Dirty = true;
+	}
+
+	void CancelSmpPrompt ()
+	{
+		Reset ();
+		m_Notice = { };
+	}
+
+	void StartSmpPrompt ()
+	{
+		const auto selection = Current ();
+		if (!IsPrivatePeer (selection.target) || m_View->localFingerprint.empty ()
+			|| selection.fingerprint.empty ()
+			|| (selection.protection != Security::Unverified && selection.protection != Security::Verified))
+		{
+			Reset ();
+			m_Notice = tr ("SMP requires an encrypted conversation.");
+			return;
+		}
+		if (m_View->smp.state == SmpState::InProgress)
+		{
+			Reset ();
+			m_Notice = tr ("SMP is already in progress.");
+			return;
+		}
+		Reset ();
+		m_Binding = selection;
+		m_SmpPrompt = true;
+		m_Editor.Reset (m_Prefs.profile, { }, true, Session::MaxSmpSecret);
+		m_Page = Page::Conversation;
+		m_Scroll = 0;
+		m_Notice = { };
+		m_Dirty = true;
+	}
+
+	void SubmitSmpPrompt ()
+	{
+		const auto secret = m_Editor.Text ();
+		if (secret.empty ())
+		{
+			m_Notice = tr ("Shared secret cannot be empty.");
+			m_Dirty = true;
+			return;
+		}
+		if (!m_Binding || *m_Binding != Current ())
+		{
+			CancelSmpPrompt ();
+			m_Notice = tr ("Conversation changed. Cancel and retype.");
+			return;
+		}
+		constexpr std::string_view prefix = "/otr smp ";
+		if (secret.size () > Session::MaxSmpSecret || prefix.size () + secret.size () > MaxLine)
+		{
+			CancelSmpPrompt ();
+			m_Notice = tr ("Shared secret is too long.");
+			return;
+		}
+		std::array<char, MaxLine> command { };
+		std::ranges::copy (prefix, command.begin ());
+		std::ranges::copy (secret, command.data () + prefix.size ());
+		const auto size = prefix.size () + secret.size ();
+		const bool accepted = m_Runtime.Submit (Current (), std::string_view (command.data (), size), Review::Smp);
+		OPENSSL_cleanse (command.data (), command.size ());
+		if (!accepted)
+		{
+			Reset ();
+			m_Notice = tr ("Command refused. Check the target and privacy policy.");
+			return;
+		}
+		m_Notice = { };
+		Reset ();
+		m_Busy = true;
+		PageTo (Page::Conversation);
 	}
 
 	void ClearSearch ()
@@ -408,6 +504,16 @@ private:
 					info (tr ("Peer fingerprint · compare independently"), Role::Title);
 					info (selected.fingerprint);
 				}
+				if (!m_View->localFingerprint.empty ())
+				{
+					info (tr ("SMP authentication"), Role::Title);
+					info (SmpName (m_View->smp.state));
+					if (m_View->smp.state == SmpState::InProgress)
+						info (std::to_string (m_View->smp.progress) + "%");
+					if (m_View->smp.state == SmpState::Requested)
+						info (m_View->smp.question ? tr ("Peer requested an SMP answer.")
+							: tr ("Peer requested an SMP secret."));
+				}
 			}
 			info (tr ("Negotiated capabilities"), Role::Title);
 			for (const auto & capability : m_View->capabilities) info (capability);
@@ -429,6 +535,7 @@ private:
 			info (tr ("Private messages require OTR by default. Channels are unencrypted."), Role::Warning);
 			info ("/otr start  /otr stop  /otr cancel  /otr refresh  /otr status");
 			info ("/otr fingerprint  /otr verify FINGERPRINT  /otr untrust");
+			info ("/otr smp  /otr smp-abort  /otr help");
 			info ("/otr policy block|manual|opportunistic|required|verified|plain");
 			info (tr ("Compare fingerprints through a separate trusted channel before verification."));
 			info (tr ("Never type a password or authentication command here."), Role::Warning);
@@ -475,10 +582,16 @@ private:
 		Wrap (rows, width, Active ().name + " · " + Active ().config.destination + " · "
 			+ std::to_string (Active ().service), { }, Role::Title);
 		Wrap (rows, width, Current ().nick + " → " + Current ().target, { }, Role::Title);
-		if (m_Review == Review::Policy)
+		if (m_Review == Review::Smp)
+		{
+			Wrap (rows, width, { }, tr ("Start SMP authentication with the shared secret."), Role::Warning);
+			Wrap (rows, width, { }, "****", Role::Title);
+		}
+		else if (m_Review == Review::Policy)
 		{
 			Wrap (rows, width, { }, tr ("Change private messaging policy for the whole network?"), Role::Warning);
 			Wrap (rows, width, { }, tr ("Manual and plain policies can send unencrypted private messages."), Role::Warning);
+			Wrap (rows, width, { }, m_Editor.Text (), Role::Text);
 		}
 		else
 		{
@@ -486,9 +599,35 @@ private:
 				? tr ("Confirm only after independently comparing the peer fingerprint.")
 				: tr ("Remove trust for this identity?"), Role::Warning);
 			Wrap (rows, width, { }, Current ().fingerprint, Role::Title);
+			Wrap (rows, width, { }, m_Editor.Text (), Role::Text);
 		}
-		Wrap (rows, width, { }, m_Editor.Text (), Role::Text);
 		Wrap (rows, width, { }, tr ("F8 confirm · Esc cancel"), Role::SelectedRow);
+		if (rows.size () > static_cast<std::size_t> (m_Height)) return false;
+		int rowIndex = 0;
+		for (const auto & row : rows) Put (rowIndex++, 0, width, row.label, row.role, row.text);
+		return true;
+	}
+
+	bool DrawSmpPrompt ()
+	{
+		std::vector<Row> rows;
+		const auto width = m_Width - 2;
+		Wrap (rows, width, Active ().name + " · " + Active ().config.destination + " · "
+			+ std::to_string (Active ().service), { }, Role::Title);
+		Wrap (rows, width, Current ().nick + " → " + Current ().target, { }, Role::Title);
+		if (m_View->smp.state == SmpState::Requested)
+			Wrap (rows, width, { }, m_View->smp.question ? tr ("Peer requested an SMP answer.")
+				: tr ("Peer requested an SMP secret."), Role::Warning);
+		else
+			Wrap (rows, width, { }, tr ("Start SMP authentication with the shared secret."), Role::Warning);
+		Wrap (rows, width, { }, tr ("The secret is hidden and is not saved."), Role::Text);
+		std::string field (tr ("Secret > "));
+		if (!m_Editor.Text ().empty ()) field += "****";
+		Wrap (rows, width, { }, field, Role::SelectedRow);
+		if (!m_Notice.empty ()) Wrap (rows, width, { }, m_Notice, Role::Warning);
+		if (m_Editor.Rejected ())
+			Wrap (rows, width, { }, tr ("Input rejected · Ctrl+C cancels"), Role::Error);
+		Wrap (rows, width, { }, tr ("Enter to continue · Esc cancel"), Role::SelectedRow);
 		if (rows.size () > static_cast<std::size_t> (m_Height)) return false;
 		int rowIndex = 0;
 		for (const auto & row : rows) Put (rowIndex++, 0, width, row.label, row.role, row.text);
@@ -505,6 +644,17 @@ private:
 		if (m_Small || !m_View)
 		{
 			Put (0, 0, m_Width, m_Small ? tr ("Enlarge the terminal") : tr ("Opening accounts"), Role::Warning);
+			term::Refresh ();
+			return;
+		}
+		if (m_SmpPrompt)
+		{
+			if (!DrawSmpPrompt ())
+			{
+				CancelSmpPrompt ();
+				m_Notice = tr ("Review did not fit. Enlarge the terminal.");
+				m_Dirty = true;
+			}
 			term::Refresh ();
 			return;
 		}
@@ -568,7 +718,7 @@ private:
 		Put (m_Height - 3, 0, m_Width, status, Role::StatusBar);
 		Put (m_Height - 1, 0, m_Width, m_Page == Page::Conversation
 			? tr ("F1 help · F2 network · F3 chat · F5 OTR · /quit")
-			: tr ("Esc return · PgUp/PgDn scroll"), Role::SecondaryText);
+			: tr ("Esc return · PgUp/PgDn or profile keys scroll"), Role::SecondaryText);
 		if (m_Page == Page::Conversation)
 		{
 			const auto prompt = std::string (m_Editor.Mode ()).append (" > ");
@@ -584,8 +734,22 @@ private:
 			std::size_t start = 0;
 			while (start < cursor && Cells (input.substr (start, cursor - start)) >= budget)
 				start = m_Editor.Next (start);
-			Put (m_Height - 2, 0, m_Width, prompt, Role::Text, input.substr (start));
-			term::Move (m_Height - 2, Cells (prompt) + Cells (input.substr (start, cursor - start)));
+			const auto visible = start + text::FitLength (input.substr (start), std::max (1, budget));
+			const auto [first, last] = m_Editor.Selection ();
+			const auto a = std::clamp (first, start, visible), b = std::clamp (last, start, visible);
+			const int column = Cells (prompt);
+			term::Move (m_Height - 2, 0);
+			Put (m_Height - 2, 0, m_Width, prompt, Role::Text);
+			const int limit = std::max (1, m_Width - column - 1);
+			term::Move (m_Height - 2, column);
+			m_Theme.Apply (Role::Text);
+			term::Put (input.substr (start, a - start), limit);
+			term::SetAttribute (term::ATTR_REVERSE);
+			term::Put (input.substr (a, b - a), limit);
+			term::SetAttribute (term::ATTR_NORMAL);
+			m_Theme.Apply (Role::Text);
+			term::Put (input.substr (b, visible - b), limit);
+			term::Move (m_Height - 2, column + Cells (input.substr (start, cursor - start)));
 			term::ShowCursor (true);
 		}
 		term::Refresh ();
@@ -700,6 +864,21 @@ private:
 			Reset ();
 			return true;
 		}
+		if (verb == "otr")
+		{
+			auto rest = args;
+			const auto sub = Fold (TakeWord (rest));
+			if (sub == "smp")
+			{
+				if (!rest.empty ())
+				{
+					Reset ();
+					m_Notice = tr ("Use /otr smp and enter the secret at the prompt.");
+				}
+				else StartSmpPrompt ();
+				return true;
+			}
+		}
 		if ((verb == "help" && args.empty ()) || (verb == "otr" && args == "help"))
 		{
 			Reset ();
@@ -728,6 +907,36 @@ private:
 	bool Handle (int key)
 	{
 		m_Dirty = true;
+		if (m_SmpPrompt)
+		{
+			if (key == 27 || key == term::KEY_CTRL_C)
+			{
+				CancelSmpPrompt ();
+				return true;
+			}
+			if (key == term::KEY_RESIZE) return true;
+			if (key >= term::KEY_F1 && key <= term::KEY_F12) return true;
+			if (term::IsMetaContinuation () && !m_Editor.Pending ()) return true;
+			if (key == term::KEY_PASTE)
+			{
+				const auto result = m_Editor.Paste (term::TakePaste ());
+				if (result == Editor::Result::Rejected)
+					m_Notice = tr ("Input rejected · Ctrl+C cancels");
+				else if (result == Editor::Result::Changed) m_Notice = { };
+				return true;
+			}
+			const auto result = m_Editor.Handle (key);
+			if (result == Editor::Result::Cancel) CancelSmpPrompt ();
+			else if (result == Editor::Result::Submit) SubmitSmpPrompt ();
+			else if (result == Editor::Result::Rejected)
+				m_Notice = tr ("Input rejected · Ctrl+C cancels");
+			else
+			{
+				if (result == Editor::Result::Changed) m_Notice = { };
+				if (m_Editor.Pending ()) m_Expiry = Session::Clock::now () + 1500ms;
+			}
+			return true;
+		}
 		if (Reviewing ())
 		{
 			if (key == term::KEY_F8 && m_Binding && *m_Binding == Current ())
@@ -741,6 +950,7 @@ private:
 			const bool more = m_Page == Page::Conversation ? up : !up;
 			const int step = std::max (1, m_Height - 6);
 			m_Scroll = more ? term::AdvanceScroll (m_Scroll, step) : std::max (0, m_Scroll - step);
+			m_Dirty = true;
 			return true;
 		}
 		if (key == term::KEY_F1 || key == term::KEY_F4 || key == term::KEY_F5 || key == term::KEY_F6)
@@ -753,6 +963,7 @@ private:
 		if (key == term::KEY_F9)
 		{
 			m_Panels = !m_Panels;
+			m_Dirty = true;
 			return true;
 		}
 		if (m_Busy)
@@ -773,7 +984,25 @@ private:
 		}
 		if (m_Page != Page::Conversation)
 		{
-			if (key == 27 || key == term::KEY_CTRL_C || key == 'q') PageTo (Page::Conversation);
+			if (key == 27 || key == term::KEY_CTRL_C || key == 'q')
+			{
+				PageTo (Page::Conversation);
+				return true;
+			}
+			const bool vi = m_Prefs.profile == Editor::Profile::Vi;
+			const bool emacs = m_Prefs.profile == Editor::Profile::Emacs;
+			const bool up = key == term::KEY_UP || (vi && key == 'k') || (emacs && key == 16);
+			const bool down = key == term::KEY_DOWN || (vi && key == 'j') || (emacs && key == 14);
+			const bool home = key == term::KEY_HOME || (vi && key == 'g') || (emacs && key == 1);
+			const bool end = key == term::KEY_END || (vi && key == 'G') || (emacs && key == 5);
+			if (up || down || home || end)
+			{
+				if (home) m_Scroll = 0;
+				else if (end) m_Scroll = 1 << 20;
+				else if (up) m_Scroll = std::max (0, m_Scroll - 1);
+				else m_Scroll = term::AdvanceScroll (m_Scroll, 1);
+				m_Dirty = true;
+			}
 			return true;
 		}
 		if (key == '\t' && !m_Editor.Pending () && !m_Editor.Rejected ()
@@ -826,6 +1055,7 @@ private:
 	std::string m_Search;
 	int m_Height = 0, m_Width = 0, m_Scroll = 0;
 	bool m_Dirty = true, m_Small = false, m_Busy = false, m_Pasted = false, m_Panels = true, m_Discard = false;
+	bool m_SmpPrompt = false;
 };
 
 struct Terminal

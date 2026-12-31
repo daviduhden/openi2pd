@@ -18,7 +18,10 @@ namespace openi2pd::irc
 // The native ircclient tunnel counts tags against the RFC 2812 line limit.
 inline constexpr std::size_t MaxLine = 510, MaxTags = 256, MaxParameters = 15;
 inline constexpr std::size_t MaxNick = 32, MaxChannel = 50;
-inline constexpr std::size_t MaxFrame = 350; // Reserve space for the server-added sender prefix.
+// Incoming direct frames are bounded by the complete IRC line budget; the
+// sender prefix and target reduce the practical payload. Outgoing fragments
+// still use the smaller 256-byte budget in irc/Otr.cpp.
+inline constexpr std::size_t MaxFrame = MaxLine;
 
 enum class CaseMap { Ascii, Strict, Rfc1459 };
 

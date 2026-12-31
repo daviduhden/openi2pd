@@ -9,10 +9,17 @@
 #include "TemporaryDirectory.h"
 
 #include <cassert>
+#include <chrono>
 #include <filesystem>
 #include <string>
 #include <string_view>
 #include <sys/stat.h>
+
+namespace openi2pd::irc
+{
+// Defined in irc/Otr.cpp to trigger SMP timeout checks deterministically.
+void SetOtrTestClockOffset (std::chrono::seconds offset) noexcept;
+}
 
 namespace
 {
@@ -25,6 +32,7 @@ const Configuration Bob { "chat.test.i2p", 6669, "Bob", { }, false, Privacy::Req
 constexpr auto Create = OtrIdentity::CreateConfirmed;
 constexpr auto Start = Operation::Start, Decrypt = Operation::Decrypt, Encrypt = Operation::Encrypt;
 constexpr auto Verify = Operation::Verify, Untrust = Operation::Untrust, End = Operation::End;
+constexpr auto SmpOp = Operation::Smp, AbortSmp = Operation::AbortSmp;
 
 void Refused (const PrivateResult & result)
 {
@@ -81,6 +89,8 @@ void Connect (OtrProvider & alice, OtrProvider & bob)
 
 void InvalidFrames (OtrProvider & alice, OtrProvider & bob)
 {
+	Refused (alice.Process (SmpOp, "bob", "fixture secret"));
+	Refused (alice.Process (AbortSmp, "bob", { }));
 	Refused (alice.Process (Start, "#room", { }));
 	Refused (alice.Process (Start, "nickserv", { }));
 	Refused (alice.Process (Start, "alice", { }));
@@ -194,6 +204,128 @@ void Alias (OtrProvider & alice, OtrProvider & bob, OtrProvider & replacement)
 	Refused (alice.Process (Encrypt, "bob{", "fixture text"));
 	alice.Reset ();
 	replacement.Reset ();
+}
+
+void Smp (OtrProvider & alice, OtrProvider & bob)
+{
+	Connect (alice, bob);
+	assert (alice.State ("bob") == Security::Unverified && bob.State ("alice") == Security::Unverified);
+	Refused (alice.Process (SmpOp, "bob", ""));
+	Refused (alice.Process (SmpOp, "bob", std::string (Session::MaxSmpSecret + 1, 'a')));
+	Refused (alice.Process (SmpOp, "#room", "fixture secret"));
+	assert (alice.Smp ("bob").state == SmpState::Idle && bob.Smp ("alice").state == SmpState::Idle);
+
+	const auto first = alice.Process (SmpOp, "bob", "fixture secret");
+	assert (first.ok && !first.frames.empty () && !first.plaintext);
+	assert (alice.Smp ("bob").state == SmpState::InProgress);
+	assert (!alice.Process (SmpOp, "bob", "second secret").ok);
+	const auto ask = Deliver (bob, "alice", first);
+	assert (ask.frames.empty () && !ask.plaintext);
+	assert (bob.Smp ("alice").state == SmpState::Requested && !bob.Smp ("alice").question);
+	const auto wrong = bob.Process (SmpOp, "alice", "wrong secret");
+	assert (wrong.ok && !wrong.frames.empty () && !wrong.plaintext);
+	assert (bob.Smp ("alice").state == SmpState::InProgress);
+	const auto wrong3 = Deliver (alice, "bob", wrong);
+	assert (!wrong3.frames.empty () && !wrong3.plaintext);
+	assert (alice.Smp ("bob").state == SmpState::InProgress);
+	const auto wrong4 = Deliver (bob, "alice", wrong3);
+	assert (!wrong4.frames.empty () && !wrong4.plaintext);
+	assert (bob.Smp ("alice").state == SmpState::Failed);
+	const auto failed = Deliver (alice, "bob", wrong4);
+	assert (failed.frames.empty () && !failed.plaintext);
+	assert (alice.Smp ("bob").state == SmpState::Failed && bob.Smp ("alice").state == SmpState::Failed);
+	assert (alice.State ("bob") == Security::Unverified && bob.State ("alice") == Security::Unverified);
+
+	const auto retry = alice.Process (SmpOp, "bob", "fixture secret");
+	assert (retry.ok && !retry.frames.empty () && !retry.plaintext);
+	const auto ask2 = Deliver (bob, "alice", retry);
+	assert (ask2.frames.empty () && bob.Smp ("alice").state == SmpState::Requested);
+	const auto reply = bob.Process (SmpOp, "alice", "fixture secret");
+	assert (reply.ok && !reply.frames.empty () && !reply.plaintext);
+	const auto step3 = Deliver (alice, "bob", reply);
+	assert (!step3.frames.empty () && !step3.plaintext);
+	assert (alice.Smp ("bob").state == SmpState::InProgress);
+	const auto step4 = Deliver (bob, "alice", step3);
+	assert (!step4.frames.empty () && !step4.plaintext);
+	assert (bob.Smp ("alice").state == SmpState::Idle && bob.State ("alice") == Security::Verified);
+	const auto done = Deliver (alice, "bob", step4);
+	assert (done.frames.empty () && !done.plaintext);
+	assert (alice.Smp ("bob").state == SmpState::Idle && alice.State ("bob") == Security::Verified);
+	assert (alice.Fingerprint ("bob") == bob.LocalFingerprint ());
+	assert (bob.Fingerprint ("alice") == alice.LocalFingerprint ());
+	assert (Deliver (bob, "alice", alice.Process (Encrypt, "bob", "fixture after smp")).plaintext == "fixture after smp");
+
+	assert (alice.Process (Untrust, "bob", { }).ok && alice.State ("bob") == Security::Unverified);
+	assert (bob.Process (Untrust, "alice", { }).ok && bob.State ("alice") == Security::Unverified);
+	const auto abort1 = alice.Process (SmpOp, "bob", "fixture abort");
+	assert (abort1.ok && !abort1.frames.empty ());
+	const auto abortAsk = Deliver (bob, "alice", abort1);
+	assert (abortAsk.frames.empty () && bob.Smp ("alice").state == SmpState::Requested);
+	const auto aborted = alice.Process (AbortSmp, "bob", { });
+	assert (aborted.ok && !aborted.frames.empty () && !aborted.plaintext);
+	assert (alice.Smp ("bob").state == SmpState::Idle);
+	const auto endAbort = Deliver (bob, "alice", aborted);
+	assert (endAbort.frames.empty () && bob.Smp ("alice").state == SmpState::Idle);
+	assert (alice.State ("bob") == Security::Unverified && bob.State ("alice") == Security::Unverified);
+}
+
+void SmpTimeout (OtrProvider & alice, OtrProvider & bob)
+{
+	assert (alice.State ("bob") == Security::Unverified && bob.State ("alice") == Security::Unverified);
+	const auto first = alice.Process (SmpOp, "bob", "fixture timeout one");
+	assert (first.ok && !first.frames.empty ());
+	const auto ask = Deliver (bob, "alice", first);
+	assert (ask.frames.empty () && bob.Smp ("alice").state == SmpState::Requested);
+
+	SetOtrTestClockOffset (std::chrono::seconds (121));
+	const auto encrypted = alice.Process (Encrypt, "bob", "fixture after timeout");
+	SetOtrTestClockOffset (std::chrono::seconds (0));
+	assert (encrypted.ok && encrypted.frames.size () > 1 && !encrypted.plaintext);
+	assert (alice.Smp ("bob").state == SmpState::Failed);
+	const auto delivered = Deliver (bob, "alice", encrypted);
+	assert (delivered.frames.empty () && delivered.plaintext == "fixture after timeout");
+	assert (bob.Smp ("alice").state == SmpState::Idle);
+
+	const auto second = alice.Process (SmpOp, "bob", "fixture timeout two");
+	assert (second.ok && !second.frames.empty ());
+	const auto ask2 = Deliver (bob, "alice", second);
+	assert (ask2.frames.empty () && bob.Smp ("alice").state == SmpState::Requested);
+	const auto reply = bob.Process (Encrypt, "alice", "fixture decrypt");
+	assert (reply.ok && reply.frames.size () == 1 && !reply.plaintext);
+
+	SetOtrTestClockOffset (std::chrono::seconds (121));
+	const auto decrypted = alice.Process (Decrypt, "bob", reply.frames.front ());
+	SetOtrTestClockOffset (std::chrono::seconds (0));
+	assert (decrypted.ok && !decrypted.frames.empty () && decrypted.plaintext == "fixture decrypt");
+	assert (alice.Smp ("bob").state == SmpState::Failed);
+	for (const auto & frame : decrypted.frames)
+	{
+		CheckFrame (frame);
+		const auto aborted = bob.Process (Decrypt, "alice", frame);
+		assert (aborted.ok && aborted.frames.empty () && !aborted.plaintext);
+	}
+	assert (bob.Smp ("alice").state == SmpState::Idle);
+
+	// A fresh OTR start must not discard the timeout abort queued by Poll
+	// while retiring the previous conversation.
+	const auto third = alice.Process (SmpOp, "bob", "fixture timeout three");
+	assert (third.ok && !third.frames.empty ());
+	const auto ask3 = Deliver (bob, "alice", third);
+	assert (ask3.frames.empty () && bob.Smp ("alice").state == SmpState::Requested);
+	SetOtrTestClockOffset (std::chrono::seconds (121));
+	alice.Poll ();
+	assert (alice.Smp ("bob").state == SmpState::Failed);
+	const auto restarted = alice.Process (Start, "bob", { });
+	SetOtrTestClockOffset (std::chrono::seconds (0));
+	assert (restarted.ok && restarted.frames.size () > 1 && restarted.frames.back () == "?OTRv3?");
+	assert (alice.Smp ("bob").state == SmpState::Idle);
+	for (size_t i = 0; i + 1 < restarted.frames.size (); ++i)
+	{
+		CheckFrame (restarted.frames[i]);
+		const auto abortedStart = bob.Process (Decrypt, "alice", restarted.frames[i]);
+		assert (abortedStart.ok && abortedStart.frames.empty () && !abortedStart.plaintext);
+	}
+	assert (bob.Smp ("alice").state == SmpState::Idle);
 }
 
 void Register (Session & session)
@@ -343,6 +475,8 @@ int main ()
 	Connect (*alice, *bob);
 	assert (alice->State ("bob") == Security::Verified);
 	assert (alice->Process (Untrust, "bob", { }).ok && alice->State ("bob") == Security::Unverified);
+	Smp (*alice, *bob);
+	SmpTimeout (*alice, *bob);
 	alice.reset ();
 	alice = OpenOtr (Alice, 0, a);
 	assert (alice);

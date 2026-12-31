@@ -314,15 +314,20 @@ namespace client
 			const auto second = NextIrcToken (rest);
 			while (!rest.empty () && rest.front () == ' ') rest.remove_prefix (1);
 			if (username.empty () || second.empty () || rest.empty ()) return;
+			// Match Java IRCFilter: preserve numeric RFC 2812 mode,
+			// normalize the server/unused field and retain only the
+			// realname after the final colon.
+			const auto servername = rest.starts_with ("* ") ? std::string_view ("*")
+				: std::string_view ("localhost");
+			const auto colon = rest.rfind (':');
+			const auto realname = colon == rest.npos ? std::string_view ("realname") : rest.substr (colon + 1);
 			output.append ("USER ").append (username).push_back (' ');
-			// Java preserves the numeric mode when RFC 2812 form is used
-			// and replaces only a nonnumeric hostname field.
 			if (IsAllIrcDigits (second))
 				output.append (second);
 			else
 				output.append ("hostname");
 			output.push_back (' ');
-			output.append (rest).append ("\r\n");
+			output.append (servername).append (" :").append (realname).append ("\r\n");
 			return;
 		}
 		if (IrcVerbEquals (parts.verb, "PART"))

@@ -50,6 +50,19 @@ void TestAccounts ()
 	const auto create = ParseArgs ({ "--network", "one", "chat.i2p", "6668", "0", "Guest", "--otr-profile",
 		ProfilePath, "--create-identity", "one" });
 	assert (create && create->create == "one" && !create->accounts.at (0).connect);
+	const auto alt = ParseArgs ({ "--network", "one", "chat.i2p", "6668", "0", "Guest",
+		"--alt-nick", "Guest_" });
+	assert (alt && alt->accounts.at (0).config.altNick == "Guest_");
+	assert (!ParseArgs ({ "--network", "one", "chat.i2p", "6668", "0", "Guest",
+		"--alt-nick", "Guest" }));
+#ifdef _WIN32
+	constexpr auto NestedProfilePath = "C:\\unused\\nested";
+#else
+	constexpr auto NestedProfilePath = "/unused/nested";
+#endif
+	assert (!ParseArgs ({ "--network", "one", "chat.i2p", "6668", "0", "Guest",
+		"--otr-profile", ProfilePath, "--network", "two", "other.i2p", "6669", "0", "Guest",
+		"--otr-profile", NestedProfilePath }));
 }
 
 void TestReview ()
@@ -68,10 +81,20 @@ void TestReview ()
 	assert (RequiredReview (selection, "/otr verify AABB CCDD") == Review::Verify);
 	assert (RequiredReview (selection, "/otr trust AABB CCDE") == Review::Invalid);
 	assert (RequiredReview (selection, "/otr verify Other AABB CCDD") == Review::Invalid);
+	assert (RequiredReview (selection, "/otr smp shared secret") == Review::Smp);
+	assert (RequiredReview (selection, "/otr smp  ") == Review::Smp);
+	assert (RequiredReview (selection, "/otr smp " + std::string (Session::MaxSmpSecret, 'a')) == Review::Smp);
+	assert (RequiredReview (selection, "/otr smp  " + std::string (Session::MaxSmpSecret, 'a')) == Review::Invalid);
+	assert (RequiredReview (selection, "/otr smp") == Review::Invalid);
+	assert (RequiredReview (selection, "/otr smp " + std::string (Session::MaxSmpSecret + 1, 'a')) == Review::Invalid);
+	assert (RequiredReview (selection, "/otr smp-abort") == Review::None);
+	assert (RequiredReview (selection, "/otr smp-abort Other") == Review::Invalid);
 	selection.target = "#room";
 	assert (RequiredReview (selection, "/otr start Peer") == Review::Invalid);
 	assert (RequiredReview (selection, "/otr refresh") == Review::Invalid);
 	assert (RequiredReview (selection, "/otr trust AABB CCDD") == Review::Invalid);
+	assert (RequiredReview (selection, "/otr smp shared secret") == Review::Invalid);
+	assert (RequiredReview (selection, "/otr smp-abort") == Review::Invalid);
 	const std::vector<Member> members { { "ABC", "@" }, { "Def", "+" }, { "Dee", "" } };
 	assert (Completion ("/quer", CaseMap::Ascii, members, { }) == "/query ");
 	assert (Completion ("hi ab", CaseMap::Ascii, members, { }) == "hi ABC ");
@@ -79,6 +102,7 @@ void TestReview ()
 	assert (!Completion ("/who", CaseMap::Ascii, members, { }));
 	assert (Completion ("/switch #t", CaseMap::Ascii, members, { "#test" }) == "/switch #test ");
 	assert (!Completion ("/otR verify AB", CaseMap::Ascii, members, { }));
+	assert (!Completion ("/otr smp shared", CaseMap::Ascii, members, { }));
 	for (const auto line : { " /msg AB", "/msg NickServ AB", "/join #room AB", "/mode +k AB", "/pass AB" })
 	{
 		assert (RequiredReview (selection, line) == Review::Invalid);

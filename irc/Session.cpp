@@ -29,8 +29,9 @@ bool Duplicate (const std::vector<std::string> & names, std::string_view value, 
 	return std::ranges::any_of (names, [&] (const auto & name) { return Equal (name, value, mapping); });
 }
 
-constexpr std::array<std::string_view, 6> SupportedCaps {
-	"multi-prefix", "server-time", "account-notify", "account-tag", "away-notify", "extended-join"
+constexpr std::array<std::string_view, 12> SupportedCaps {
+	"multi-prefix", "server-time", "account-notify", "account-tag", "away-notify", "extended-join",
+	"cap-notify", "message-tags", "invite-notify", "chghost", "userhost-in-names", "standard-replies"
 };
 }
 
@@ -47,7 +48,9 @@ bool Valid (const Configuration & config)
 	default: return false;
 	}
 	if (!IsDestination (config.destination) || config.port < 1024 || !IsPrivatePeer (config.nick)
-		|| config.channels.size () > Session::MaxChannels)
+		|| config.channels.size () > Session::MaxChannels
+		|| (!config.altNick.empty () && (!IsPrivatePeer (config.altNick)
+			|| Equal (config.altNick, config.nick, CaseMap::Ascii))))
 		return false;
 	std::set<std::string> seen;
 	for (const auto & channel : config.channels)
@@ -133,9 +136,19 @@ bool Session::Writable (std::string_view channel) const
 
 bool Session::Leave (std::string_view channel)
 {
-	// A partial IRC line cannot be removed or redirected safely.
-	if (std::ranges::any_of (m_Output, [&] (const auto & packet) { return Same (channel, packet.target); }))
-		return false;
+	// Cancel unsent channel lines as part of leaving. A partially written
+	// first packet cannot be detached safely, so retain the old guard only
+	// for that narrow case.
+	for (auto it = m_Output.begin (); it != m_Output.end ();)
+	{
+		if (!Same (channel, it->target))
+		{
+			++it;
+			continue;
+		}
+		if (it == m_Output.begin () && m_Offset) return false;
+		it = m_Output.erase (it);
+	}
 	const auto key = Fold (channel, m_Mapping);
 	const auto & room = m_Rooms.at (key);
 	// A later JOIN would start another unlabeled NAMES reply.
@@ -171,11 +184,12 @@ void Session::ResetStream ()
 	m_Mapping = CaseMap::Rfc1459;
 	m_NickLimit = MaxNick;
 	m_ChannelLimit = MaxChannel;
-	m_Types = "#&";
+	m_Types = "#&+!";
 	m_Prefixes = "@+";
 	m_Roles = "ov";
 	m_Groups = { "beI", "k", "l", "imnpst" };
 	m_Cap = Negotiation::Initial;
+	m_AltAttempted = false;
 	m_PingWrite.reset ();
 	m_Writes = m_WritesAtLineStart = m_WelcomeWrite = m_NickWrite = m_CapWrite = 0;
 	m_Received = m_Sent = 0;
@@ -245,6 +259,8 @@ void Session::Tick (Time now)
 			m_ProviderPoll = now + 1s;
 			const auto before = Protection (m_Target);
 			m_Provider->Poll ();
+			for (auto & pending : m_Provider->TakePendingFrames ())
+				if (!QueueProviderFrames (pending.peer, pending.frames)) return Lost (now);
 			if (before != Protection (m_Target)) ++m_SelectionSerial;
 		}
 		// Expiry or a provider reset can retire a queued exchange.
@@ -278,6 +294,36 @@ bool Session::Queue (std::string line, std::string_view target, bool frame)
 	packet.deadline = m_Now + 30s;
 	++m_Sent;
 	rollback.dismiss ();
+	return true;
+}
+
+bool Session::QueueProviderFrames (std::string_view peer, const std::vector<std::string> & frames)
+{
+	if (frames.empty ()) return true;
+	// Pending provider frames (for example an SMP timeout abort) are
+	// asynchronous side effects. A peer that was blocked, renamed, left the
+	// encrypted state or is temporarily out of output budget must not take
+	// down the entire IRC session; discard this bounded group and keep the
+	// invalid-frame/queue-failure checks below fatal for provider corruption.
+	if (!m_Provider || !m_RequestedNick.empty () || !IsPrivatePeer (peer) || Same (peer, m_Nick)
+		|| m_Config.privacy == Privacy::Block || m_Phase != Phase::Online)
+		return true;
+	const auto security = Protection (peer);
+	if (security != Security::Unverified && security != Security::Verified) return true;
+	if (frames.size () > MaxQueued - m_Output.size () || frames.size () > 240 - m_Sent) return true;
+	for (const auto & frame : frames)
+		if (!IsFrame (frame) || (!frame.starts_with ("?OTR:") && !frame.starts_with ("?OTR|")
+				&& !frame.starts_with ("?OTR,")))
+			return false;
+	const auto key = Fold (peer, m_Mapping);
+	const auto queued = m_Output.size (), sent = m_Sent;
+	for (const auto & frame : frames)
+		if (!Queue ("PRIVMSG " + key + " :" + frame, key, true))
+		{
+			while (m_Output.size () > queued) m_Output.pop_back ();
+			m_Sent = sent;
+			return false;
+		}
 	return true;
 }
 
@@ -487,7 +533,7 @@ bool Session::Support (const Message & message)
 			if (value == "ascii") mapping = CaseMap::Ascii;
 			else if (remove || value == "rfc1459") mapping = CaseMap::Rfc1459;
 			else if (value == "strict-rfc1459" || value == "rfc1459-strict") mapping = CaseMap::Strict;
-			else return false;
+			else continue;
 			if (mapping != m_Mapping)
 			{
 				if (!m_Channels.empty () || !m_DrainingNames.empty () || !m_Target.empty () || !m_Queries.empty ()
@@ -509,8 +555,8 @@ bool Session::Support (const Message & message)
 		else if (name == "CHANTYPES")
 		{
 			m_Types.clear ();
-			if (remove || value.find ('#') != value.npos) m_Types += '#';
-			if (remove || value.find ('&') != value.npos) m_Types += '&';
+			for (char type : std::string_view ("#&+!"))
+				if (remove || value.find (type) != value.npos) m_Types += type;
 		}
 		else if (name == "PREFIX") Prefixes (remove ? "(ov)@+" : value);
 		else if (name == "CHANMODES") ModeGroups (remove ? "beI,k,l,imnpst" : value);
@@ -551,9 +597,19 @@ bool Session::Support (const Message & message)
 bool Session::RetirePeer (std::string_view peer, std::string_view replacement)
 {
 	const bool self = Same (m_Nick, peer);
-	if (std::ranges::any_of (m_Output, [&] (const auto & packet)
-		{ return IsNick (packet.target) && (self || Same (packet.target, peer) || Same (packet.target, replacement)); }))
-		return false;
+	// Unsent private lines cannot follow a retired peer or a nickname
+	// replacement. Remove them before changing provider and query state.
+	// Only a partially written first packet still requires closing the stream.
+	for (auto it = m_Output.begin (); it != m_Output.end ();)
+	{
+		if (!IsNick (it->target) || !(self || Same (it->target, peer) || Same (it->target, replacement)))
+		{
+			++it;
+			continue;
+		}
+		if (it == m_Output.begin () && m_Offset) return false;
+		it = m_Output.erase (it);
+	}
 	// A persisted pin can predate the first exchange in this process.
 	// Carry its plaintext restriction across a live nickname change.
 	const bool known = !replacement.empty () && Protection (peer) == Security::Finished;
@@ -631,9 +687,23 @@ bool Session::Receive (const Message & message)
 	}
 	if (verb.size () == 3 && verb.front () >= '4' && verb.front () <= '5')
 	{
-		if (m_Phase == Phase::Online && CanReply (m_NickWrite) && n > 1
-			&& Same (p[1], m_RequestedNick) && (verb == "432" || verb == "433" || verb == "436"
-				|| verb == "437" || verb == "438"))
+		const bool nicknameError = verb == "432" || verb == "433" || verb == "436" || verb == "437"
+			|| verb == "438";
+		if (m_Phase == Phase::Registering && nicknameError && n > 1 && !m_AltAttempted
+			&& !m_Config.altNick.empty ()
+			&& (p[1] == "*" || Same (p[1], m_Nick)))
+		{
+			if (std::ranges::any_of (m_Output, [] (const auto & packet)
+					{ return packet.bytes.starts_with ("NICK "); })
+				&& !CancelUnsent ("NICK "))
+				return false;
+			if (!Queue ("NICK " + m_Config.altNick)) return false;
+			m_Nick = m_Config.altNick;
+			m_AltAttempted = true;
+			++m_SelectionSerial;
+		}
+		else if (m_Phase == Phase::Online && CanReply (m_NickWrite) && n > 1
+			&& Same (p[1], m_RequestedNick) && nicknameError)
 		{
 			m_RequestedNick.clear ();
 			m_NickWrite = 0;
@@ -652,6 +722,16 @@ bool Session::Receive (const Message & message)
 		return true;
 	}
 	if (m_Phase != Phase::Online) return true;
+	if (m_Enabled.contains ("standard-replies") && (verb == "fail" || verb == "warn" || verb == "note"))
+	{
+		// Publish only the reply category and its bounded machine code;
+		// command, context and description parameters are not retained.
+		if (n >= 2 && p[1].size () <= 64
+			&& p[1].find_first_not_of ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
+				== p[1].npos)
+			Post (verb == "fail" ? Kind::Error : Kind::Reply, { }, verb, p[1]);
+		return true;
+	}
 	if (verb == "005") return Support (message);
 	if (verb == "privmsg" || verb == "notice") return IncomingChat (message);
 	if (verb == "353" && n >= 3 && Joined (p[2]))
@@ -702,6 +782,9 @@ bool Session::Receive (const Message & message)
 		if (Same (m_Nick, p[1])) return Leave (p[0]);
 		UpdateMembers (p[0], MemberOp::Leave, p[1]);
 	}
+	else if (verb == "invite" && m_Enabled.contains ("invite-notify") && n == 2 && IsNick (sender)
+		&& Same (p[0], m_Nick) && IsChannel (p[1]))
+		Post (Kind::Invite, { }, sender, p[1]);
 	else if (IsNick (sender))
 	{
 		if (verb == "join" && IsChannel (p[0]))
@@ -764,6 +847,11 @@ bool Session::Receive (const Message & message)
 		else if ((verb == "away" && n <= 1 && m_Enabled.contains ("away-notify"))
 			|| (verb == "account" && n == 1 && (last == "*" || IsNick (last)) && m_Enabled.contains ("account-notify")))
 			Post (Kind::Status, sender, verb, last);
+		else if (verb == "chghost" && n == 2 && m_Enabled.contains ("chghost"))
+		{
+			// Host-changing metadata is deliberately not retained or shown.
+			Post (Kind::Status, { }, sender, verb);
+		}
 	}
 	return true;
 }
@@ -790,7 +878,7 @@ void Session::ForgetConversations ()
 
 Security Session::Protection (std::string_view peer) const
 {
-	if (!m_Provider || !IsPrivatePeer (peer) || !Same (m_Nick, m_Config.nick)) return Security::Unavailable;
+	if (!m_Provider || !IsPrivatePeer (peer)) return Security::Unavailable;
 	try
 	{
 		const auto security = m_Provider->State (Fold (peer, m_Mapping));
@@ -804,7 +892,7 @@ Security Session::Protection (std::string_view peer) const
 
 std::string Session::Fingerprint (std::string_view peer) const
 {
-	if (!m_Provider || !m_RequestedNick.empty () || !IsPrivatePeer (peer) || !Same (m_Nick, m_Config.nick)) return { };
+	if (!m_Provider || !m_RequestedNick.empty () || !IsPrivatePeer (peer)) return { };
 	try
 	{
 		auto fingerprint = m_Provider->Fingerprint (Fold (peer, m_Mapping));
@@ -815,6 +903,24 @@ std::string Session::Fingerprint (std::string_view peer) const
 	catch (...)
 	{
 		return { };
+	}
+}
+
+SmpStatus Session::Smp (std::string_view peer) const
+{
+	if (!m_Provider || !m_RequestedNick.empty () || !IsPrivatePeer (peer))
+		return { };
+	try
+	{
+		auto status = m_Provider->Smp (Fold (peer, m_Mapping));
+		status.progress = std::min (status.progress, 100u);
+		if (status.state != SmpState::Requested && status.state != SmpState::InProgress)
+			status.question = false;
+		return status;
+	}
+	catch (...)
+	{
+		return { SmpState::Failed, 0, false };
 	}
 }
 
@@ -845,7 +951,7 @@ bool Session::Private (Operation op, std::string_view peer, std::string_view dat
 	m_Protected.insert (Fold (peer, CaseMap::Rfc1459));
 	if (op == Operation::Start && !AdmitQuery (peer)) return false;
 	if (op == Operation::End) m_Queries.erase (Fold (peer, m_Mapping));
-	if (!m_Provider || !Same (m_Nick, m_Config.nick)) return false;
+	if (!m_Provider) return false;
 	if (op == Operation::Encrypt && !EncryptedAllowed (Protection (peer))) return false;
 	const auto queued = m_Output.size (), sent = m_Sent;
 	auto fail = [&]
@@ -878,14 +984,16 @@ bool Session::Private (Operation op, std::string_view peer, std::string_view dat
 		}
 		// Check the complete group before publishing any fragment. No
 		// provider-supplied plaintext is ever a wire command or fallback.
+		const bool frameOnly = op == Operation::Encrypt || op == Operation::Smp
+			|| op == Operation::AbortSmp;
 		const bool invalid = !result.ok || result.frames.size () > MaxQueued - m_Output.size ()
 			|| result.frames.size () > 240 - m_Sent
 			|| (op == Operation::Encrypt && (result.frames.empty () || !EncryptedAllowed (security)))
 			|| (result.plaintext && (op != Operation::Decrypt || !IsChatText (*result.plaintext)))
-			|| std::ranges::any_of (result.frames, [op] (const auto & frame)
+			|| std::ranges::any_of (result.frames, [frameOnly] (const auto & frame)
 				{
 					if (!IsFrame (frame)) return true;
-					return op == Operation::Encrypt && !frame.starts_with ("?OTR:")
+					return frameOnly && !frame.starts_with ("?OTR:")
 						&& !frame.starts_with ("?OTR|") && !frame.starts_with ("?OTR,");
 				});
 		if (invalid) return fail ();
@@ -904,6 +1012,7 @@ bool Session::Private (Operation op, std::string_view peer, std::string_view dat
 
 bool Session::OtrCommand (std::string_view arguments)
 {
+	const auto raw = arguments;
 	const auto verb = Fold (TakeWord (arguments));
 	if (verb == "policy")
 	{
@@ -923,6 +1032,27 @@ bool Session::OtrCommand (std::string_view arguments)
 			if (IsNick (m_Target)) Select ({ });
 		}
 		return true;
+	}
+	if (verb == "smp")
+	{
+		// Preserve the exact bytes after the single separator, including
+		// leading and trailing spaces. Only the editor intercepts a
+		// normal command; the internal prompt sends one fixed prefix.
+		const auto secret = SmpSecret (raw);
+		const auto security = Protection (m_Target);
+		if (!IsPrivatePeer (m_Target) || Same (m_Nick, m_Target) || !ValidSmpSecret (secret)
+			|| (security != Security::Unverified && security != Security::Verified)
+			|| Smp (m_Target).state == SmpState::InProgress)
+			return false;
+		return Private (Operation::Smp, m_Target, secret);
+	}
+	if (verb == "smp-abort")
+	{
+		const auto security = Protection (m_Target);
+		if (!IsPrivatePeer (m_Target) || Same (m_Nick, m_Target) || !arguments.empty ()
+			|| (security != Security::Unverified && security != Security::Verified))
+			return false;
+		return Private (Operation::AbortSmp, m_Target);
 	}
 	const bool verify = verb == "verify" || verb == "trust";
 	auto peer = std::string_view (m_Target);
@@ -966,7 +1096,7 @@ bool Session::IncomingChat (const Message & message)
 		const auto peer = Fold (sender, m_Mapping);
 		const bool admitted = !notice && m_Queries.contains (peer);
 		const bool frame = !message.action && IsFrame (text);
-		if (admitted && (!frame || !m_RequestedNick.empty ()) && m_Provider && Same (m_Nick, m_Config.nick))
+		if (admitted && (!frame || !m_RequestedNick.empty ()) && m_Provider)
 			m_Provider->DiscardPartial (peer);
 		if (!m_RequestedNick.empty ()) return true;
 		if (text.starts_with ("?OTR"))
@@ -992,6 +1122,10 @@ bool Session::IncomingChat (const Message & message)
 	}
 	else if (!Joined (target)) return true;
 	if (!IsChatText (text)) return true;
+	if (direct && !notice && !m_Queries.contains (Fold (sender, m_Mapping)))
+	{
+		if (!AdmitQuery (sender)) return true;
+	}
 	Post (notice ? Kind::Notice : message.action ? Kind::Action : Kind::Message, direct ? sender : target, sender, text);
 	return true;
 }

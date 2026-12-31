@@ -319,6 +319,29 @@ void NegotiatedTags ()
 	assert (session.Events ().back ().time.empty () && session.Events ().back ().account.empty ());
 }
 
+void ModernCaps ()
+{
+	Session session (Profile ());
+	Register (session);
+	assert (session.Feed (":srv CAP * LS :cap-notify message-tags server-time sasl\r\n", Start));
+	Expect (session, "CAP REQ :cap-notify message-tags server-time\r\n");
+	assert (session.Feed (":srv CAP * ACK :cap-notify message-tags\r\n", Start));
+	assert (session.Capabilities ().empty () && session.Pending ().empty ());
+	assert (session.Feed (":srv CAP * ACK :server-time\r\n", Start));
+	Expect (session, "CAP END\r\n");
+	assert (session.Capabilities ().size () == 3 && session.Capabilities ().contains ("cap-notify")
+		&& session.Capabilities ().contains ("message-tags") && session.Capabilities ().contains ("server-time"));
+	assert (session.Feed (":srv 001 Client :Welcome\r\n", Start));
+	Expect (session, "JOIN #room\r\n");
+	assert (session.Feed (":Client JOIN #room\r\n:srv 353 Client = #room :Client Ann\r\n"
+		":srv 366 Client #room :End\r\n", Start));
+	assert (session.Feed ("@time=2026-12-30T00:00:00.000Z;account=alice;+draft/reply=42 "
+		":Ann PRIVMSG #room :tagged\r\n", Start));
+	assert (session.Events ().back ().text == "tagged" && session.Events ().back ().sender == "Ann");
+	assert (session.Events ().back ().time == "2026-12-30T00:00:00.000Z");
+	assert (session.Events ().back ().account.empty ());
+}
+
 void ServerFeatures ()
 {
 	Session session (Profile ());
@@ -914,17 +937,22 @@ void Reconnect ()
 struct Provider final : PrivateProvider
 {
 	Security state = Security::Plain;
+	SmpStatus smp;
 	unsigned int processed = 0, polls = 0, discarded = 0;
 	bool badBatch = false;
 	Security State (std::string_view peer) const override
 	{
 		return peer == "bob" ? state : Security::Plain;
 	}
+	SmpStatus Smp (std::string_view peer) const override
+	{
+		return peer == "bob" ? smp : SmpStatus { };
+	}
 	std::string Fingerprint (std::string_view peer) const override
 	{
 		return peer == "bob" ? "AAAA BBBB" : "";
 	}
-	void Reset () noexcept override { state = Security::Plain; }
+	void Reset () noexcept override { state = Security::Plain; smp = { }; }
 	void Poll () noexcept override { ++polls; }
 	void DiscardPartial (std::string_view peer) noexcept override
 	{
@@ -963,10 +991,105 @@ struct Provider final : PrivateProvider
 				result.plaintext = "inbound";
 			}
 			break;
+		case Operation::Smp:
+			assert (data == "shared secret");
+			result.frames.emplace_back (smp.state == SmpState::Requested ? "?OTR:DDDD." : "?OTR:EEEE.");
+			smp = { SmpState::InProgress, 0, false };
+			break;
+		case Operation::AbortSmp:
+			assert (data.empty ());
+			if (smp.state == SmpState::Requested || smp.state == SmpState::InProgress)
+				result.frames.emplace_back ("?OTR:FFFF.");
+			smp = { };
+			break;
 		}
 		return result;
 	}
 };
+
+void TransitionsAndExtensions ()
+{
+	auto altConfig = Profile ();
+	altConfig.channels.clear ();
+	altConfig.altNick = "Client_";
+	Session alt (altConfig);
+	Register (alt);
+	assert (alt.Feed (":srv 433 * Client :taken\r\n", Start));
+	Expect (alt, "NICK Client_\r\n");
+	assert (alt.Feed (":srv 001 Client_ :Welcome\r\n", Start));
+	assert (alt.State () == Phase::Online && alt.Nick () == "Client_");
+
+	Session session (Profile ());
+	Register (session);
+	Welcome (session);
+	assert (session.Feed (":srv 005 Client CASEMAPPING=unicode :supported\r\n", Start));
+	assert (session.Mapping () == CaseMap::Rfc1459 && session.State () == Phase::Online);
+	assert (session.Command ("/otr policy plain", Start));
+	assert (session.Command ("/query Bob", Start));
+	assert (session.Command ("queued", Start));
+	assert (session.Feed (":Bob NICK Robert\r\n", Start));
+	assert (session.State () == Phase::Online && session.Pending ().empty ());
+	assert (!session.Queries ().contains ("bob"));
+	assert (session.Command ("/switch #room", Start));
+	assert (session.Command ("queued", Start));
+	assert (session.Feed (":Mod KICK #room Client :bye\r\n", Start));
+	assert (session.State () == Phase::Online && session.Channels ().empty () && session.Pending ().empty ());
+	assert (session.Feed (":Ann PRIVMSG Client :hello\r\n", Start));
+	assert (session.Queries ().contains ("ann") && session.Events ().back ().text == "hello");
+
+	Session extensions (Profile ());
+	Register (extensions);
+	assert (extensions.Feed (":srv CAP * LS :invite-notify chghost userhost-in-names standard-replies\r\n", Start));
+	Expect (extensions, "CAP REQ :chghost invite-notify standard-replies userhost-in-names\r\n");
+	assert (extensions.Feed (":srv CAP * ACK :chghost invite-notify standard-replies userhost-in-names\r\n", Start));
+	Expect (extensions, "CAP END\r\n");
+	assert (extensions.Feed (":srv 001 Client :Welcome\r\n", Start));
+	Expect (extensions, "JOIN #room\r\n");
+	assert (extensions.Feed (":Client JOIN #room\r\n:srv 353 Client = #room :@Ann!user@host +Bob!u@h\r\n"
+		":srv 366 Client #room :End\r\n", Start));
+	assert (extensions.MembersComplete ("#room") && extensions.Members ("#room").size () == 3);
+	assert (extensions.Members ("#room")[1].nick == "Ann" && extensions.Members ("#room")[2].nick == "Bob");
+	assert (extensions.Feed (":Mod CHGHOST newuser newhost\r\n", Start));
+	assert (extensions.Events ().back ().text == "chghost");
+	assert (extensions.Feed (":Ann!u@h INVITE Client :#other\r\n", Start));
+	assert (extensions.Events ().back ().kind == Kind::Invite
+		&& extensions.Events ().back ().target.empty () && extensions.Events ().back ().text == "#other");
+	assert (extensions.Feed (":srv FAIL CHAT NEED_MORE_PARAMS :description\r\n", Start));
+	assert (extensions.Events ().back ().kind == Kind::Error
+		&& extensions.Events ().back ().text == "NEED_MORE_PARAMS");
+	const auto count = extensions.Events ().size ();
+	assert (extensions.Feed (":srv FAIL CHAT BAD! :description\r\n", Start));
+	assert (extensions.Events ().size () == count);
+}
+
+void SmpCommands ()
+{
+	Provider provider;
+	Session session (Profile (), &provider);
+	Register (session);
+	Welcome (session);
+	assert (!session.Command ("/otr smp shared secret", Start));
+	assert (!session.Command ("/otr smp-abort", Start));
+	assert (session.Command ("/query Bob", Start));
+	assert (!session.Command ("/otr smp", Start));
+	assert (!session.Command ("/otr smp " + std::string (Session::MaxSmpSecret + 1, 'a'), Start));
+	assert (!session.Command ("/otr smp  " + std::string (Session::MaxSmpSecret, 'a'), Start));
+	assert (!session.Command ("/otr smp-abort extra", Start));
+	assert (session.Smp ("Bob").state == SmpState::Idle);
+	provider.state = Security::Unverified;
+	assert (session.Command ("/otr smp shared secret", Start));
+	Expect (session, "PRIVMSG Bob :?OTR:EEEE.\r\n");
+	assert (provider.smp.state == SmpState::InProgress && session.Smp ("Bob").state == SmpState::InProgress);
+	assert (!session.Command ("/otr smp shared secret", Start) && session.Pending ().empty ());
+	provider.smp = { SmpState::Requested, 0, false };
+	assert (session.Command ("/otr smp shared secret", Start));
+	Expect (session, "PRIVMSG Bob :?OTR:DDDD.\r\n");
+	assert (session.Command ("/otr smp-abort", Start));
+	Expect (session, "PRIVMSG Bob :?OTR:FFFF.\r\n");
+	assert (provider.smp.state == SmpState::Idle && session.Smp ("Bob").state == SmpState::Idle);
+	assert (session.Command ("/otr smp-abort", Start));
+	assert (session.Pending ().empty ());
+}
 
 void NickTransition ()
 {
@@ -997,7 +1120,8 @@ void NickTransition ()
 	assert (session.Command ("/nick Other", Start));
 	Expect (session, "NICK Other\r\n");
 	assert (session.Feed (":Client NICK Other\r\n", Start) && session.Nick () == "Other");
-	assert (!session.Command ("/msg Ann marker", Start));
+	assert (session.Command ("/msg Ann marker", Start));
+	Expect (session, "PRIVMSG Ann :marker\r\n");
 
 	Session timeout (Profile ());
 	Register (timeout);
@@ -1185,6 +1309,7 @@ int main ()
 	SplitReplies ();
 	CapabilityChanges ();
 	NegotiatedTags ();
+	ModernCaps ();
 	ServerFeatures ();
 	PendingLimits ();
 	Commands ();
@@ -1197,6 +1322,8 @@ int main ()
 	RosterLimits ();
 	FilterExchange ();
 	Reconnect ();
+	TransitionsAndExtensions ();
+	SmpCommands ();
 	NickTransition ();
 	PrivateMessages ();
 }

@@ -34,6 +34,7 @@ struct View
 	std::vector<std::string> channels, queries, capabilities;
 	std::vector<Member> members;
 	std::string topic, localFingerprint;
+	SmpStatus smp;
 	bool complete = false;
 	std::shared_ptr<const std::deque<Event>> events;
 	std::uint64_t completed = 0;
