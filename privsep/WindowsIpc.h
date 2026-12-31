@@ -483,15 +483,17 @@ public:
 	 * Accept only the expected spawned worker.
 	 *
 	 * The expected PID must be nonzero; session zero is the valid Windows
-	 * service session and is matched exactly. The client identity is read
-	 * from the pipe impersonation token, so the connection must come from
+	 * service session and is matched exactly. The server reads the bounded
+	 * first frame before impersonating the client, because named-pipe
+	 * impersonation adopts the last message read. The client identity is then
+	 * read from the pipe impersonation token, so the connection must come from
 	 * the same user, the expected PID/session and, when @a container is
-	 * given, the exact AppContainer SID; an AppContainer peer is refused
-	 * when no container is expected, and a non-AppContainer peer is refused
-	 * when one is. The first frame must then be a WorkerHello carrying the
-	 * expected role and nonce; it is consumed before the channel is
-	 * returned. Rejected connections are closed, re-armed with a short
-	 * backoff and bounded to 16 per call.
+	 * given, the exact AppContainer SID; an AppContainer peer is refused when
+	 * no container is expected, and a non-AppContainer peer is refused when
+	 * one is. That first frame must be a WorkerHello carrying the expected
+	 * role and nonce; it is consumed before the channel is returned. Rejected
+	 * connections are closed, re-armed with a short backoff and bounded to 16
+	 * per call; timeout diagnostics retain the last rejection.
 	 */
 	i2p::expected<class WindowsChannel, std::string> AcceptBound (DWORD timeoutMs, DWORD expectedProcessId,
 		DWORD expectedSessionId, WindowsWorkerRole role, const std::wstring & nonceHex,
@@ -678,15 +680,12 @@ i2p::expected<std::wstring, std::string> MakeRandomPipeName ();
 /*
  * Entry point of an exec'ed Windows worker. It pins standard
  * descriptors to
- * NUL, connects to the supervisor pipe bound to the given parent
- * PID/session,
- * sends the WorkerHello frame with the spawn nonce, binds the role and
- * serves
- * only control frames. It never initialises or runs the router: a role
- * without
- * a Windows data-plane backend answers a data frame with a typed Error
- * and
- * exits instead of silently ignoring it.
+ * NUL (falling back to a read-only NUL handle when a low-integrity write-up
+ * open is denied), connects to the supervisor pipe bound to the given parent
+ * PID/session, sends the WorkerHello frame with the spawn nonce, binds the
+ * role and serves only control frames. It never initialises or runs the
+ * router: a role without a Windows data-plane backend answers a data frame
+ * with a typed Error and exits instead of silently ignoring it.
  */
 int RunWindowsWorker (std::string_view role, std::string_view pipeName, std::string_view parentPid,
 	std::string_view parentSession, std::string_view nonceHex);

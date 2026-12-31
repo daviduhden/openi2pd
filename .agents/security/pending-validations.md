@@ -14,7 +14,9 @@ recorded. Do not claim runtime validation from this file.
 - Platform worker policies: OpenBSD pledge/unveil/imsg (`test-privsep-openbsd-policy`,
   `test-privsep-openbsd-imsg`), Linux seccomp/Landlock/capabilities/admission/cgroups
   (`test-privsep-linux-sandbox`, `test-privsep-protocol`), FreeBSD Capsicum
-  (`test-freebsd-capsicum`), Windows token/AppContainer/job/pipe ACL
+  (`test-freebsd-capsicum`), Windows token/AppContainer/job/pipe ACL and live
+  `RunWindowsWorker` startup with NUL stdio fallback, read-before-impersonate
+  first-frame acceptance and retained timeout rejection
   (`test-privsep-windows-*`), macOS public sandbox/XPC boundary, Android
   manifest/JNI/Keystore/SAF/device (`check-android-dialog-authority.cmake`,
   `SecurityStatusTest`, `RouterComponentAuthorityTest`, `UiContractTest`,

@@ -73,6 +73,18 @@ require_runtime_source("privsep/WindowsIpc.cpp"
 require_runtime_source("privsep/WindowsIpc.cpp"
   "std::min (deadline, DeadlineAfter (WORKER_HELLO_TIMEOUT_MS))")
 require_runtime_source("privsep/WindowsIpc.cpp"
+  "OpenThreadToken (GetCurrentThread (), TOKEN_QUERY, TRUE, &token)")
+require_runtime_source("privsep/WindowsIpc.cpp"
+  "GetLastError () == ERROR_ACCESS_DENIED) output = openNull (GENERIC_READ)")
+require_runtime_order("privsep/WindowsIpc.cpp"
+  "WindowsServer::AcceptBoundInternal (" "WindowsChannel::~WindowsChannel ()"
+  "ReceiveWorkerHelloClaim (candidate, helloDeadline, claim, rejection)"
+  "QueryPipeClient (candidate.Native (), fatal)"
+  "MatchesWorkerHello (claim, role, *nonce, helloError)"
+  "lastRejection = rejection" "timeoutMessage ()")
+require_runtime_source("tests/test-privsep-windows-ipc.cpp"
+  "Sleep (500);\n\t\t\tSendHello (channel, WindowsWorkerRole::Storage, nonce, 7);")
+require_runtime_source("privsep/WindowsIpc.cpp"
   "WaitForConnectionUntil (deadline)")
 require_runtime_source("privsep/WindowsIpc.cpp"
   "overlapped.hEvent, RemainingDeadlineMs (deadline)")

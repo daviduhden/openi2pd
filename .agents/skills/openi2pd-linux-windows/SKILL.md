@@ -350,12 +350,16 @@ worker exit; retain both without removing containment to change results.
   repair a close with Release(). Pin malformed framing followed by a real
   WorkerHello on the same listener, not only wrong-role/nonce refusals.
 - Windows worker admission shares one absolute deadline across listener
-  waits, peer inspection, WorkerHello and rejection backoff. Recompute the
-  remaining budget after peer inspection, cap hello reads by that budget,
-  and close an expired candidate before disarming the retained listener.
-  Connect retries must also cap their post-WaitNamedPipe backoff. A local
-  timeout per phase would silently extend the caller's total allowance;
-  test deadline propagation without relying on tight scheduler timing.
+  waits, the bounded WorkerHello read, peer inspection and rejection backoff.
+  Read the first message before calling `ImpersonateNamedPipeClient`; named
+  pipe impersonation adopts the context of the last message read, and
+  `OpenThreadToken` must use `OpenAsSelf=TRUE` for an identification-level
+  client token while requesting only `TOKEN_QUERY`. Recompute the remaining
+  budget, close an expired candidate before disarming the retained listener,
+  and retain the last rejection in a timeout diagnostic. Connect retries must
+  also cap their post-WaitNamedPipe backoff. A local timeout per phase would
+  silently extend the caller's total allowance; test deadline propagation
+  without relying on tight scheduler timing.
 - A Windows test must not dereference `SupervisorStatus::Get()` (or any
   `std::optional`) without a check; the shared assertion helper keeps checks live but
   an empty optional is undefined behaviour. Use one checked accessor.
@@ -409,7 +413,10 @@ worker exit; retain both without removing containment to change results.
   Restricted Code alongside the user and Builtin Users: the Windows loader
   needs them to open the world-readable `\KnownDlls` namespace, otherwise a
   low-integrity child exits with `0xC0000022` (STATUS_ACCESS_DENIED) before
-  main; private pipe and default DACLs still exclude both SIDs.
+  main; private pipe and default DACLs still exclude both SIDs. `RunWindowsWorker`
+  pins stdio to NUL without inheriting a terminal or service pipe; when a
+  low-integrity write-up open of unlabelled `\Device\Null` is denied, use a
+  read-only NUL handle instead of weakening the integrity level.
 - `AcceptBound()` requires the expected container for every AppContainer
   role, rejects a container for restricted-token roles and requires the peer
   low-integrity level. `AcceptBoundTestPeer()` is an explicit test-only
@@ -495,13 +502,17 @@ worker exit; retain both without removing containment to change results.
   per-spawn random name and `FILE_FLAG_FIRST_PIPE_INSTANCE`. `ncalrpc`/MIDL and
   raw ALPC/`Nt*` port APIs are rejected; do not introduce them.
 - A worker proves its spawn with `WorkerHello` (protocol v5: role + 32-byte
-  nonce) after `ConnectBound`; the server impersonates the client and checks
-  user SID, PID/session, AppContainer SID and nonce before binding the role.
+  nonce) after `ConnectBound`; the server first reads that bounded first frame
+  from the pipe, then impersonates the client and checks user SID,
+  PID/session, integrity, AppContainer SID and the already-read role/nonce
+  before binding the role. Decode no other frame before identity validation.
   `Accept()` is test-only; the nonce is not a secret on the command line.
 - `AcceptBound()` consumes the initial `WorkerHello` before binding the
   accepted channel as the core endpoint. Reject any later `WorkerHello` there;
   send its typed `Error` response through the narrow reply-direction exception
-  while keeping ordinary core sends request-direction only.
+  while keeping ordinary core sends request-direction only. A first-frame
+  read, parse or identity failure closes the candidate without a protocol
+  response and re-arms the listener.
 - Keep IPC test expectations aligned with that endpoint orientation:
   `AcceptBound()` returns the core side, which receives worker replies such as
   `Pong` and storage replies. Bind the connecting peer with `SetRole()` when a

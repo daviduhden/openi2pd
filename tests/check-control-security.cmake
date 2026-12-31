@@ -1421,7 +1421,10 @@ file(READ "${PROJECT_ROOT}/Win32/Win32Service.cpp" windows_service_source)
 
 foreach(required IN ITEMS
     "WorkerHello"
+    "ReceiveWorkerHelloClaim"
     "ImpersonateNamedPipeClient"
+    "OpenThreadToken (GetCurrentThread (), TOKEN_QUERY, TRUE, &token)"
+    "ERROR_ACCESS_DENIED) output = openNull (GENERIC_READ)"
     "TokenIsAppContainer"
     "PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES"
     "DuplicateHandle"

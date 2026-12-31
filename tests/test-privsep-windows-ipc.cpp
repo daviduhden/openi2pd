@@ -704,7 +704,16 @@ void TestAcceptBoundHappyPath ()
 
 	std::unique_ptr<WindowsChannel> client;
 	std::thread worker (StartTestWorker (
-		name, [&nonce] (WindowsChannel & channel) { SendHello (channel, WindowsWorkerRole::Storage, nonce, 7); },
+		name,
+		[&nonce] (WindowsChannel & channel)
+		{
+			// Keep the connection without a queued message long enough to
+			// prove the server reads the bounded first frame before
+			// ImpersonateNamedPipeClient; impersonation before a read fails
+			// with ERROR_CANNOT_IMPERSONATE.
+			Sleep (500);
+			SendHello (channel, WindowsWorkerRole::Storage, nonce, 7);
+		},
 		client));
 	auto accepted = server->AcceptBoundTestPeer (
 		5000, GetCurrentProcessId (), CurrentSessionId (), WindowsWorkerRole::Storage, nonceHex, nullptr);
@@ -800,6 +809,8 @@ void TestHelloRejectionsAndRearm ()
 		auto accepted = server->AcceptBoundTestPeer (
 			500, GetCurrentProcessId () + 1, CurrentSessionId (), WindowsWorkerRole::Storage, nonceHex, nullptr);
 		assert (!accepted.has_value ());
+		assert (accepted.error ().find ("last rejection") != std::string::npos);
+		assert (accepted.error ().find ("PID") != std::string::npos);
 	}
 	// A wrong expected session is rejected on the same grounds.
 	{
@@ -811,6 +822,8 @@ void TestHelloRejectionsAndRearm ()
 		auto accepted = server->AcceptBoundTestPeer (
 			500, GetCurrentProcessId (), CurrentSessionId () + 1, WindowsWorkerRole::Storage, nonceHex, nullptr);
 		assert (!accepted.has_value ());
+		assert (accepted.error ().find ("last rejection") != std::string::npos);
+		assert (accepted.error ().find ("session") != std::string::npos);
 	}
 }
 

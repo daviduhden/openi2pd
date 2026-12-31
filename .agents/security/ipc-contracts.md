@@ -28,9 +28,12 @@ Canonical human reference:
   exception stay in the registry and compile-time checks.
 - Identity: Unix peer UID/GID expectations must match the direct child or
   delegating owner; the 25-byte child identity record binds role, nonce,
-  uid and gid; Windows `WorkerHello` binds role/nonce to the spawned
+  uid and gid; Windows reads one bounded `WorkerHello` frame before
+  `ImpersonateNamedPipeClient` and binds role/nonce to the spawned
   PID/session, low integrity and token/AppContainer/LPAC/capability
-  identity. `AcceptBound` requires an expected container for container
+  identity; `OpenThreadToken` uses `OpenAsSelf=TRUE` for the
+  identification-level token and `AcceptBound` rejects before any dispatch or
+  reply. `AcceptBound` requires an expected container for container
   roles and rejects it for restricted-token roles; `AcceptBoundTestPeer`
   is an explicit test-only same-process seam. OpenBSD
   `ImsgChannel::AdoptValidated` installs `Endpoint` enforcement and checks
@@ -38,7 +41,10 @@ Canonical human reference:
 - Descriptors: declared per type, `FD_CLOEXEC`, never inherited by default,
   validated for type/mode/ownership/single link and closed on every
   rejection path. Unix worker layout keeps 0/1/2=/dev/null, 3=channel,
-  4=optional delegated root, 5=one-shot identity and closes >=6.
+  4=optional delegated root, 5=one-shot identity and closes >=6. Windows
+  worker entry repins 0/1/2 to NUL, using a read-only NUL handle for
+  stdout/stderr when a low-integrity write-up open is denied; stdio is never
+  a log sink or IPC channel.
 - Bounded behavior: per-operation timeouts, frame/text/path/error bounds,
   single-flight request IDs, generation fencing, no replay after ambiguous
   writes, one bounded cancellation/violation budget, backpressure and

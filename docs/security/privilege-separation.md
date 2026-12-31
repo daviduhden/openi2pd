@@ -59,12 +59,14 @@ open by the logger.
   The Admin profile also restricts filesystem reads and denies new sockets;
   it keeps no filesystem authority.
 - On Windows, `WindowsIpc` implements a message-mode local Named Pipe with a
-  protected DACL, `PIPE_REJECT_REMOTE_CLIENTS`, peer PID/session and token SID
-  checks, and an impersonated container-SID check where a role uses an
-  AppContainer. `AcceptBound` consumes a role/nonce `WorkerHello` before
-  binding the role; `WindowsChannel` enforces the shared registry. Workers
-  spawn suspended with only the three NUL standard handles allowlisted,
-  reconnect by pipe name, and use a mandatory Job Object plus mitigation
+  protected DACL, `PIPE_REJECT_REMOTE_CLIENTS`, peer PID/session/integrity and
+  token SID checks, and an impersonated container-SID check where a role uses
+  an AppContainer. `AcceptBound` reads one bounded role/nonce `WorkerHello`
+  before impersonating the client, then validates the identity and hello
+  before binding the role; `WindowsChannel` enforces the shared registry.
+  Workers spawn suspended with only the three NUL standard handles allowlisted,
+  reconnect by pipe name, repin stdio to NUL (read-only output fallback for
+  low-integrity workers), and use a mandatory Job Object plus mitigation
   attributes. `WindowsIsolation.cpp` selects per-role AppContainer or
   restricted-token policy and rejects a role combining Internet capability
   with a write root; no weaker-token fallback is allowed.

@@ -57,9 +57,21 @@ that principal explicitly. Do not replace this with a `NULL` DACL or
 
 ## Authentication and authorization
 
-- After `ConnectNamedPipe`, the server obtains the client process ID and session
-  ID and opens the client process token.
-- The client token user SID must equal the server's process user SID.
+- After `ConnectNamedPipe`, the server reads one bounded frame from the
+  accepted pipe before impersonating the client: `ImpersonateNamedPipeClient`
+  adopts the security context of the last message read from the pipe. The
+  frame is decoded only as a `WorkerHello`; malformed or oversized frames close
+  the candidate without dispatch or response.
+- The server then obtains the client process ID and session ID, impersonates
+  the client at the client-granted identification level, and opens the thread
+  token with `OpenAsSelf=TRUE` and `TOKEN_QUERY` so the identification-level
+  token is queryable without granting impersonation authority. It reads
+  `TokenUser`/`TokenIsAppContainer`/`TokenAppContainerSid`/`TokenIntegrityLevel`
+  and always calls `RevertToSelf` before returning; an unreadable or mismatched
+  identity rejects the candidate.
+- The client token user SID must equal the server's process user SID. The
+  already-read `WorkerHello` role and 32-byte nonce must match the spawned role
+  and nonce.
 - `PIPE_REJECT_REMOTE_CLIENTS` rejects SMB/remote clients; the pipe name itself
   must start with `\\.\pipe\`.
 - `WindowsAllowsOperation(role, type)` is derived from the shared registry and
@@ -70,12 +82,12 @@ that principal explicitly. Do not replace this with a `NULL` DACL or
   budget. `WorkerHello` is the only request the server reads before a role is
   bound; it carries the role and the 32-byte spawn nonce.
 - `WindowsServer::AcceptBound()` requires the accepted client PID, session,
-  user SID and (when the role uses AppContainer) the exact container SID; it
-  impersonates the client to read `TokenUser`/`TokenIsAppContainer`/
-  `TokenAppContainerSid`/`TokenIntegrityLevel`, then reverts. It then consumes
-  one `WorkerHello` with the expected role and nonce before returning the
-  channel. Rejections re-arm with a bounded backoff (16 per accept) so a
-  same-user impostor cannot starve the real worker. `Accept()` is test-only.
+  user SID, low integrity and (when the role uses AppContainer) the exact
+  container SID; it consumes the already-read `WorkerHello` with the expected
+  role and nonce before returning the channel. Rejections close the candidate,
+  re-arm with a bounded backoff (16 per accept), and retain the last rejection
+  in timeout diagnostics so a same-user impostor cannot starve the real worker
+  or hide the failure reason. `Accept()` is test-only.
 - `WindowsChannel::ConnectBound()` authenticates the expected server PID and
   session. `MakeRandomPipeName()` uses `BCryptGenRandom` for a per-spawn name;
   the deterministic `MakePrivatePipeName()` remains test-only.
@@ -132,6 +144,13 @@ No IPC, directory, token or service-console handle is inherited. The worker
 reconnects by name; standard handles are an explicit startup capability,
 not an IPC channel. The allowlist and its backing storage remain alive
 until process creation completes. Failure to install it aborts the spawn.
+
+`RunWindowsWorker` repins its standard handles to NUL before parsing the
+worker arguments. A low-integrity worker may be denied a write-up open of an
+unlabelled `\Device\Null`; in that case stdout and stderr use a read-only NUL
+handle instead. This remains fail-closed because workers never use stdio as
+a log sink or IPC channel, so accidental output cannot reach an inherited
+terminal or service-manager pipe.
 
 The 64 MiB process/job memory limit rejects excessive commit requests; it
 does not automatically terminate the Job. A DLL initialization failure can
@@ -318,6 +337,12 @@ cover:
 - peer PID/SID/session/integrity inspection, wrong PID/session/nonce/role
   rejection, AppContainer/capability-SID matching, protected directory DACL
   validation and listener re-arm;
+- first-frame read before impersonation, including a delayed client hello on an
+  idle connected pipe and malformed-frame rejection before a replacement hello
+  on the same listener;
+- low-integrity worker startup through `RunWindowsWorker`, including NUL
+  standard-handle repinning with the read-only fallback and the authenticated
+  Ping, kill/restart and shutdown lifecycle;
 - completed-during-cancel delivery and stale-write closure;
 - in-process file and metadata delegation, independent roots, undersized
   buffers, duplicate denial, missing files, stale replies, link refusal

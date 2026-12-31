@@ -266,15 +266,19 @@ roles without an implemented worker backend.
 
 The pipe is message-mode, `PIPE_REJECT_REMOTE_CLIENTS`, protected DACL (service
 user, SYSTEM and the exact container SID), `FILE_FLAG_FIRST_PIPE_INSTANCE`, and
-one frame per record. `AcceptBound` impersonates the client to read
+one frame per record. `AcceptBound` reads one bounded first frame from the
+connected pipe, then impersonates the client with `OpenThreadToken` using
+`OpenAsSelf=TRUE` and `TOKEN_QUERY` to read
 `TokenUser`/`TokenIsAppContainer`/`TokenAppContainerSid`/`TokenIntegrityLevel`,
 requires the spawned PID/session, low mandatory integrity and, for a container
 role, the expected container, exact container SID and matching
 LPAC/less-privileged-AppContainer/capability set (a peer SID lookup failure
-rejects the channel), then consumes one `WorkerHello` carrying the role and
-the 32-byte CSPRNG nonce before binding the role. The same-process
-`AcceptBoundTestPeer()` test seam skips only the container/low-integrity
-spawn checks and is never used in production. `WindowsChannel::Receive` enforces the shared
+rejects the channel), and validates the already-read `WorkerHello` role and
+32-byte CSPRNG nonce before binding the role. Malformed frames and mismatches
+close without a protocol reply; the timeout retains the last rejection. The
+same-process `AcceptBoundTestPeer()` test seam skips only the
+container/low-integrity spawn checks and is never used in production.
+`WindowsChannel::Receive` enforces the shared
 registry per role and answers one typed `Error` under the eight-violation
 budget. A completed-during-cancel record is delivered rather than discarded.
 The worker entry (`--privsep-worker`) connects bound to the parent PID/session,
@@ -581,13 +585,16 @@ from SDDL and grants the process user, local `SYSTEM` and the specific
 container SID for a container worker. It excludes Everyone, Authenticated
 Users and anonymous access. The pipe inherits no ACEs.
 
-`SO_PEERCRED` has no Windows equivalent for a pipe; the server obtains the
-client PID/session with `GetNamedPipeClientProcessId`/`SessionId`, opens the
-client token, requires the same user SID and, when the role uses one, the exact
-AppContainer SID plus session/container checks through `AcceptBound`. It
-briefly impersonates the client to inspect the token, reverts, and consumes one
-role/nonce `WorkerHello` before binding the role and applying the shared
-`MessageSpec` registry. PID alone is never treated as authorization.
+`SO_PEERCRED` has no Windows equivalent for a pipe; the server first reads one
+bounded frame from the connected pipe, then obtains the client PID/session
+with `GetNamedPipeClientProcessId`/`SessionId` and opens the identification
+level client token with `OpenThreadToken(..., TOKEN_QUERY, TRUE, ...)`.
+It requires the same user SID, low integrity and, when the role uses one, the
+exact AppContainer SID plus session/container checks through `AcceptBound`.
+It reverts before decoding the already-read role/nonce `WorkerHello` and
+binding the role; a malformed frame or identity mismatch is rejected without a
+protocol response and the timeout retains the last rejection. PID alone is
+never treated as authorization.
 
 `WindowsIsolation.cpp` is the single role authority. Storage, log, crypto,
 reseed verifier and admin roles use a low-privilege AppContainer (no
@@ -597,7 +604,10 @@ token because it spawns children. Spawn requires a suspended process, a
 mandatory Job Object, `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` admitting only the
 three NUL standard handles, `PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES` with
 the LPAC all-applications opt-out for containers, mitigation policy where
-available, and a random per-spawn pipe name. Any role/root/container mismatch
+available, and a random per-spawn pipe name. The worker entry repins stdio
+to NUL and may use a read-only NUL handle for stdout/stderr when a
+low-integrity write-up open of the unlabelled device is denied; stdio is
+never a worker log sink or IPC channel. Any role/root/container mismatch
 fails closed; no restricted-token fallback is allowed for a container role.
 The log worker receives a duplicated append handle after peer binding;
 fixed router files use the staged handle protocol. Canceled overlapped I/O is

@@ -484,9 +484,12 @@ the direct file as a fallback.
   30 s cap), so it spans more than one stable period. It is a count budget
   with a terminal state, not a rolling window; `NoteStable()` must not revive
   an exhausted budget.
-- When the accepting side rejects a hello on PID/session it disconnects
-  before reading, so the client's write may fail. The test tolerates that
-  race and asserts only the server-side rejection; keep the early reject.
+- The Windows accepting side must read one bounded frame before
+  `ImpersonateNamedPipeClient`, because named-pipe impersonation adopts the
+  context of the last message read. Decode only that bounded `WorkerHello`
+  and reject PID/session/identity/role/nonce mismatches before any dispatch
+  or reply; a malformed frame closes without a response. Tests must cover a
+  malformed frame followed by a valid hello on the same listener.
 
 - Do not claim global privilege separation. The log worker has historical Linux
   evidence; payload storage, router storage and the Android SAF broker are
@@ -580,10 +583,13 @@ the direct file as a fallback.
   only. `Pong` is the worker-to-core reply; a non-core endpoint may receive
   `Error` and `TorrentStorageSupervisorReply` (the supervisor/broker issue
   their own requests).
-- The Windows server consumes the spawn `WorkerHello` inside `AcceptBound()`
-  before setting the channel's core role. A later hello is a bounded typed
-  refusal, not another identity transition; the core endpoint may send only
-  that refusal's typed `Error` in addition to normal requests.
+- The Windows server reads and consumes the spawn `WorkerHello` inside
+  `AcceptBound()` before impersonating the client and before setting the
+  channel's core role. It uses `OpenThreadToken(..., TOKEN_QUERY, TRUE, ...)`
+  so an identification-level client token can be queried without gaining
+  impersonation authority. A later hello is a bounded typed refusal, not
+  another identity transition; the core endpoint may send only that refusal's
+  typed `Error` in addition to normal requests.
 - Versioning is per type: `DataStorage*` requires v3, `Cancel` requires v4,
   Windows `WorkerHello` requires v5, direct UDP worker operations require v6,
   `RouterStorageReadRequest` (46)/`RouterStorageReadReply` (47) require v7,
@@ -695,10 +701,12 @@ the direct file as a fallback.
   core-pid binding remain open (`PRIVSEP-031`).
 
 - Windows worker IPC is a message-mode Named Pipe authenticated at accept by
-  PID/session/user SID/AppContainer SID plus a `WorkerHello` nonce; the role is
-  bound only after that proof, then `WindowsChannel::Receive` enforces the
-  shared registry. `Accept()` is test-only. A completed-during-cancel read is
-  delivered, not dropped.
+  PID/session/user SID/integrity/AppContainer SID plus a `WorkerHello` nonce.
+  The server reads the bounded first frame before impersonating the client,
+  retains the last rejection in a timeout diagnostic, and binds the role only
+  after the identity and hello proof, then `WindowsChannel::Receive` enforces
+  the shared registry. `Accept()` is test-only. A completed-during-cancel read
+  is delivered, not dropped.
 - Windows separation is AppContainer-based: low-privilege containers without
   `internetClient` for storage/log/crypto/admin, an Internet-capable container
   for network, and no role with both an Internet capability and a write root.
@@ -980,7 +988,10 @@ loader open `\KnownDlls`; private DACLs still exclude them), low integrity
 and a private default DACL rather than `TokenElevation`.
 `CreateProcessW`/`CreateProcessAsUserW` must include
 `CREATE_UNICODE_ENVIRONMENT` with the minimal system-only environment and
-system working directory. Real service-account SACL acceptance and token
+system working directory. `RunWindowsWorker` pins stdio to NUL; when a
+low-integrity worker cannot open the unlabelled device for write, it must use
+a read-only NUL handle rather than inherit a terminal or service pipe or
+weaken the integrity level. Real service-account SACL acceptance and token
 layout remain manual Windows validation.
 - On OpenBSD, `stdio` alone covers `sendmsg(2)`/`recvmsg(2)` on an inherited
   connected channel without an address or descriptor passing; do not grant

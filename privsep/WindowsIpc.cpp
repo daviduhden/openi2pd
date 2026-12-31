@@ -1077,15 +1077,17 @@ namespace
 	 * Read the identity of the client end of a connected message-mode
 	 * pipe.
 	 *
-	 * Impersonation is limited to the level the client granted (the
-	 * Windows
-	 * channel connects with SECURITY_IDENTIFICATION), which is enough to
-	 * read
-	 * the client token but not to act on its behalf. RevertToSelf always
-	 * runs
-	 * before this function returns; a failure to revert is reported as
-	 * fatal
-	 * because the calling thread would otherwise keep the client identity.
+	 * The caller must have read the client's bounded first frame before
+	 * calling: ImpersonateNamedPipeClient adopts the security context of the
+	 * last message read from the pipe. Impersonation is limited to the level
+	 * the client granted (the Windows channel connects with
+	 * SECURITY_IDENTIFICATION), which is enough to identify the client but
+	 * not to act on its behalf. OpenThreadToken uses OpenAsSelf=TRUE so the
+	 * token handle is opened against the server process context; the
+	 * identification-level client token still yields only identification, and
+	 * only TOKEN_QUERY is requested. RevertToSelf always runs before this
+	 * function returns; a failure to revert is reported as fatal because the
+	 * calling thread would otherwise keep the client identity.
 	 */
 	i2p::expected<WindowsPeer, std::string> QueryPipeClient (HANDLE pipe, bool & fatal)
 	{
@@ -1098,7 +1100,7 @@ namespace
 		if (!ImpersonateNamedPipeClient (pipe))
 			return i2p::unexpected ("ImpersonateNamedPipeClient: " + Win32ErrorText (GetLastError ()));
 		HANDLE token = nullptr;
-		const BOOL opened = OpenThreadToken (GetCurrentThread (), TOKEN_QUERY, FALSE, &token);
+		const BOOL opened = OpenThreadToken (GetCurrentThread (), TOKEN_QUERY, TRUE, &token);
 		const DWORD openError = opened ? 0 : GetLastError ();
 		if (!RevertToSelf ())
 		{
@@ -1117,10 +1119,8 @@ namespace
 			= TokenDword (token, I2PD_TOKEN_IS_LESS_PRIVILEGED_APPCONTAINER, flag) && flag != 0;
 		if (peer.appContainer && !TokenAppContainerSid (token, peer.appContainerSid))
 			return i2p::unexpected ("GetTokenInformation(peer AppContainer SID): " + Win32ErrorText (GetLastError ()));
-		// An unreadable integrity level is not a rejection on its own: the
-		// value is recorded for the supervisor's policy, and the AppContainer
-		// SID comparison above is the identity boundary.
-		(void)TokenIntegrityLevel (token, peer.integrityLevel);
+		if (!TokenIntegrityLevel (token, peer.integrityLevel))
+			return i2p::unexpected ("worker peer integrity level is unavailable");
 		TOKEN_ELEVATION elevation { };
 		DWORD elevationSize = sizeof (elevation);
 		peer.elevated = GetTokenInformation (token, TokenElevation, &elevation, elevationSize, &elevationSize)
@@ -1128,9 +1128,21 @@ namespace
 		return peer;
 	}
 
-	/* Consume and validate the accepted connection's first frame. */
-	bool ReceiveWorkerHello (WindowsChannel & channel, WindowsWorkerRole expectedRole, std::string_view nonce,
-		WindowsDeadline deadline, std::string & error)
+	struct WorkerHelloClaim
+	{
+		WindowsWorkerRole role = WindowsWorkerRole::Supervisor;
+		std::string nonce;
+	};
+
+	/*
+	 * Read the accepted connection's bounded first frame before any
+	 * impersonation. ImpersonateNamedPipeClient adopts the security context of
+	 * the last message read from the pipe, so a read must precede it. Parsing
+	 * the frame here grants no dispatch authority; identity is checked first
+	 * and a mismatch rejects the candidate without a response.
+	 */
+	bool ReceiveWorkerHelloClaim (WindowsChannel & channel, WindowsDeadline deadline, WorkerHelloClaim & claim,
+		std::string & error)
 	{
 		auto received = channel.ReceiveUntil (deadline);
 		if (!received)
@@ -1149,12 +1161,20 @@ namespace
 			error = "worker identity handshake: " + decoded.error ();
 			return false;
 		}
-		if (decoded->first != expectedRole)
+		claim.role = decoded->first;
+		claim.nonce = std::move (decoded->second);
+		return true;
+	}
+
+	bool MatchesWorkerHello (const WorkerHelloClaim & claim, WindowsWorkerRole expectedRole, std::string_view nonce,
+		std::string & error)
+	{
+		if (claim.role != expectedRole)
 		{
 			error = "worker identity role does not match the spawned role";
 			return false;
 		}
-		if (!ConstantTimeEqual (decoded->second, nonce))
+		if (!ConstantTimeEqual (claim.nonce, nonce))
 		{
 			error = "worker identity nonce does not match the spawn nonce";
 			return false;
@@ -1948,13 +1968,24 @@ i2p::expected<WindowsChannel, std::string> WindowsServer::AcceptBoundInternal (D
 
 	const auto deadline = DeadlineAfter (timeoutMs);
 	unsigned rejected = 0;
+	std::string lastRejection;
+	auto timeoutMessage = [&lastRejection] () {
+		std::string message = "worker pipe accept timeout";
+		if (!lastRejection.empty ())
+		{
+			message += " (last rejection: ";
+			message += lastRejection;
+			message += ")";
+		}
+		return message;
+	};
 	while (true)
 	{
 		const auto now = std::chrono::steady_clock::now ();
-		if (now >= deadline) return i2p::unexpected ("worker pipe accept timeout");
+		if (now >= deadline) return i2p::unexpected (timeoutMessage ());
 		auto connected = WaitForConnectionUntil (deadline);
 		if (!connected) return i2p::unexpected (connected.error ());
-		if (!*connected) return i2p::unexpected ("worker pipe accept timeout");
+		if (!*connected) return i2p::unexpected (timeoutMessage ());
 
 		// Receive may close a malformed candidate. Its duplicate must never
 		// invalidate the listener handle used for the next authenticated try.
@@ -1963,56 +1994,64 @@ i2p::expected<WindowsChannel, std::string> WindowsServer::AcceptBoundInternal (D
 				GetCurrentProcess (), m_Pipe, GetCurrentProcess (), &candidatePipe, 0, FALSE, DUPLICATE_SAME_ACCESS))
 			return i2p::unexpected ("DuplicateHandle(worker pipe): " + Win32ErrorText (GetLastError ()));
 		WindowsChannel candidate (candidatePipe, true);
-		bool fatal = false;
-		auto peer = QueryPipeClient (m_Pipe, fatal);
-		std::string rejection;
-		if (!peer)
+		// The first frame and peer inspection share the original accept
+		// budget. Never grant a fresh five seconds to a late connection.
+		const auto helloDeadline = std::min (deadline, DeadlineAfter (WORKER_HELLO_TIMEOUT_MS));
+		if (std::chrono::steady_clock::now () >= helloDeadline)
 		{
-			if (fatal)
-			{
-				// The thread could not leave the client identity, so this
-				// listener cannot continue safely.
-				candidate.Close ();
-				DisarmListener ();
-				return i2p::unexpected (peer.error ());
-			}
-			rejection = peer.error ();
+			candidate.Close ();
+			DisarmListener ();
+			return i2p::unexpected (timeoutMessage ());
 		}
-		else if (peer->userSid != m_UserSid)
-			rejection = "worker pipe peer user does not match the service user";
-		else if (peer->processId != expectedProcessId)
-			rejection = "worker pipe peer PID does not match the spawned worker";
-		else if (peer->sessionId != expectedSessionId)
-			rejection = "worker pipe peer session does not match the spawned worker";
-		else if (!testUnconfinedPeer && peer->appContainer != containerExpected)
-			rejection = "worker pipe peer AppContainer state does not match the spawn policy";
-		else if (containerExpected && peer->lowPrivilegeAppContainer != container->LowPrivilege ())
-			rejection = "worker pipe peer AppContainer privilege level does not match";
-		else if (containerExpected && peer->appContainerSid != container->SidString ())
-			rejection = "worker pipe peer AppContainer SID does not match";
-		else if (!testUnconfinedPeer && peer->integrityLevel != SECURITY_MANDATORY_LOW_RID)
-			rejection = "worker pipe peer integrity level does not match the spawn policy";
-		if (rejection.empty ())
+		WorkerHelloClaim claim { };
+		std::string rejection;
+		if (ReceiveWorkerHelloClaim (candidate, helloDeadline, claim, rejection))
 		{
-			// Peer inspection and the hello share the original accept budget.
-			// Never grant a fresh five seconds to a late connection.
-			const auto helloDeadline = std::min (deadline, DeadlineAfter (WORKER_HELLO_TIMEOUT_MS));
-			if (std::chrono::steady_clock::now () >= helloDeadline)
+			bool fatal = false;
+			auto peer = QueryPipeClient (candidate.Native (), fatal);
+			if (!peer)
 			{
-				candidate.Close ();
-				DisarmListener ();
-				return i2p::unexpected ("worker pipe accept timeout");
+				if (fatal)
+				{
+					// The thread could not leave the client identity, so this
+					// listener cannot continue safely.
+					candidate.Close ();
+					DisarmListener ();
+					return i2p::unexpected (peer.error ());
+				}
+				rejection = peer.error ();
 			}
-			std::string helloError;
-			if (!ReceiveWorkerHello (candidate, role, *nonce, helloDeadline, helloError)) rejection = helloError;
+			else
+			{
+				if (peer->userSid != m_UserSid)
+					rejection = "worker pipe peer user does not match the service user";
+				else if (peer->processId != expectedProcessId)
+					rejection = "worker pipe peer PID does not match the spawned worker";
+				else if (peer->sessionId != expectedSessionId)
+					rejection = "worker pipe peer session does not match the spawned worker";
+				else if (!testUnconfinedPeer && peer->appContainer != containerExpected)
+					rejection = "worker pipe peer AppContainer state does not match the spawn policy";
+				else if (containerExpected && peer->lowPrivilegeAppContainer != container->LowPrivilege ())
+					rejection = "worker pipe peer AppContainer privilege level does not match";
+				else if (containerExpected && peer->appContainerSid != container->SidString ())
+					rejection = "worker pipe peer AppContainer SID does not match";
+				else if (!testUnconfinedPeer && peer->integrityLevel != SECURITY_MANDATORY_LOW_RID)
+					rejection = "worker pipe peer integrity level does not match the spawn policy";
+				if (rejection.empty ())
+				{
+					std::string helloError;
+					if (!MatchesWorkerHello (claim, role, *nonce, helloError)) rejection = helloError;
+				}
+			}
 		}
 		if (!rejection.empty ())
 		{
+			lastRejection = rejection;
 			candidate.Close ();
 			DisarmListener ();
 			if (++rejected >= MAX_REJECTED_CONNECTIONS) return i2p::unexpected (rejection);
 			const DWORD backoff = std::min (REJECTED_CONNECTION_BACKOFF_MS, RemainingDeadlineMs (deadline));
-			if (!backoff) return i2p::unexpected ("worker pipe accept timeout");
+			if (!backoff) return i2p::unexpected (timeoutMessage ());
 			Sleep (backoff);
 			continue;
 		}
@@ -3391,18 +3430,24 @@ namespace
 	bool PinWorkerStandardHandles ()
 	{
 		// A directly invoked worker must not inherit the operator's terminal
-		// or
-		// a service-manager log pipe. There is no descriptor channel on
-		// Windows,
-		// so stdio is a pure liability for every role.
+		// or a service-manager log pipe. There is no descriptor channel on
+		// Windows, so stdio is a pure liability for every role. The worker
+		// runs at low mandatory integrity; \Device\Null is unlabelled
+		// (medium) on some Windows builds, so opening it for write is denied
+		// there. The worker never writes stdio, so a read-only NUL handle is
+		// the fail-closed fallback that still replaces any inherited terminal
+		// or log pipe.
 		SECURITY_ATTRIBUTES attributes { };
 		attributes.nLength = sizeof (attributes);
 		attributes.bInheritHandle = FALSE;
-		HANDLE input = CreateFileW (
-			L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &attributes, OPEN_EXISTING, 0, nullptr);
+		auto openNull = [&attributes] (DWORD access) {
+			return CreateFileW (L"NUL", access, FILE_SHARE_READ | FILE_SHARE_WRITE, &attributes, OPEN_EXISTING, 0,
+				nullptr);
+		};
+		HANDLE input = openNull (GENERIC_READ);
 		if (input == INVALID_HANDLE_VALUE) return false;
-		HANDLE output = CreateFileW (
-			L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &attributes, OPEN_EXISTING, 0, nullptr);
+		HANDLE output = openNull (GENERIC_WRITE);
+		if (output == INVALID_HANDLE_VALUE && GetLastError () == ERROR_ACCESS_DENIED) output = openNull (GENERIC_READ);
 		if (output == INVALID_HANDLE_VALUE)
 		{
 			CloseHandle (input);

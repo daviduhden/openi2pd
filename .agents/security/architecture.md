@@ -43,10 +43,11 @@ exhaustion.
   Windows uses protected named pipes, restricted tokens, Job Objects and
   worker supervisors.
 - **Local interfaces**: Unix sockets authenticate peer UID/GID; Windows
-  message-mode named pipes use protected DACLs, local-only mode, peer
-  SID/session/PID checks, a spawn nonce and a bounded worker hello;
-  Android uses the application sandbox, separate declared processes/services
-  and JNI/Binder checks.
+  message-mode named pipes use protected DACLs, local-only mode, a bounded
+  first-frame read before impersonation, peer SID/session/PID/integrity
+  checks, a spawn nonce and read-only NUL stdio fallback for low-integrity
+  workers; Android uses the application sandbox, separate declared
+  processes/services and JNI/Binder checks.
 - **Network privacy**: application services intended for I2P must not
   silently fall back to conventional DNS/Internet routes. Local forward
   hostnames are validated and resolved with bounded asynchronous deadlines;

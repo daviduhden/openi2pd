@@ -972,6 +972,11 @@ and termination stack still do not identify the failing initializer.
 - Windows worker tests must preserve message direction: the core sends
   requests and the worker sends replies. Restart backoff sums are not worker
   uptime; compare each generation's ready interval with `STABLE_PERIOD`.
+  `RunWindowsWorker` exit codes 10-18 identify pre-authentication startup
+  failures without exposing command-line secrets; `PinWorkerStandardHandles`
+  must use a read-only NUL stdout/stderr fallback when a low-integrity write-up
+  open is denied. `AcceptBound` must read one bounded first frame before
+  `ImpersonateNamedPipeClient` and retain the last rejection on timeout.
 - ShellCheck SC2015 can reject `[ A ] && [ B ] || fail` under the manual
   service-contract lane; express multi-field validation with an explicit
   `if`. Static-musl verification must recognize `file`'s `static-pie linked`

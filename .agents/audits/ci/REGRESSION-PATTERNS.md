@@ -403,9 +403,13 @@ target or a build that stopped early is not a pass.
 - **Reserved-range admission in inspection tools:** a tool that reports what a
   file publishes disables the dialing admission policy for its process and
   keeps the public-endpoint policy only where it generates rules.
-- **Windows rejected-handshake race:** when the accepting side rejects on
-  identity before reading, the client's write can fail; the test tolerates the
-  write and asserts the server-side rejection, not both.
+- **Windows first-frame impersonation race:** read the client's bounded first
+  message before `ImpersonateNamedPipeClient`; impersonation adopts the context
+  of the last message read and can fail with `ERROR_CANNOT_IMPERSONATE` on an
+  idle connected pipe. Use `OpenThreadToken` with `OpenAsSelf=TRUE` and
+  `TOKEN_QUERY` for an identification-level peer, reject malformed or
+  mismatched frames without a response, and retain the last rejection in the
+  timeout diagnostic. A delayed-hello connector is the regression fixture.
 - **Service start/stop ordering:** serialize duplicate Start, concurrent
   Start/Stop, accept rearming and owner-thread teardown with one lifecycle
   state. A timeout must not fall back to mutating socket-owning session state
