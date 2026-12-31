@@ -55,9 +55,20 @@ Documentation and synchronization
   entry point is the [Developer guide](../developer-guide/README.md); the
   upstream import and comparison procedure is
   [upstream-sync.md](../upstream-sync.md).
-- Run `perl tools/scripts/check-doc-links.pl docs` and
+- Read the [brand guidelines](../design/BRAND-GUIDELINES.md),
+  [design system](../design/DESIGN-SYSTEM.md),
+  [iconography](../design/ICONOGRAPHY.md) and
+  [rebranding audit](../REBRANDING.md) before changing branding, docs
+  styling, icons, screenshots or packaging artwork. Keep canonical assets in
+  `assets/branding/` and synchronize `docs/assets/branding/` with
+  `tools/scripts/sync-branding-assets.sh`; do not redesign the mark, modify
+  `logo-original.png`, add external icon fonts/tracking images or reuse stale
+  upstream PurpleI2P screenshots as current openi2pd UI.
+- Run `perl tools/scripts/check-doc-links.pl docs`,
+  `perl tools/scripts/check-doc-nav.pl` and
   `perl tools/scripts/validate-branding.pl` before sending a documentation
-  change.
+  change. Run the sync/renderer/generator helpers only in an authorized
+  change environment; static-only agents do not execute them locally.
 - Do not copy an upstream HTML page into `docs/`: convert it to Markdown,
   preserve headings, anchors, images, tables, code blocks and license text, and
   record the upstream commit in `docs/upstream-sync.md`.

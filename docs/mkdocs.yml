@@ -29,6 +29,11 @@ repo_url: https://github.com/daviduhden/openi2pd
 
 nav:
   - Home: index.md
+  - Design:
+      - Brand guidelines: design/BRAND-GUIDELINES.md
+      - Design system: design/DESIGN-SYSTEM.md
+      - Iconography: design/ICONOGRAPHY.md
+      - Social preview: design/SOCIAL-PREVIEW.md
   - User Guide:
       - Overview: user-guide/README.md
       - Getting started: user-guide/getting-started.md
@@ -277,7 +282,10 @@ copyright: BSD-3-Clause for router, tools and project documentation; third-party
 theme:
   name: readthedocs
   favicon: img/favicon.ico
-  logo: img/logo.png
+  # The Read the Docs sidebar uses the navy brand surface; use the
+  # light-on-dark lockup so the normal dark-wordmark logo does not lose
+  # contrast on navy.
+  logo: assets/branding/logo-horizontal-light.svg
 
 markdown_extensions:
   - toc:

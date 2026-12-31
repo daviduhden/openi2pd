@@ -74,15 +74,44 @@ and license details.
 
 ## Visual identity
 
-- The official identity is **openi2pd** with the supplied geometric node/tunnel
-  mark. Do not redesign it, replace it with the old i2pd/PurpleI2P artwork, or
-  invent a new brand.
-- `assets/branding/colors.md` is the single color source. Use semantic tokens,
-  not arbitrary brand hex values, in Android, TUI, docs and packaging.
-- SVG masters must stay real vector geometry: no embedded PNG, no runtime font
-  dependency, and no automatic pixel-to-thousands-of-polygons tracing.
+- The official identity is **openi2pd** (always lowercase, not translated) with
+  the supplied geometric node/tunnel mark. Do not redesign it, replace it with
+  the old i2pd/PurpleI2P artwork, or invent a new brand. The visual manual is
+  `docs/design/BRAND-GUIDELINES.md` with `DESIGN-SYSTEM.md`, `ICONOGRAPHY.md`
+  and `SOCIAL-PREVIEW.md`.
+- Canonical brand assets live under `assets/branding/`; `docs/assets/branding/`
+  is a byte-identical documentation mirror synchronized with
+  `tools/scripts/sync-branding-assets.sh` only in authorized environments.
+  Static-only sessions never run the sync helper or renderers/generators.
+- `assets/branding/colors.md` is the single numeric color source, with
+  `colors/palette.json`, `colors/palette.css` and `design-tokens.json` as
+  machine-readable exports. Use semantic tokens, not arbitrary brand hex
+  values, in Android, TUI, docs and packaging. Target WCAG 2.2 AA (4.5:1 text,
+  3:1 UI/graphics/focus); never rely on color alone.
+- SVG masters must stay real vector geometry: paths/shapes and viewBox, no
+  embedded raster, no live text/fonts/scripts/remote URLs, no runtime font or
+  icon-font dependency, and no automatic pixel-to-thousands-of-polygons
+  tracing. Use explicit light/dark/monochrome/high-contrast variants instead
+  of filters or automatic inversion.
 - `assets/branding/logo-original.png` is the supplied reference and must not be
-  modified. Preserve copyright, license, attribution and technical identifiers.
+  modified; it retains embedded C2PA/generative-origin metadata and its pinned
+  SHA-256. Do not claim exclusive human authorship of it. Preserve copyright,
+  license, attribution and technical identifiers; `open-i2pd` remains a frozen
+  technical token only.
+- Android uses Material 3 Expressive Views/Java 25 with canonical adaptive/
+  monochrome/reference icons, system/light/dark/OLED/high-contrast/dynamic
+  color rules, accessible labels and no legacy PNG mipmaps. The TUI uses the
+  lowercase text token and semantic roles with `NO_COLOR`, monochrome/contrast
+  cues and 8/16/256/truecolor fallbacks, not a bitmap logo. Optional clients
+  share terminal/app rules and do not invent a separate mark.
+- Documentation/GitHub uses the light-on-dark logo on the navy MkDocs sidebar
+  or a contrast plate, self-contained `--oi-*` CSS tokens, no external fonts/
+  scripts/tracking/badge bloat, and manual social-preview upload only. Keep
+  screenshots sanitized: no private keys/identities/paths/tokens; do not
+  present inherited purple i2pd web-console media as current openi2pd UI.
+- ReactOS and FreeDOS remain non-validated experimental boundaries with no
+  release art; any future FreeDOS client is ASCII-only with no validated visual
+  adaptation.
 - Keep protocol names, binary names, configuration/data paths and persistence
   formats unchanged unless a separate migration task is approved.
 

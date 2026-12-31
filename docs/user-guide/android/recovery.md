@@ -59,12 +59,28 @@ reach actions below enlarged text. On wide screens look for navigation along
 the side. The status text and numeric rates give the state and traffic
 without relying on color.
 
-In **Settings → Appearance**, choose **Follow system**, **Light** or
-**Dark**, turn dynamic colors on or off where available, enable **High
-contrast**, reduce motion, or turn on **Block screenshots**. High contrast
-uses the app palette and suspends dynamic color. Capture protection covers
-app screens and dialogs that Android can protect; notifications and other
-apps are outside that protection. Mail and IRC screens stay protected.
+In **Settings → Appearance**, choose **Follow system**, **Light**,
+**Dark** or **OLED black**, turn dynamic colors on or off where available,
+enable **High contrast**, reduce motion, or turn on **Block screenshots**.
+High contrast uses the app palette and suspends dynamic color; OLED black
+keeps raised surfaces distinct while using black backgrounds. Reduced
+motion disables optional animations and progress indicators. Capture
+protection covers app screens and dialogs that Android can protect;
+notifications and other apps are outside that protection. The
+[Android visual rules](../../design/BRAND-GUIDELINES.md#android-material-3-expressive-rules)
+and [design-system mapping](../../design/DESIGN-SYSTEM.md#role-mapping-to-android-material-3-expressive)
+describe how these choices preserve contrast, the openi2pd brand accent and
+accessibility labels. Keep private data out of any screenshot or store
+metadata. **Mail**,
+**IRC**, **Logs**, **Address book** and **Runtime administration** screens
+stay protected while visible. Saving a setting that requires a router
+restart offers **Restart now** or **Later**, including from switches and
+list choices.
+
+On Android 17 and later, UPnP needs local-network access. **Settings →
+Network → Local network access** shows whether the permission is granted,
+lets you request it again, or opens the system app settings after a
+denial.
 
 On a short screen, scroll past the search box and controls to reach the
 list in **Settings** or **Logs**. A settings draft can reopen when you

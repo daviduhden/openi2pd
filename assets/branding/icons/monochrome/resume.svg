@@ -1,0 +1,18 @@
+<!--
+See the LICENSE file at the top of the project tree for copyright
+and license details.
+
+openi2pd: resume monochrome icon.
+
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" role="img" aria-labelledby="title"><title id="title">resume</title>
+<metadata>
+Copyright (c) 2026, David Uhden Collado
+SPDX-License-Identifier: BSD-3-Clause
+</metadata>
+<g fill="none" stroke="#162737" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+<path d="M7 4l12 8-12 8z" fill="#162737"/>
+<path d="M4 4v16"/>
+<circle cx="19" cy="12" r="1.2" fill="#162737" stroke="none"/>
+</g>
+</svg>

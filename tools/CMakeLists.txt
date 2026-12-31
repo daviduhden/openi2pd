@@ -200,7 +200,8 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
           COMMAND "${I2PD_POSIX_SHELL}" "${PROJECT_ROOT}/tests/interop/test-stop-process.sh")
         set_tests_properties(mixed-child-status PROPERTIES LABELS "interop;ci" TIMEOUT 60)
       endif()
-      foreach(shell_source IN ITEMS build/make-driver.sh debian/build-driver.sh
+      foreach(shell_source IN ITEMS tools/scripts/sync-branding-assets.sh
+          build/make-driver.sh debian/build-driver.sh
           contrib/static/debian/install-payload.sh contrib/openbsd/port/install-examples.sh
           contrib/ci/unix-port-test.sh contrib/ci/linux-worker-tests.sh
           contrib/rc.d/i2pd-service

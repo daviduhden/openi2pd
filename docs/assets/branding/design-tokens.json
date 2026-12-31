@@ -1,0 +1,494 @@
+{
+  "schemaVersion": "1.0.0",
+  "source": "assets/branding/colors.md",
+  "description": "openi2pd visual identity design tokens for documentation, TUI, desktop and optional application surfaces.",
+  "colors": {
+    "paletteJson": "assets/branding/colors/palette.json",
+    "paletteCss": "assets/branding/colors/palette.css",
+    "brand": {
+      "openi2pd-teal": "#00B2B4",
+      "openi2pd-blue": "#078DE4",
+      "openi2pd-navy": "#162737",
+      "openi2pd-white": "#FFFFFF"
+    },
+    "roleCategories": {
+      "brandGraphicAccents": [
+        "openi2pd-teal",
+        "openi2pd-blue",
+        "openi2pd-white"
+      ],
+      "structuralInk": [
+        "openi2pd-navy"
+      ],
+      "functionalRoles": [
+        "primary",
+        "secondary",
+        "tertiary",
+        "accent",
+        "background",
+        "surface",
+        "outline",
+        "text",
+        "focus",
+        "selection",
+        "success",
+        "warning",
+        "error",
+        "information",
+        "upload",
+        "download",
+        "connecting",
+        "connected",
+        "disconnected",
+        "degraded",
+        "verified",
+        "encrypted",
+        "unverified"
+      ]
+    },
+    "themes": {
+      "light": {
+        "primary": "#007C7A",
+        "on-primary": "#FFFFFF",
+        "primary-container": "#C8F5F2",
+        "on-primary-container": "#003735",
+        "secondary": "#0067B1",
+        "on-secondary": "#FFFFFF",
+        "secondary-container": "#D3E9FF",
+        "on-secondary-container": "#002F4F",
+        "tertiary": "#162737",
+        "on-tertiary": "#FFFFFF",
+        "tertiary-container": "#DCE7EF",
+        "on-tertiary-container": "#162737",
+        "accent": "#007C7A",
+        "background": "#F7FAFC",
+        "on-background": "#162737",
+        "surface": "#FFFFFF",
+        "on-surface": "#162737",
+        "surface-variant": "#DCE7EF",
+        "on-surface-variant": "#3F5263",
+        "surface-container": "#DCE7EF",
+        "surface-container-lowest": "#FFFFFF",
+        "surface-container-low": "#FFFFFF",
+        "surface-container-high": "#DCE7EF",
+        "surface-container-highest": "#DCE7EF",
+        "outline": "#5C6E7E",
+        "outline-variant": "#DCE7EF",
+        "text": "#162737",
+        "text-muted": "#3F5263",
+        "focus": "#0067B1",
+        "selected": "#D6F4F1",
+        "selection": "#D6F4F1",
+        "disabled": "#A7B5C0",
+        "success": "#1E6B45",
+        "warning": "#8A5A00",
+        "error": "#B3261E",
+        "on-error": "#FFFFFF",
+        "error-container": "#FFDAD6",
+        "on-error-container": "#410002",
+        "ic-launcher-background": "#FFFFFF",
+        "chart-download": "#007C7A",
+        "chart-upload": "#0067B1",
+        "chart-grid": "#DCE7EF",
+        "information": "#0067B1",
+        "upload": "#0067B1",
+        "download": "#007C7A",
+        "connecting": "#8A5A00",
+        "connected": "#1E6B45",
+        "disconnected": "#5C6E7E",
+        "degraded": "#8A5A00",
+        "verified": "#1E6B45",
+        "encrypted": "#007C7A",
+        "unverified": "#B3261E"
+      },
+      "dark": {
+        "primary": "#59D8D4",
+        "on-primary": "#003735",
+        "primary-container": "#00504E",
+        "on-primary-container": "#C8F5F2",
+        "secondary": "#7CC7FF",
+        "on-secondary": "#002F4F",
+        "secondary-container": "#004A73",
+        "on-secondary-container": "#D3E9FF",
+        "tertiary": "#B7C7D6",
+        "on-tertiary": "#1B2B3A",
+        "tertiary-container": "#273746",
+        "on-tertiary-container": "#DCE7EF",
+        "accent": "#59D8D4",
+        "background": "#0B141C",
+        "on-background": "#E4EDF4",
+        "surface": "#101C26",
+        "on-surface": "#E4EDF4",
+        "surface-variant": "#273746",
+        "on-surface-variant": "#C3D1DC",
+        "surface-container": "#273746",
+        "surface-container-lowest": "#0B141C",
+        "surface-container-low": "#101C26",
+        "surface-container-high": "#273746",
+        "surface-container-highest": "#273746",
+        "outline": "#91A2B1",
+        "outline-variant": "#273746",
+        "text": "#E4EDF4",
+        "text-muted": "#C3D1DC",
+        "focus": "#7CC7FF",
+        "selected": "#123B3A",
+        "selection": "#123B3A",
+        "disabled": "#4A5A69",
+        "success": "#7ADFA0",
+        "warning": "#FFD48A",
+        "error": "#FFB4AB",
+        "on-error": "#690005",
+        "error-container": "#93000A",
+        "on-error-container": "#FFDAD6",
+        "ic-launcher-background": "#FFFFFF",
+        "chart-download": "#59D8D4",
+        "chart-upload": "#7CC7FF",
+        "chart-grid": "#273746",
+        "information": "#7CC7FF",
+        "upload": "#7CC7FF",
+        "download": "#59D8D4",
+        "connecting": "#FFD48A",
+        "connected": "#7ADFA0",
+        "disconnected": "#91A2B1",
+        "degraded": "#FFD48A",
+        "verified": "#7ADFA0",
+        "encrypted": "#59D8D4",
+        "unverified": "#FFB4AB"
+      }
+    },
+    "nonTextContrastMinimum": "3:1"
+  },
+  "typography": {
+    "fontFamilies": {
+      "sans": "system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', sans-serif",
+      "mono": "ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace"
+    },
+    "roles": {
+      "display": {
+        "fontFamily": "sans",
+        "sizePx": 32,
+        "weight": 700,
+        "lineHeight": 1.2,
+        "letterSpacingEm": 0
+      },
+      "headline": {
+        "fontFamily": "sans",
+        "sizePx": 26,
+        "weight": 600,
+        "lineHeight": 1.25,
+        "letterSpacingEm": 0
+      },
+      "title": {
+        "fontFamily": "sans",
+        "sizePx": 20,
+        "weight": 600,
+        "lineHeight": 1.3,
+        "letterSpacingEm": 0
+      },
+      "body": {
+        "fontFamily": "sans",
+        "sizePx": 15,
+        "weight": 400,
+        "lineHeight": 1.5,
+        "letterSpacingEm": 0
+      },
+      "label": {
+        "fontFamily": "sans",
+        "sizePx": 13,
+        "weight": 600,
+        "lineHeight": 1.35,
+        "letterSpacingEm": 0.01
+      },
+      "caption": {
+        "fontFamily": "sans",
+        "sizePx": 12,
+        "weight": 400,
+        "lineHeight": 1.4,
+        "letterSpacingEm": 0.01
+      },
+      "mono": {
+        "fontFamily": "mono",
+        "sizePx": 13,
+        "weight": 400,
+        "lineHeight": 1.45,
+        "letterSpacingEm": 0
+      }
+    }
+  },
+  "spacing": {
+    "unit": "px",
+    "scale": {
+      "0": 0,
+      "1": 4,
+      "2": 8,
+      "3": 12,
+      "4": 16,
+      "5": 20,
+      "6": 24,
+      "7": 32,
+      "8": 40,
+      "9": 48,
+      "10": 64
+    }
+  },
+  "dimensions": {
+    "iconSizesPx": [16, 20, 24, 32, 48, 64],
+    "appIconSizesPx": [24, 32, 48, 64, 128, 256, 512],
+    "touchTargetMinPx": 48,
+    "focusRingWidthPx": 2,
+    "focusRingOffsetPx": 2,
+    "borderWidthPx": 1,
+    "dividerWidthPx": 1,
+    "chartStrokeWidthPx": 2,
+    "layoutMaxWidthPx": 1280,
+    "socialPreviewPx": {
+      "width": 1280,
+      "height": 640
+    },
+    "bannerPx": {
+      "width": 1280,
+      "height": 360
+    },
+    "canonicalLogoPx": {
+      "width": 1254,
+      "height": 1254
+    },
+    "canonicalSymbolPx": {
+      "width": 1024,
+      "height": 1024
+    },
+    "wordmarkViewBox": "40 872 1176 296"
+  },
+  "shapes": {
+    "radiiPx": {
+      "none": 0,
+      "xs": 4,
+      "sm": 8,
+      "md": 12,
+      "lg": 16,
+      "xl": 24,
+      "pill": 9999,
+      "circle": "50%"
+    },
+    "stroke": {
+      "lineCap": "round",
+      "lineJoin": "round",
+      "iconStrokeWidthPx": 2
+    }
+  },
+  "borders": {
+    "widthsPx": {
+      "hairline": 1,
+      "default": 1,
+      "strong": 2
+    },
+    "styles": {
+      "default": "solid",
+      "focus": "solid",
+      "disabled": "dashed"
+    },
+    "colorRoles": {
+      "default": "outline-variant",
+      "interactive": "outline",
+      "focus": "focus",
+      "error": "error"
+    }
+  },
+  "elevation": {
+    "levels": {
+      "0": "none",
+      "1": "0 1px 2px rgba(0, 0, 0, 0.08)",
+      "2": "0 2px 6px rgba(0, 0, 0, 0.12)",
+      "3": "0 4px 12px rgba(0, 0, 0, 0.16)",
+      "4": "0 8px 24px rgba(0, 0, 0, 0.20)"
+    },
+    "usage": {
+      "card": 1,
+      "dropdown": 2,
+      "dialog": 3,
+      "toast": 4
+    }
+  },
+  "motion": {
+    "durationsMs": {
+      "instant": 0,
+      "fast": 100,
+      "standard": 200,
+      "emphasized": 300,
+      "slow": 500
+    },
+    "easing": {
+      "standard": "cubic-bezier(0.2, 0, 0, 1)",
+      "decelerate": "cubic-bezier(0, 0, 0, 1)",
+      "accelerate": "cubic-bezier(0.3, 0, 1, 1)"
+    },
+    "reducedMotion": "disable non-essential transitions and preserve instant state changes"
+  },
+  "interactiveStates": {
+    "default": {
+      "role": "surface"
+    },
+    "hover": {
+      "role": "surface-container-high"
+    },
+    "focus": {
+      "role": "focus",
+      "outlineWidthPx": 2,
+      "outlineOffsetPx": 2
+    },
+    "pressed": {
+      "role": "primary-container"
+    },
+    "selected": {
+      "role": "selected"
+    },
+    "disabled": {
+      "role": "disabled",
+      "opacity": 1
+    },
+    "loading": {
+      "role": "information"
+    },
+    "error": {
+      "role": "error"
+    },
+    "drag": {
+      "role": "selected"
+    }
+  },
+  "semanticRoles": {
+    "status": {
+      "success": "success",
+      "warning": "warning",
+      "error": "error",
+      "information": "information"
+    },
+    "network": {
+      "connecting": "connecting",
+      "connected": "connected",
+      "disconnected": "disconnected",
+      "degraded": "degraded"
+    },
+    "transfer": {
+      "download": "download",
+      "upload": "upload"
+    },
+    "trust": {
+      "verified": "verified",
+      "unverified": "unverified",
+      "encrypted": "encrypted",
+      "security": "primary"
+    },
+    "text": {
+      "primary": "text",
+      "muted": "text-muted"
+    },
+    "selection": {
+      "row": "selected",
+      "alias": "selection"
+    }
+  },
+  "iconography": {
+    "canonical": {
+      "scalableDir": "assets/branding/icons/scalable",
+      "monochromeDir": "assets/branding/icons/monochrome",
+      "appDir": "assets/branding/icons/app",
+      "viewBox": "0 0 24 24",
+      "strokeWidth": 2,
+      "lineCap": "round",
+      "lineJoin": "round",
+      "fillPolicy": "palette-only flat fills and strokes, no gradients, raster, text or scripts",
+      "sizesPx": [16, 20, 24, 32, 48, 64],
+      "monochromeInk": "#162737",
+      "semanticSet": [
+        "router",
+        "network",
+        "transport",
+        "peers",
+        "tunnels",
+        "destinations",
+        "services",
+        "address-book",
+        "statistics",
+        "diagnostics",
+        "logs",
+        "settings",
+        "security",
+        "privacy",
+        "mail",
+        "irc",
+        "torrents",
+        "storage",
+        "notifications",
+        "help",
+        "about",
+        "start",
+        "stop",
+        "connect",
+        "disconnect",
+        "sync",
+        "download",
+        "upload",
+        "pause",
+        "resume",
+        "verify",
+        "encryption",
+        "signature",
+        "verified",
+        "unverified",
+        "warning",
+        "error"
+      ]
+    },
+    "application": {
+      "viewBox": "0 0 64 64",
+      "entries": ["router", "tui", "cli", "torrents", "mail", "irc"],
+      "backgroundRole": "openi2pd-navy",
+      "accentRoles": ["openi2pd-teal", "openi2pd-blue", "openi2pd-white"]
+    },
+    "compactSymbol": "assets/branding/icon-small.svg",
+    "distributionIcon": "assets/branding/icon-distribution.svg"
+  },
+  "platformMappings": {
+    "android": {
+      "lightColors": "android/app/src/main/res/values/colors.xml",
+      "darkColors": "android/app/src/main/res/values-night/colors.xml",
+      "vectorMarks": [
+        "android/app/src/main/res/drawable/ic_logo.xml",
+        "android/app/src/main/res/drawable/ic_logo_monochrome.xml",
+        "android/app/src/main/res/drawable/ic_launcher_foreground.xml",
+        "android/app/src/main/res/drawable/ic_launcher_monochrome.xml"
+      ]
+    },
+    "tui": {
+      "theme": "tui/Theme.h",
+      "fallback": "monochrome 16-color/8-color terminals",
+      "modes": ["default", "vi", "emacs"]
+    },
+    "documentation": {
+      "css": "docs/stylesheets/brand.css",
+      "paletteCss": "docs/assets/branding/colors/palette.css",
+      "activeSidebarLogo": "assets/branding/logo-horizontal-light.svg",
+      "retainedHeaderRaster": "docs/img/logo.png",
+      "favicon": "docs/img/favicon.ico",
+      "mirror": "docs/assets/branding"
+    },
+    "windows": {
+      "icon": "Win32/openi2pd.ico",
+      "shortcuts": "build/win_installer.iss"
+    },
+    "desktopAndPackaging": {
+      "canonicalInstalledIcon": "assets/branding/symbol.svg installed as openi2pd.svg",
+      "hicolorPng": "contrib/artwork/openi2pd-256.png",
+      "legacyAlias": "contrib/artwork/open-i2pd-icon.svg",
+      "desktopEntry": "contrib/openi2pd.desktop"
+    },
+    "httpProxy": {
+      "informationPage": "libi2pd_client/HTTPProxy.cpp"
+    },
+    "githubArtwork": {
+      "socialPreview": "assets/branding/github/social-preview.svg",
+      "banner": "assets/branding/github/banner.svg"
+    }
+  }
+}

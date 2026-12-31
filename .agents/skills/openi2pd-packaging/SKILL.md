@@ -120,6 +120,9 @@ migration exists.
   — init-system definitions and stop/start semantics.
 - [`references/package-matrix.md`](references/package-matrix.md) — package,
   service and validation map.
+- [`../../../docs/design/BRAND-GUIDELINES.md#desktop-windows-and-packaging`](../../../docs/design/BRAND-GUIDELINES.md#desktop-windows-and-packaging)
+  and [`../../../docs/design/ICONOGRAPHY.md#platform-mapping`](../../../docs/design/ICONOGRAPHY.md#platform-mapping)
+  — desktop, Windows and packaging icon/naming rules.
 
 ## Reconnaissance
 
@@ -250,6 +253,19 @@ reviewed packaging and manual validation change. Do not claim optional
 Windows clients are bundled until that evidence exists.
 
 ## Known issues and decisions
+
+- Packaging artwork (2026-12-31, static): install icons derived from the
+  canonical `assets/branding/symbol.svg` under the established names
+  (`openi2pd` desktop/hicolor ID, `openi2pd.svg`, 256 px derivative,
+  `Win32/openi2pd.ico` with 16/24/32/48/64/128/256 entries and
+  `contrib/artwork/open-i2pd-icon.svg` as the byte-identical legacy filename
+  copy). Keep visible product/labels `openi2pd`, `openi2pd TUI`,
+  `openi2pd Manual` and `Readme`, while preserving frozen technical identities
+  (`i2pd` binaries/units/config/state paths, installer directory `Open I2Pd`,
+  AppID, `setup_open-i2pd_v...` artifact prefix and `SyslogIdentifier=open-i2pd`).
+  Do not introduce independent brand hex values or edit canonical artwork
+  during packaging changes; follow `openi2pd-branding` and the brand/iconography
+  docs and treat desktop/installer visual checks as pending manual validation.
 
 Review the four canonical manuals in `tests/check-packaging.cmake`
 separately from alias stubs. The Windows MSYS2 job needs the verified

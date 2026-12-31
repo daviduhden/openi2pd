@@ -1,0 +1,18 @@
+<!--
+See the LICENSE file at the top of the project tree for copyright
+and license details.
+
+openi2pd: mail application icon.
+
+-->
+
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" role="img" aria-labelledby="title"><title id="title">openi2pd Mail</title>
+<metadata>
+Copyright (c) 2026, David Uhden Collado
+SPDX-License-Identifier: BSD-3-Clause
+</metadata>
+<rect width="64" height="64" rx="14" fill="#162737"/>
+<rect x="10" y="16" width="44" height="32" rx="6" fill="none" stroke="#FFFFFF" stroke-width="4"/>
+<path d="M 12 22 L 32 35 L 52 22" fill="none" stroke="#00B2B4" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="32" cy="35" r="3" fill="#078DE4"/>
+</svg>

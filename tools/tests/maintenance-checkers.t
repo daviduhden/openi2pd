@@ -3299,6 +3299,25 @@ sub documentation_navigation_fixtures {
     write_file( File::Spec->catfile( $docs, 'README.md' ),       "# Notes\n" );
     write_file( File::Spec->catfile( $docs, 'img', 'logo.png' ), '' );
     write_file( File::Spec->catfile( $docs, 'img', 'favicon.ico' ), '' );
+    write_file( File::Spec->catfile( $docs, 'stylesheets', 'brand.css' ), '' );
+    write_file(
+        File::Spec->catfile(
+            $docs, 'assets', 'branding', 'logo-horizontal-light.svg'
+        ),
+        ''
+    );
+    write_file(
+        File::Spec->catfile(
+            $docs, 'assets', 'branding', 'github', 'banner.svg'
+        ),
+        ''
+    );
+    write_file(
+        File::Spec->catfile(
+            $docs, 'assets', 'branding', 'github', 'social-preview.svg'
+        ),
+        ''
+    );
 
     my ( $code, $out ) = run_checker( $nav_checker, $tmp );
     is( $code, 1, 'doc navigation checker rejects an unlisted page' );
@@ -4284,6 +4303,25 @@ sub nested_documentation_navigation_fixtures {
     write_file( File::Spec->catfile( $docs, 'sub', 'page.md' ),  "# Nested\n" );
     write_file( File::Spec->catfile( $docs, 'img', 'logo.png' ), '' );
     write_file( File::Spec->catfile( $docs, 'img', 'favicon.ico' ), '' );
+    write_file( File::Spec->catfile( $docs, 'stylesheets', 'brand.css' ), '' );
+    write_file(
+        File::Spec->catfile(
+            $docs, 'assets', 'branding', 'logo-horizontal-light.svg'
+        ),
+        ''
+    );
+    write_file(
+        File::Spec->catfile(
+            $docs, 'assets', 'branding', 'github', 'banner.svg'
+        ),
+        ''
+    );
+    write_file(
+        File::Spec->catfile(
+            $docs, 'assets', 'branding', 'github', 'social-preview.svg'
+        ),
+        ''
+    );
 
     my ( $code, $out ) = run_checker( $nav_checker, $tmp );
     is( $code, 1, 'doc navigation checker rejects an unlisted nested page' );

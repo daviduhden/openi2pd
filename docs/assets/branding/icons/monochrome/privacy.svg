@@ -1,0 +1,17 @@
+<!--
+See the LICENSE file at the top of the project tree for copyright
+and license details.
+
+openi2pd: privacy monochrome icon.
+
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" role="img" aria-labelledby="title"><title id="title">privacy</title>
+<metadata>
+Copyright (c) 2026, David Uhden Collado
+SPDX-License-Identifier: BSD-3-Clause
+</metadata>
+<g fill="none" stroke="#162737" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+<path d="M3 3l18 18M10.6 6.2A9.7 9.7 0 0112 6c5 0 8 4 9 6a13 13 0 01-2.3 2.8M6.2 8.1A13 13 0 003 12c1 2 4 6 9 6 1.2 0 2.3-.2 3.3-.5"/>
+<circle cx="12" cy="12" r="1.5" fill="#162737" stroke="none"/>
+</g>
+</svg>

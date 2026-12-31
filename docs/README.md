@@ -28,6 +28,11 @@ Start browsing:
   [architecture](architecture.md)
 - [Packaging](packaging/README.md) and
   [distribution maintenance](maintainers/README.md)
+- [Brand guidelines](design/BRAND-GUIDELINES.md),
+  [design system](design/DESIGN-SYSTEM.md),
+  [iconography](design/ICONOGRAPHY.md),
+  [social preview](design/SOCIAL-PREVIEW.md) and
+  [branding asset notes](branding/README.md)
 - [Glossary](glossary.md) and [FAQ](user-guide/FAQ.md)
 
 MkDocs is optional publication tooling; the daemon, build, TUI and tests do

@@ -84,6 +84,11 @@ include auxiliary modules under `scripts/lib/` without requiring a shebang.
   firewall and Perl map.
 - [`references/perl-inventory.md`](references/perl-inventory.md) — script,
   test-name, label and CI-consumer matrix.
+- [`../../../docs/branding/assets.md`](../../../docs/branding/assets.md) and
+  [`../../../docs/testing.md`](../../../docs/testing.md) — branding/link/nav
+  static checks, asset mirror and pending visual checks.
+- [`openi2pd-branding`](../openi2pd-branding/SKILL.md) — brand asset/validator
+  ownership boundaries.
 
 ## Reconnaissance
 
@@ -151,6 +156,21 @@ a TUI client.
   Never let it execute repository code.
 
 ## Known issues and decisions
+
+- Branding/link helpers (2026-12-31, static): `validate-branding.pl` checks the
+  expanded inventory and recursive mirror, SVG vector/security constraints and
+  canonical fills, aliases/pinned digests, palette/design-token JSON and CSS
+  literals, platform palette literals and localized launcher strings according
+  to its current source; re-read the script before claiming new coverage.
+  `check-doc-links.pl`/`check-doc-nav.pl` cover docs links, nav and theme
+  assets; the new mirrored guideline Markdown under
+  `docs/assets/branding/guidelines/` may require coordinator/validator-owner
+  allowlist alignment. `tools/scripts/sync-branding-assets.sh` is the safe
+  canonical-to-mirror workflow; static-only sessions inspect and do not run
+  helpers, validators, renderers or generators locally. Social preview rasters
+  are not generated locally and no tracking/external badge/font services are
+  added. Keep `docs/design/`, `assets/branding/guidelines/` and
+  `docs/assets/branding/guidelines/` copies byte-identical.
 
 Check cgo flags on the joined build command in its named step. A
 comment or another step cannot establish that the link requires the

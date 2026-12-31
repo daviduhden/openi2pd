@@ -29,7 +29,7 @@ provenance.
 | Executable | `i2pd` | Service definitions, monitoring and scripts use this command. |
 | Config/data paths | `i2pd.conf`, `~/.i2pd`, `/var/lib/i2pd`, `i2pd.log`, `i2pd-tui.sock` | Keep existing state accessible across upgrades. |
 | Android application identity | `dev.uhden.i2pd` | The Java and AIDL namespace is `dev.uhden.i2pd.router`. |
-| Visual identity | i2pd/PurpleI2P app icon, docs logo, favicon, screenshots | **Replaced with the supplied openi2pd mark** |
+| Visual identity | i2pd/PurpleI2P app icon, docs logo, favicon, current fork-owned screenshots and brand assets | **Replaced with the supplied openi2pd mark for fork-owned assets; inherited upstream tutorial media is retained where documented below and is not presented as current openi2pd UI** |
 | Service description | `C++ daemon ...` | **Renamed** to `openi2pd router`; the temporary `open-i2pd.service` alias was removed because no packaged upgrade path owned it |
 | Marketing/support links | Personal PPA/COPR/F-Droid/donation links | **Removed**; distribution/source links retained |
 | Upstream release links | Release artifacts of PurpleI2P | **Replaced** by fork/source guidance where user-facing |
@@ -65,9 +65,62 @@ provenance.
 - AppArmor/OpenRC/Upstart/Dinit descriptions updated where they contained
   product branding; paths to the `i2pd` binary remain technical.
 - Official symbol/icon resources are generated from `assets/branding/`; Windows
-  ICO, desktop icon and documentation favicon/logo replaced.
+  ICO, desktop icon and documentation favicon/logo replaced. The expanded
+  identity pack adds explicit light/dark/monochrome/high-contrast variants,
+  icon families, palette/design-token exports, GitHub banner/social-preview
+  sources and optional terminal text marks; their documentation mirror lives
+  under `docs/assets/branding/`.
 - Tool executable names (`routerinfo`, `keygen`, etc.) remain; they are CLI
   interfaces, not i2pd branding.
+
+### Inherited tutorial media and screenshots
+
+Not all historical screenshots were replaced. The fork inherits upstream
+tutorial media files under `docs/tutorials/media/` and leaves those upstream
+files untouched for provenance:
+
+- `docs/tutorials/media/xmpp-2.png` is an old i2pd web-console screenshot with
+  legacy PurpleI2P/i2pd branding. It is no longer embedded in
+  [`docs/tutorials/xmpp.md`](tutorials/xmpp.md); the tutorial now describes
+  obtaining the destination address in text (`keyinfo -d prosody.dat` or the
+  `i2pd-tui` Destinations (Address book) view). The deleted HTTP admin console
+  must not be presented as a current openi2pd interface.
+- `docs/tutorials/media/http-1.png` and the remaining `xmpp-3.png` through
+  `xmpp-5.png` files are inherited upstream tutorial figures (browser or
+  client configuration screens). `xmpp-3.png` also contains generic example
+  account/domain labels from upstream (including an `admin` example name and a
+  sample b32 domain) and must not be read as openi2pd defaults or credentials.
+  They are retained as upstream media, not as openi2pd product screenshots,
+  and must be replaced only with sanitized, current material when an approved
+  update supplies it.
+- Do not invent replacement screenshots, embed credentials, identities, local
+  paths or private data, or silently rewrite upstream files. New screenshots
+  of openi2pd must use the official visual identity and follow the
+  [brand guidelines](design/BRAND-GUIDELINES.md).
+
+## New brand provenance decisions
+
+- The supplied reference `assets/branding/logo-original.png` remains
+  byte-unchanged; its C2PA/generative-origin metadata is disclosed and the
+  pinned SHA-256 is preserved in `docs/branding/assets.md`. No exclusive
+  human-authorship claim is made for that supplied raster.
+- The canonical SVG masters are normalized/reconstructed vector geometry from
+  that reference. They are not upstream i2pd artwork and are distributed
+  under the project's BSD-3-Clause terms unless a separate written license is
+  provided; `LICENSE`, `NOTICE` and third-party notices remain authoritative.
+- `assets/branding/colors.md` remains the numeric palette source, with
+  `colors/palette.json`, `colors/palette.css` and `design-tokens.json` as
+  machine-readable exports. The `docs/assets/branding/` tree is a
+  byte-identical documentation mirror, synchronized with
+  `tools/scripts/sync-branding-assets.sh` in authorized environments.
+- The expanded identity pack documents explicit light/dark/monochrome,
+  high-contrast, dynamic/OLED, Android Material 3 Expressive, TUI/terminal
+  fallback (including `NO_COLOR` and 8/16/256/truecolor), optional application,
+  packaging, screenshot and social-preview rules in `docs/design/` and
+  `docs/branding/`.
+- ReactOS and FreeDOS remain non-validated experimental boundaries with no
+  brand release artwork; a future FreeDOS client is ASCII-only with no
+  validated visual adaptation.
 
 ## 3. External services
 
@@ -93,9 +146,14 @@ provenance.
 ## 5. Check distribution assets
 
 Compare derived icons and the documentation mirror against the
-[branding sources](branding/assets.md). Review launcher masks, splash
-screens, Start menu shortcuts and notification icons on their target
-platforms. A file dimension check cannot establish visual quality.
+[branding sources](branding/assets.md), the
+[brand guidelines](design/BRAND-GUIDELINES.md) and
+[iconography](design/ICONOGRAPHY.md). Review launcher masks, splash screens,
+Start menu shortcuts, notification/tile icons, documentation logo contrast on
+the navy sidebar, theme/OLED/high-contrast variants, terminal monochrome and
+limited-color modes, store metadata and social-preview crops on their target
+platforms. A file dimension check cannot establish visual quality, runtime
+rendering or store acceptance.
 
 ## Legacy `open-i2pd` spelling
 

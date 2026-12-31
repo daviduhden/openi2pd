@@ -5,7 +5,7 @@ and license details.
 
 # openi2pd
 
-![openi2pd](assets/branding/logo-horizontal.svg)
+![openi2pd — native C++23 I2P router](assets/branding/github/banner.svg)
 
 ## Overview
 
@@ -21,8 +21,13 @@ binary, service and data-path names keep the traditional `i2pd` spelling for
 compatibility with existing installations. The desktop router and terminal
 client do not require a JVM.
 
-Start with [your first connection](docs/user-guide/getting-started.md), or
-read the short guides in [Español](docs/es/README.md),
+**Start here:** [Getting started](docs/user-guide/getting-started.md) ·
+[Installation](docs/user-guide/install.md) · [Supported platforms](#supported-platforms) ·
+[Terminal interface](docs/user-guide/terminal-interface.md) ·
+[Android](docs/user-guide/android.md) · [Documentation](docs/index.md) ·
+[Design and branding](docs/design/BRAND-GUIDELINES.md)
+
+Read the short guides in [Español](docs/es/README.md),
 [Русский](docs/ru/README.md) and [简体中文](docs/zh-Hans/README.md).
 
 ## Features
@@ -199,6 +204,10 @@ See [feature parity](docs/compatibility/feature-parity.md),
   [architecture overview](docs/architecture.md)
 - [Packaging guides](docs/packaging/README.md)
 - [Language settings](docs/i18n.md)
+- [Brand guidelines](docs/design/BRAND-GUIDELINES.md),
+  [design system](docs/design/DESIGN-SYSTEM.md),
+  [iconography](docs/design/ICONOGRAPHY.md) and
+  [social preview](docs/design/SOCIAL-PREVIEW.md)
 
 If your installation omits the manuals, browse the
 [online documentation](https://github.com/daviduhden/openi2pd/tree/main/docs).

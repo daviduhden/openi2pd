@@ -64,6 +64,7 @@ address or other value.
 | `:connections` | `open-connections` | Active sessions |
 | `:preferences` | `open-preferences` | Local console settings |
 | `:welcome` | `open-quick-start` | Getting started menu |
+| `:about` | `show-about` | openi2pd identity, version, license and project information |
 | `:help` | `open-help` | Contextual shortcuts. Optional topic is `keybindings`, `default`, `vi` or `emacs`. |
 | `:bindings` | `describe-bindings` | Effective shortcuts for the active context |
 | `:key` | `describe-key` | Description of the next registered shortcut |
@@ -143,14 +144,17 @@ refuse it. Some actions issue a request immediately. Review the
 | Status | `:identity`, `:test4`, `:test6` | `show-public-identity`, `test-ipv4`, `test-ipv6` |
 | Status | `:bandwidth`, `:share`, `:suggest` | `set-bandwidth`, `set-share`, `suggest-bandwidth` |
 | Status | `:reseed`, `:online`, `:transit` | `request-reseed`, `change-online-state`, `change-transit` |
-| Status | `:reload-tunnels` | `reload-tunnels` |
+| Status | `:reload-tunnels`, `:reload-http`, `:reload-sam`, `:reload-blocklist` | `reload-tunnels`, `reload-http-accounts`, `reload-sam-accounts`, `reload-blocklist` |
 | Status | `:restart`, `:restart-now` | `restart-router`, `restart-router-now` |
 | Status | `:shutdown`, `:shutdown-now`, `:cancel-shutdown` | `stop-router`, `stop-router-now`, `cancel-router-shutdown` |
 | Services | `:tunnel`, `:service`, `:retire` | `manage-tunnel`, `edit-runtime-service`, `retire-service` |
 | Services | `:pools`, `:start`, `:stop` | `open-pools`, `start-service`, `stop-service` |
 | Services | `:start-group`, `:stop-group`, `:restart-group` | `start-service-group`, `stop-service-group`, `restart-service-group` |
+| Services | `:http-agent`, `:http-agent-main`, `:http-compression`, `:http-compression-main` | `http-user-agent`, `http-user-agent-main`, `http-gzip`, `http-gzip-main` |
+| Services | `:certificate` | `service-certificate` |
 | NetDb | `:trust`, `:leases` | `open-trust-store`, `switch-directory` |
-| NetDb | `:import-reseed`, `:export-reseed` | `import-reseed`, `export-reseed` |
+| NetDb | `:import-reseed`, `:export-reseed`, `:reseed-cancel` | `import-reseed`, `export-reseed`, `cancel-reseed` |
+| NetDb | `:sybil`, `:sybil-all` | `run-sybil-analysis`, `run-sybil-analysis-all` |
 | NetDb | `:ban`, `:unban` | `ban-peer`, `unban-peer` |
 | Destinations | `:add-name`, `:remove-name`, `:find-name` | `add-address`, `remove-address`, `find-address` |
 | Destinations | `:conflicts`, `:import-hosts`, `:export-hosts` | `review-conflicts`, `import-hosts`, `export-hosts` |

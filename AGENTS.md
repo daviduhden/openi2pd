@@ -198,6 +198,23 @@ Static corrections and their prepared regressions belong in
 [PENDING-VALIDATIONS](.agents/audits/ci/PENDING-VALIDATIONS.md); neither is dynamic
 evidence until an authorized manual run records the exact revision.
 
+## Brand, design and asset governance
+
+Keep canonical brand assets under `assets/branding/` and the documentation mirror under `docs/assets/branding/` synchronized.
+Never edit a mirror copy as an independent original or modify the supplied
+`logo-original.png` reference (its C2PA/generative-origin metadata and pinned
+SHA-256 must remain intact).
+`assets/branding/colors.md` is the numeric palette source; platform files
+consume semantic tokens and follow the design-system role mapping. The visual
+manual and iconography/social guidance live in `docs/design/`; the brand,
+design-system and iconography guides have byte-identical mirrors, while the
+social-preview guidance remains in `docs/design/`.
+Never add external icon fonts, tracking pixels or runtime downloads for brand assets.
+Keep screenshots, store metadata and README/GitHub presentation sanitized and
+factual: no private keys, identities, paths, tokens or legacy purple i2pd
+web-console imagery presented as current UI, and no unverified
+visual/store/rendering claims. ReactOS and FreeDOS remain experimental with ASCII-only constraints and no validated brand adaptation.
+
 ## Continuous Agent & Skills Maintenance
 
 Agent instructions and skills are living repository artifacts.

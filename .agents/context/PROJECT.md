@@ -11,8 +11,14 @@ service retain `i2pd`. Check distribution names separately, including
 journal identifier and dev.uhden.i2pd application ID. A branding edit
 cannot authorize a migration.
 
-Use the official assets under assets/branding. Keep the docs mirror
-synchronized. Preserve LICENSE, NOTICE and third-party terms. For
+Use the official assets under `assets/branding/`. Keep the
+`docs/assets/branding/` mirror (including `guidelines/`) byte-identical via the
+authorized sync workflow; never edit the mirror or `logo-original.png`
+independently. The visual manual is in `docs/design/` and mirrored under
+`assets/branding/guidelines/`. `assets/branding/colors.md` is the numeric
+palette source; platform files consume semantic tokens. Preserve LICENSE,
+NOTICE, C2PA/generative-origin provenance and third-party terms. For
 contributor-facing material use the [public index](../../docs/index.md).
-Write technical prose and comments in US English. Keep protocol tokens
-unchanged across the English, Spanish, Russian and Simplified Chinese UI.
+Write technical prose and comments in US English. Keep protocol tokens and
+technical identifiers unchanged across the English, Spanish, Russian and
+Simplified Chinese UI; the product name is always lowercase `openi2pd`.

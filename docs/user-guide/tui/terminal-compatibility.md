@@ -37,9 +37,12 @@ an edit. A width change can return a long prompt to its first page.
 Use Page Down to reach its last page again.
 
 The console measures text in cells. Unix uses the locale's character
-widths and Windows uses a built-in width table. Fonts and terminal
-renderers can disagree about emoji, combined characters and wide glyphs.
-Use `--ascii` for a diagnostic comparison. It forces English and can
+widths and Windows uses a built-in width table. Combining marks, emoji
+modifiers and regional-indicator flag pairs are kept together when text
+is truncated or wrapped. Format controls such as U+200D are sanitized to
+a visible replacement rather than joining arbitrary text. Fonts and
+terminal renderers can still disagree about emoji and wide glyphs. Use
+`--ascii` for a diagnostic comparison. It forces English and can
 hide distinctions in non-ASCII names. Try [another theme](themes.md)
 if selection or warning text is hard to distinguish.
 
@@ -94,10 +97,14 @@ markers can deliver pasted text as ordinary keystrokes, including Enter.
 Never paste an untrusted command, transcript or multiline value.
 
 On Unix, the client requests bracketed paste for `TERM` families
-`xterm`, `screen`, `tmux`, `rxvt`, `foot`, `alacritty`, `wezterm` and
-`kitty`. On Windows it requests this mode when virtual terminal input
-is available. A request cannot guarantee that the host or every layer
-of a remote session preserves the markers.
+including `xterm`, `screen`, `tmux`, `rxvt`, `urxvt`, `foot`, `st`, `vte`,
+`gnome`, `konsole`, `mlterm`, `contour`, `alacritty`, `wezterm`, `kitty`,
+`ghostty`, `mintty` and `rio`, and for advertised `TERM_PROGRAM`,
+`KONSOLE_VERSION`, `VTE_VERSION` or `WEZTERM_EXECUTABLE` hints. Basic
+non-VT terminals stay excluded even when the surrounding environment
+leaks a modern hint. On Windows it requests this mode when virtual
+terminal input is available. A request cannot guarantee that the host
+or every layer of a remote session preserves the markers.
 
 Examples of eligible fields include local search and filter boxes,
 magnet and torrent file input, tracker additions and Config values.

@@ -5,7 +5,7 @@ and license details.
 
 # openi2pd
 
-![openi2pd logo](img/logo.png)
+![openi2pd logo](assets/branding/logo-horizontal.svg){: .brand-lockup }
 
 openi2pd is a native C++23 I2P router for applications that use the I2P
 network. It runs on your machine and only routes traffic for applications
@@ -28,6 +28,7 @@ guide in [Español](es/README.md), [Русский](ru/README.md) or
 | Develop a client or patch | [Development](development/README.md) · [Architecture](architecture.md) · [Protocols](protocols/README.md) · [Contributing](https://github.com/daviduhden/openi2pd/blob/main/CONTRIBUTING.md) |
 | Check Java compatibility | [Features](compatibility/feature-parity.md) · [Interoperability](compatibility/interoperability.md) · [Known differences](interoperability/known-differences.md) |
 | Prepare a distribution | [Maintenance](maintainers/README.md) · [Packaging](packaging/COMPATIBILITY.md) · [Branding](branding/README.md) |
+| Review visual identity | [Brand guidelines](design/BRAND-GUIDELINES.md) · [Design system](design/DESIGN-SYSTEM.md) · [Iconography](design/ICONOGRAPHY.md) · [Social preview](design/SOCIAL-PREVIEW.md) |
 
 The latest published stable release is **4.2.0**. Read the
 [4.2.0 release notes](releases/4.2.0.md) before upgrading. The development

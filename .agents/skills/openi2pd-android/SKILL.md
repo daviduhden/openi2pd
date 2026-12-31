@@ -63,6 +63,11 @@ for the source/class-file/runtime distinction.
   and [`../../../docs/torrent/storage-worker.md`](../../../docs/torrent/storage-worker.md).
 - [`references/android-boundaries.md`](references/android-boundaries.md) —
   service/JNI/SAF checklist and test map.
+- [`../../../docs/design/BRAND-GUIDELINES.md#android-material-3-expressive-rules`](../../../docs/design/BRAND-GUIDELINES.md#android-material-3-expressive-rules),
+  [`DESIGN-SYSTEM.md#role-mapping-to-android-material-3-expressive`](../../../docs/design/DESIGN-SYSTEM.md#role-mapping-to-android-material-3-expressive),
+  [`ICONOGRAPHY.md`](../../../docs/design/ICONOGRAPHY.md) and
+  [`openi2pd-android-material-expressive`](../openi2pd-android-material-expressive/SKILL.md)
+  — Android Material 3 Expressive brand/icon/appearance rules.
 
 ## Reconnaissance
 
@@ -133,6 +138,22 @@ run Gradle, install an APK or run a device test.
 
 ## Known issues and decisions
 
+- Material expressive brand (2026-12-31, static): use the canonical openi2pd
+  palette/icon families (`assets/branding/symbol*.svg`,
+  `assets/branding/icons/app/openi2pd-*.svg`, `icons/scalable/*.svg`,
+  `icons/monochrome/*.svg`) for adaptive foreground/background, API 33+
+  monochrome/themed launcher, splash plate, toolbar/About lockup, monochrome
+  notification and Quick Settings tile icons, shortcuts and store metadata.
+  Keep system/light/dark/OLED/high-contrast/dynamic color behavior: high
+  contrast overrides dynamic color, dynamic color retains brand accent and
+  contrast, reduced motion disables optional animation/indeterminate
+  indicators, font scaling/TalkBack/48 dp targets/3:1 contrast apply in all
+  four locales. No runtime icon font, external font/download or legacy PNG
+  mipmap fallback. Keep Fastlane title `openi2pd`, sanitized current
+  screenshots (no old purple i2pd web-console UI or private data) and treat
+  editorial/store validation as pending. See
+  `openi2pd-android-material-expressive`.
+
 - Setup autostart reads/writes stay on `SETUP_IO` and catch runtime failures;
   deferred setup completion runs after the resume transaction through the
   main handler and `MainActivity.completeSetup()` reports acceptance before
@@ -163,8 +184,26 @@ run Gradle, install an APK or run a device test.
   landscape rail, width resources, saved back stack and tests. More owns
   secondary screens. Keep the retained incoming torrent outside saved
   instance state. Apply capture protection to dialogs as well as activities.
-  A theme change must preserve the open configuration draft. Test with
-  TalkBack, large text, split screen, high contrast and reduced motion.
+  Logs, Address book and Runtime administration hold a view-owned private
+  claim through `UiAppearance.acquirePrivate`/`releasePrivate`; keep acquire
+  and release paired with view creation/destruction and never clear a claim
+  owned by another visible screen. A theme change must preserve the open
+  configuration draft. Test with TalkBack, large text, split screen, high
+  contrast and reduced motion.
+- Use `UiFactory` for programmatic hierarchy and state: status/supporting/
+  error text, section headings, empty states, loading rows, bounded fields
+  with inline `TextInputLayout` errors and danger buttons using error roles.
+  Keep technical protocol tokens in `translatable="false"` resources where
+  needed and translate user-facing controls in all four locales.
+- Settings restart admission uses `SettingsRestart`: token, resumed,
+  not-state-saved, view and router checks authorize the prompt; defer while
+  an editor is closing and never stack restart dialogs. Switches and list
+  choices follow the same path. `HostsExportFilter` must emit the exact
+  `HOSTS-EXPORT <a|f|u> <primary|all> <prefix>` command from the structured
+  controls, and `TorrentInputPolicy` validates page numbers and UTF-8-byte
+  filter bounds before sending IPC. On Android 17+ expose local-network
+  permission status, re-request and app-settings recovery from Settings
+  without weakening the manifest permission or foreground-service rules.
 - Review `UiWindowLayout` and `UiPanes` together. Match the Java
   callback adapter to the pinned `window`, `window-java` and
   `window-testing` versions. Keep callbacks activity-scoped, physical

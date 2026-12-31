@@ -1,0 +1,18 @@
+<!--
+See the LICENSE file at the top of the project tree for copyright
+and license details.
+
+openi2pd: notifications monochrome icon.
+
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" role="img" aria-labelledby="title"><title id="title">notifications</title>
+<metadata>
+Copyright (c) 2026, David Uhden Collado
+SPDX-License-Identifier: BSD-3-Clause
+</metadata>
+<g fill="none" stroke="#162737" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+<path d="M6 17h12l-1.5-2.5V10a4.5 4.5 0 00-9 0v4.5z"/>
+<path d="M10 20a2 2 0 004 0"/>
+<circle cx="12" cy="4" r="1.5" fill="#162737" stroke="none"/>
+</g>
+</svg>

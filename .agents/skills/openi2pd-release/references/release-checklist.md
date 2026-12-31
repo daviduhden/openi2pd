@@ -5,7 +5,7 @@ and license details.
 openi2pd: release checklist.
 -->
 
-# Openi2pd release checklist
+# openi2pd release checklist
 
 Use this checklist for every stable `vX.Y.Z` release. The coordinator owns
 all Git and GitHub operations; ordinary edits remain static and validation

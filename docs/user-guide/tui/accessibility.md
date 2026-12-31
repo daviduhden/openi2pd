@@ -76,12 +76,14 @@ Press **F11** to hide the console, including during a prompt. In
 navigation, `:privacy` also hides it. Use `--privacy` for a hidden start
 or `:set privacy` followed by `:write` to start hidden in future sessions.
 
-Hiding cancels unfinished forms and reviews and clears local selections,
-table searches and filters, bookmarks, recent command and search history,
-notices and the console register. It suspends new connection attempts
-and scheduled refreshes. The router and work already submitted to it
-can continue. Cached information and some view-specific settings can
-remain in memory.
+Hiding cancels unfinished forms and reviews, clears cached router,
+tunnel, NetDb, log, torrent, service, destination, configuration and
+address-book snapshots, and clears local selections, table searches and
+filters, bookmarks, recent command and search history, notices and the
+console register. It also detaches an in-flight snapshot consumer and
+suspends new connection attempts and scheduled refreshes. The router and
+work already submitted to it can continue. On reveal the console clears
+stale status data and requests fresh snapshots before showing live rows.
 
 **Anyone at the terminal can reveal the screen with F11 or Ctrl-g.**
 Use your operating system's screen lock when leaving the machine.

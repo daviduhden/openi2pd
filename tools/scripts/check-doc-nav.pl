@@ -63,6 +63,9 @@ my %allowed = map { $_ => 1 } qw(
   file-headers.md
   assets/README.md
   assets/branding/colors.md
+  assets/branding/guidelines/BRAND-GUIDELINES.md
+  assets/branding/guidelines/DESIGN-SYSTEM.md
+  assets/branding/guidelines/ICONOGRAPHY.md
   devs/building/ios.md
   devs/building/qt-desktop-gui.md
   devs/building/haikuos.md
@@ -98,7 +101,14 @@ find(
     $docs
 );
 
-for my $asset (qw(img/logo.png img/favicon.ico)) {
+for my $asset (qw(
+    img/logo.png
+    img/favicon.ico
+    stylesheets/brand.css
+    assets/branding/logo-horizontal-light.svg
+    assets/branding/github/banner.svg
+    assets/branding/github/social-preview.svg
+    )) {
     push @missing, "theme asset missing: $asset"
       unless -f File::Spec->catfile( $docs, split m{ / }x, $asset );
 }
@@ -135,8 +145,11 @@ C<nav:> block, verifies that each one exists under F<ROOT/docs>, reports every
 Markdown file that is neither navigated nor in the built-in allowlist (README
 files, asset notes and build-platform pages that MkDocs renders without a nav
 entry), and rejects C<.html>/C<.htm>/C<.xhtml> files in the documentation
-tree. The theme assets F<docs/img/logo.png> and F<docs/img/favicon.ico> must
-exist because F<mkdocs.yml> references them.
+tree. The retained header/favicon assets F<docs/img/logo.png> and
+F<docs/img/favicon.ico>, the active sidebar lockup
+F<docs/assets/branding/logo-horizontal-light.svg>, F<docs/stylesheets/brand.css>
+and the GitHub banner/social-preview vectors must exist because
+F<mkdocs.yml>, README and branding documentation reference them.
 
 =head1 OUTPUT AND EXIT STATUS
 

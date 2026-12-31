@@ -77,9 +77,11 @@ read with `--conf` can include `language` under `[tui]`.
 1. Wait for **IPC connected**. This confirms contact with the local
    daemon. Check the separate IPv4, IPv6, transport and reseeding
    indicators on Status to assess the router's network state.
-2. Type `:welcome` and press Enter for shortcuts to common tasks.
-   Use Up and Down to choose an entry. Press Enter to open it or
-   `Ctrl-g` to close the menu.
+2. On a first run the Welcome menu opens automatically; `:welcome` opens
+   it again later. Use Up and Down to choose an entry. Press Enter to
+   open it, Esc to close it, or `Ctrl-g` to cancel. Closing marks the
+   welcome as seen for this session; use `:write` to keep that marker
+   with your other private preferences.
 3. Type `:peers` and press Enter. When rows are available, move to one
    and press `F6` to read its full details. Use `:close` to return to
    the table. Compare `:connections` for active sessions.

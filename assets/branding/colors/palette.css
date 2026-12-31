@@ -1,0 +1,128 @@
+/*
+ * See the LICENSE file at the top of the project tree for copyright
+ * and license details.
+ *
+ * openi2pd: semantic palette custom properties.
+ *
+ * Numeric values mirror assets/branding/colors.md and
+ * assets/branding/colors/palette.json; colors.md is canonical.
+ */
+
+:root {
+  /* Brand and graphic accents (not normal-size text on light surfaces). */
+  --oi-teal: #00B2B4;
+  --oi-blue: #078DE4;
+  --oi-navy: #162737;
+  --oi-white: #FFFFFF;
+
+  /* Light theme semantic roles. */
+  --oi-primary: #007C7A;
+  --oi-on-primary: #FFFFFF;
+  --oi-primary-container: #C8F5F2;
+  --oi-on-primary-container: #003735;
+  --oi-secondary: #0067B1;
+  --oi-on-secondary: #FFFFFF;
+  --oi-secondary-container: #D3E9FF;
+  --oi-on-secondary-container: #002F4F;
+  --oi-tertiary: #162737;
+  --oi-on-tertiary: #FFFFFF;
+  --oi-tertiary-container: #DCE7EF;
+  --oi-on-tertiary-container: #162737;
+  --oi-accent: #007C7A;
+  --oi-background: #F7FAFC;
+  --oi-on-background: #162737;
+  --oi-surface: #FFFFFF;
+  --oi-on-surface: #162737;
+  --oi-surface-variant: #DCE7EF;
+  --oi-on-surface-variant: #3F5263;
+  --oi-surface-container: #DCE7EF;
+  --oi-surface-container-lowest: #FFFFFF;
+  --oi-surface-container-low: #FFFFFF;
+  --oi-surface-container-high: #DCE7EF;
+  --oi-surface-container-highest: #DCE7EF;
+  --oi-outline: #5C6E7E;
+  --oi-outline-variant: #DCE7EF;
+  --oi-text: #162737;
+  --oi-text-muted: #3F5263;
+  --oi-focus: #0067B1;
+  --oi-selected: #D6F4F1;
+  --oi-selection: #D6F4F1;
+  --oi-disabled: #A7B5C0;
+  --oi-success: #1E6B45;
+  --oi-warning: #8A5A00;
+  --oi-error: #B3261E;
+  --oi-on-error: #FFFFFF;
+  --oi-error-container: #FFDAD6;
+  --oi-on-error-container: #410002;
+  --oi-information: #0067B1;
+  --oi-upload: #0067B1;
+  --oi-download: #007C7A;
+  --oi-connecting: #8A5A00;
+  --oi-connected: #1E6B45;
+  --oi-disconnected: #5C6E7E;
+  --oi-degraded: #8A5A00;
+  --oi-verified: #1E6B45;
+  --oi-encrypted: #007C7A;
+  --oi-unverified: #B3261E;
+  --oi-ic-launcher-background: #FFFFFF;
+  --oi-chart-download: #007C7A;
+  --oi-chart-upload: #0067B1;
+  --oi-chart-grid: #DCE7EF;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --oi-primary: #59D8D4;
+    --oi-on-primary: #003735;
+    --oi-primary-container: #00504E;
+    --oi-on-primary-container: #C8F5F2;
+    --oi-secondary: #7CC7FF;
+    --oi-on-secondary: #002F4F;
+    --oi-secondary-container: #004A73;
+    --oi-on-secondary-container: #D3E9FF;
+    --oi-tertiary: #B7C7D6;
+    --oi-on-tertiary: #1B2B3A;
+    --oi-tertiary-container: #273746;
+    --oi-on-tertiary-container: #DCE7EF;
+    --oi-accent: #59D8D4;
+    --oi-background: #0B141C;
+    --oi-on-background: #E4EDF4;
+    --oi-surface: #101C26;
+    --oi-on-surface: #E4EDF4;
+    --oi-surface-variant: #273746;
+    --oi-on-surface-variant: #C3D1DC;
+    --oi-surface-container: #273746;
+    --oi-surface-container-lowest: #0B141C;
+    --oi-surface-container-low: #101C26;
+    --oi-surface-container-high: #273746;
+    --oi-surface-container-highest: #273746;
+    --oi-outline: #91A2B1;
+    --oi-outline-variant: #273746;
+    --oi-text: #E4EDF4;
+    --oi-text-muted: #C3D1DC;
+    --oi-focus: #7CC7FF;
+    --oi-selected: #123B3A;
+    --oi-selection: #123B3A;
+    --oi-disabled: #4A5A69;
+    --oi-success: #7ADFA0;
+    --oi-warning: #FFD48A;
+    --oi-error: #FFB4AB;
+    --oi-on-error: #690005;
+    --oi-error-container: #93000A;
+    --oi-on-error-container: #FFDAD6;
+    --oi-information: #7CC7FF;
+    --oi-upload: #7CC7FF;
+    --oi-download: #59D8D4;
+    --oi-connecting: #FFD48A;
+    --oi-connected: #7ADFA0;
+    --oi-disconnected: #91A2B1;
+    --oi-degraded: #FFD48A;
+    --oi-verified: #7ADFA0;
+    --oi-encrypted: #59D8D4;
+    --oi-unverified: #FFB4AB;
+    --oi-ic-launcher-background: #FFFFFF;
+    --oi-chart-download: #59D8D4;
+    --oi-chart-upload: #7CC7FF;
+    --oi-chart-grid: #273746;
+  }
+}

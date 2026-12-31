@@ -1,0 +1,19 @@
+<!--
+See the LICENSE file at the top of the project tree for copyright
+and license details.
+
+openi2pd: address book monochrome icon.
+
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" role="img" aria-labelledby="title"><title id="title">address book</title>
+<metadata>
+Copyright (c) 2026, David Uhden Collado
+SPDX-License-Identifier: BSD-3-Clause
+</metadata>
+<g fill="none" stroke="#162737" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+<rect x="5" y="3" width="15" height="18" rx="2"/>
+<path d="M5 7H3M5 12H3M5 17H3"/>
+<circle cx="13" cy="9" r="2" fill="#162737" stroke="none"/>
+<path d="M9.5 16c0-2 1.5-3 3.5-3s3.5 1 3.5 3"/>
+</g>
+</svg>

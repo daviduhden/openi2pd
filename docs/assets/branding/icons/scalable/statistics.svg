@@ -1,0 +1,19 @@
+<!--
+See the LICENSE file at the top of the project tree for copyright
+and license details.
+
+openi2pd: statistics icon.
+
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" role="img" aria-labelledby="title"><title id="title">statistics</title>
+<metadata>
+Copyright (c) 2026, David Uhden Collado
+SPDX-License-Identifier: BSD-3-Clause
+</metadata>
+<g fill="none" stroke="#162737" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+<path d="M4 20h16"/>
+<rect x="5" y="11" width="3" height="6" rx="1" fill="#007C7A" stroke="none"/>
+<rect x="10.5" y="7" width="3" height="10" rx="1" fill="#162737" stroke="none"/>
+<rect x="16" y="4" width="3" height="13" rx="1" fill="#078DE4" stroke="none"/>
+</g>
+</svg>

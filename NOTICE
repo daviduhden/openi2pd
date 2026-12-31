@@ -22,10 +22,14 @@ reference to `i2pd-reseed` are preserved.
 Artwork and brand assets
 ------------------------
 The openi2pd name and geometric node/tunnel mark are the project identity. The
-canonical vector and raster assets are in `assets/branding/`; the supplied
-`logo-original.png` reference is unchanged. Provenance, dimensions and the
-original SHA-256 are recorded in `docs/branding/assets.md` and
-`assets/branding/colors.md`.
+canonical vector, palette and raster assets are in `assets/branding/`; the
+documentation mirror is `docs/assets/branding/`. The supplied
+`logo-original.png` reference is unchanged and retains its embedded
+C2PA/generative-origin metadata. The vector masters are normalized
+reconstructions derived from that supplied artwork. Provenance, dimensions and
+the pinned original SHA-256 are recorded in `docs/branding/assets.md` and
+checked by `tools/scripts/validate-branding.pl`; the canonical numeric palette
+and semantic color roles are in `assets/branding/colors.md`.
 
 Android dependencies
 --------------------

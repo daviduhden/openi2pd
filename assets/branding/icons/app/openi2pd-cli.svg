@@ -1,0 +1,18 @@
+<!--
+See the LICENSE file at the top of the project tree for copyright
+and license details.
+
+openi2pd: CLI application icon.
+
+-->
+
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" role="img" aria-labelledby="title"><title id="title">openi2pd command line</title>
+<metadata>
+Copyright (c) 2026, David Uhden Collado
+SPDX-License-Identifier: BSD-3-Clause
+</metadata>
+<rect width="64" height="64" rx="14" fill="#162737"/>
+<path d="M 14 20 L 28 32 L 14 44" fill="none" stroke="#00B2B4" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 34 44 L 50 44" fill="none" stroke="#FFFFFF" stroke-width="5" stroke-linecap="round"/>
+<circle cx="43" cy="20" r="5" fill="#078DE4"/>
+</svg>

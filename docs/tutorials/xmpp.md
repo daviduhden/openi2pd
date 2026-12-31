@@ -33,11 +33,12 @@ Write the following lines in `tunnels.conf` file:
     inport=5222
     keys=prosody.dat
 
-If you plan to use messenger only on a local host, prosody-c2s section may be omitted. Restart i2pd (or reload it) to apply the new settings, then obtain the new I2P address with `keyinfo -d prosody.dat` or from the local destinations list in the `i2pd-tui` NetDb view:
-
-![img](media/xmpp-2.png)
-
-Save this xxx.b32.i2p address, it will be a domain name of your XMPP server.
+If you plan to use messenger only on a local host, prosody-c2s section may be
+omitted. Restart i2pd (or reload it) to apply the new settings, then obtain the
+new I2P address with `keyinfo -d prosody.dat` or from the local destinations
+list in the `i2pd-tui` Destinations (Address book) view. Save this xxx.b32.i2p address; it will be
+the domain name of your XMPP server. The removed i2pd web console is not part
+of openi2pd, so this step is described without its legacy screenshot.
 
 ## Installing and configuring XMPP server
 

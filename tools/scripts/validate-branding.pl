@@ -18,7 +18,9 @@ use Cwd         qw(abs_path);
 use Carp        qw(croak);
 use Digest::SHA ();
 use Encode      qw(decode FB_CROAK);
+use File::Find  ();
 use FindBin     qw($Bin);
+use JSON::PP    ();
 
 my $default_root =
   File::Spec->catdir( $Bin, File::Spec->updir, File::Spec->updir );
@@ -62,6 +64,65 @@ my @required = qw(
   docs/assets/branding/symbol.png
   docs/assets/branding/logo-original.png
 );
+
+my @semantic_icons = qw(
+  router network transport peers tunnels destinations services address-book
+  statistics diagnostics logs settings security privacy mail irc torrents
+  storage notifications help about start stop connect disconnect sync download
+  upload pause resume verify encryption signature verified unverified warning
+  error
+);
+
+my @new_branding_canonical = qw(
+  assets/branding/wordmark.svg
+  assets/branding/logo-vertical.svg
+  assets/branding/logo-horizontal-light.svg
+  assets/branding/logo-horizontal-dark.svg
+  assets/branding/logo-horizontal-monochrome.svg
+  assets/branding/symbol-light.svg
+  assets/branding/symbol-dark.svg
+  assets/branding/symbol-monochrome.svg
+  assets/branding/symbol-monochrome-light.svg
+  assets/branding/logo-monochrome-light.svg
+  assets/branding/logo-high-contrast.svg
+  assets/branding/icon-small.svg
+  assets/branding/icon-distribution.svg
+  assets/branding/colors/palette.json
+  assets/branding/colors/palette.css
+  assets/branding/design-tokens.json
+  assets/branding/github/social-preview.svg
+  assets/branding/github/banner.svg
+  assets/branding/icons/app/openi2pd-router.svg
+  assets/branding/icons/app/openi2pd-tui.svg
+  assets/branding/icons/app/openi2pd-cli.svg
+  assets/branding/icons/app/openi2pd-torrents.svg
+  assets/branding/icons/app/openi2pd-mail.svg
+  assets/branding/icons/app/openi2pd-irc.svg
+);
+
+my @future_branding_assets = qw(
+  assets/branding/terminal/ascii-logo.txt
+  assets/branding/terminal/unicode-logo.txt
+  assets/branding/terminal/compact-ascii.txt
+  assets/branding/terminal/compact-unicode.txt
+  assets/branding/guidelines/BRAND-GUIDELINES.md
+  assets/branding/guidelines/DESIGN-SYSTEM.md
+  assets/branding/guidelines/ICONOGRAPHY.md
+);
+
+my @new_icon_assets = (
+    ( map { "assets/branding/icons/scalable/$_.svg" } @semantic_icons ),
+    ( map { "assets/branding/icons/monochrome/$_.svg" } @semantic_icons ),
+);
+
+my @all_new_branding =
+  ( @new_branding_canonical, @future_branding_assets, @new_icon_assets );
+push @required, @all_new_branding;
+push @required,
+  map {
+    ( my $mirror = $_ ) =~ s{^assets/branding/}{docs/assets/branding/};
+    $mirror;
+  } @all_new_branding;
 
 my $failed = 0;
 
@@ -448,6 +509,26 @@ sub check_originals {
         }
     }
 
+    # Explicit canonical aliases must stay byte-identical to their master.
+    my %aliases = (
+        'logo-vertical.svg' => 'logo.svg',
+        'symbol-dark.svg'    => 'symbol.svg',
+    );
+    for my $alias ( sort keys %aliases ) {
+        my $alias_path = File::Spec->catfile(
+            $root, 'assets', 'branding', $alias
+        );
+        my $master_path = File::Spec->catfile(
+            $root, 'assets', 'branding', $aliases{$alias}
+        );
+        next unless -f $alias_path && -f $master_path;
+        if ( file_hash($alias_path) ne file_hash($master_path) ) {
+            print STDERR
+"assets/branding/$alias must alias assets/branding/$aliases{$alias}\n";
+            $failed++;
+        }
+    }
+
     my $original =
       File::Spec->catfile( $root, 'assets', 'branding', 'logo-original.png' );
     if ( -f $original ) {
@@ -586,6 +667,381 @@ for my $rel (
     check_svg_palette($rel);
 }
 
+sub read_rel_text {
+    my ($rel) = @_;
+    my $path = File::Spec->catfile( $root, split m{ / }x, $rel );
+    if ( !-f $path ) {
+        print STDERR "cannot read $rel\n";
+        $failed++;
+        return;
+    }
+    open my $fh, '<', $path
+      or do { print STDERR "open $rel: $!\n"; $failed++; return };
+    local $/ = undef;
+    my $text = <$fh>;
+    close $fh;
+    return $text;
+}
+
+sub check_svg_security_all {
+    my @svgs;
+    my $branding_dir = File::Spec->catdir( $root, 'assets', 'branding' );
+    if ( -d $branding_dir ) {
+        File::Find::find(
+            {   no_chdir => 1,
+                wanted   => sub {
+                    my $path = $File::Find::name;
+                    if ( -l $path ) {
+                        print STDERR "symlink in assets/branding: $path\n";
+                        $failed++;
+                        return;
+                    }
+                    return unless -f $path && $path =~ / [.]svg $/ix;
+                    my $rel = File::Spec->abs2rel( $path, $root );
+                    $rel =~ s{ \\ }{/}gx;
+                    push @svgs, $rel;
+                    return;
+                }
+            },
+            $branding_dir
+        );
+    }
+    push @svgs, 'contrib/artwork/open-i2pd-icon.svg';
+    my @forbidden = (
+        [ qr/<script\b/ix,                 '<script>' ],
+        [ qr/<text\b/ix,                   '<text>' ],
+        [ qr/<image\b/ix,                  '<image>' ],
+        [ qr/<foreignObject\b/ix,          '<foreignObject>' ],
+        [ qr/<style\b/ix,                  '<style>' ],
+        [ qr/<linearGradient\b/ix,         '<linearGradient>' ],
+        [ qr/<radialGradient\b/ix,         '<radialGradient>' ],
+        [ qr/\bstyle\s*=/ix,               'style attribute' ],
+        [ qr/(?:\s|["'])on[a-z]+\s*=/ix,   'event handler' ],
+        [ qr/\bdata:/ix,                   'data URI' ],
+        [ qr/\@font-face/ix,               '@font-face' ],
+        [ qr/font-family/ix,               'font-family' ],
+        [ qr/\b(?:xlink:)?href\s*=\s*["'](?!#)/ix, 'non-fragment href' ],
+        [ qr/url\(\s*["']?(?!#)/ix,        'non-fragment url()' ],
+        [ qr/<\?xml-stylesheet/ix,         'xml-stylesheet' ],
+        [ qr/<(?:a|animate|animateMotion|animateTransform|set|feImage|iframe|object|embed)\b/ix,
+            'active or embedded SVG element' ],
+        [ qr/<!DOCTYPE/ix,                 'DOCTYPE' ],
+        [ qr/<!ENTITY/ix,                  'ENTITY' ],
+        [ qr/javascript:/ix,               'javascript:' ],
+    );
+    for my $rel ( sort @svgs ) {
+        my $path = File::Spec->catfile( $root, split m{ / }x, $rel );
+        next unless -f $path;
+        open my $fh, '<', $path
+          or do { print STDERR "open $rel: $!\n"; $failed++; next };
+        local $/ = undef;
+        my $text = <$fh>;
+        close $fh;
+        for my $pair (@forbidden) {
+            my ( $pattern, $label ) = @$pair;
+            if ( $text =~ $pattern ) {
+                print STDERR "$rel contains forbidden $label\n";
+                $failed++;
+            }
+        }
+        my $roots = () = $text =~ /<svg\b/ix;
+        if (   $roots != 1
+            || $text !~ m{ </svg> }ix
+            || $text !~ / viewBox\s*=\s*["'] [^"']+ ["'] /ix
+            || $text !~ / <svg\b [^>]* xmlns\s*=\s*["']http:\/\/www\.w3\.org\/2000\/svg["'] /ix
+            || $text !~ / <(?:path|rect|circle|ellipse|line|polyline|polygon)\b /ix )
+        {
+            print STDERR
+              "$rel is not a standalone SVG vector document with a viewBox\n";
+            $failed++;
+        }
+        while ( $text =~ /\b(fill|stroke)\s*=\s*["']([^"']*)["']/gix ) {
+            my ( $attr, $value ) = ( $1, $2 );
+            next if $value eq 'none';
+            if ( $value !~ /^ \# ([0-9A-Fa-f]{6}) (?: ([0-9A-Fa-f]{2}) )? $/x ) {
+                print STDERR "$rel has non-palette $attr value $value\n";
+                $failed++;
+                next;
+            }
+            my ( $rgb, $alpha ) = ( uc $1, $2 );
+            if ( defined $alpha && $alpha ne 'FF' ) {
+                print STDERR "$rel has non-opaque SVG $attr alpha in $value\n";
+                $failed++;
+                next;
+            }
+            my $hex = "#$rgb";
+            if ( !$canonical{$hex} ) {
+                print STDERR
+                  "$rel contains non-canonical SVG $attr $hex\n";
+                $failed++;
+            }
+        }
+    }
+    return;
+}
+
+sub walk_json_hex {
+    my ( $rel, $node ) = @_;
+    if ( ref $node eq 'HASH' ) {
+        walk_json_hex( $rel, $node->{$_} ) for sort keys %$node;
+        return;
+    }
+    if ( ref $node eq 'ARRAY' ) {
+        walk_json_hex( $rel, $_ ) for @$node;
+        return;
+    }
+    return if !defined $node || ref $node;
+    while ( $node =~ / \# ([0-9A-Fa-f]+) \b /gx ) {
+        my $digits = $1;
+        if ( length($digits) != 6 ) {
+            print STDERR "$rel has invalid hex colour #$digits\n";
+            $failed++;
+            next;
+        }
+        my $hex = '#' . uc $digits;
+        if ( !$canonical{$hex} ) {
+            print STDERR "$rel contains non-canonical colour $hex\n";
+            $failed++;
+        }
+    }
+    return;
+}
+
+sub decode_json_rel {
+    my ($rel) = @_;
+    my $text = read_rel_text($rel);
+    return unless defined $text;
+    my $data = eval { JSON::PP->new->utf8->decode($text) };
+    if ($@) {
+        print STDERR "$rel is not valid JSON\n";
+        $failed++;
+        return;
+    }
+    return $data;
+}
+
+my @required_semantic_roles = qw(
+  primary on-primary primary-container on-primary-container
+  secondary on-secondary secondary-container on-secondary-container
+  tertiary on-tertiary tertiary-container on-tertiary-container
+  accent background on-background surface on-surface
+  surface-variant on-surface-variant
+  surface-container surface-container-lowest surface-container-low
+  surface-container-high surface-container-highest
+  outline outline-variant text text-muted focus selected selection disabled
+  success warning error on-error error-container on-error-container
+  information upload download
+  connecting connected disconnected degraded verified encrypted unverified
+  ic-launcher-background chart-download chart-upload chart-grid
+);
+
+sub check_token_assets {
+    my $palette_rel = 'assets/branding/colors/palette.json';
+    my $palette     = decode_json_rel($palette_rel);
+    if ( ref $palette eq 'HASH' ) {
+        my %core = (
+            'openi2pd-teal' => '#00B2B4',
+            'openi2pd-blue' => '#078DE4',
+            'openi2pd-navy' => '#162737',
+            'openi2pd-white' => '#FFFFFF',
+        );
+        if ( ref $palette->{brand} ne 'HASH' ) {
+            print STDERR "$palette_rel is missing the brand palette\n";
+            $failed++;
+        }
+        else {
+            for my $name ( sort keys %core ) {
+                my $value = $palette->{brand}{$name};
+                if ( !defined $value
+                    || uc($value) ne $core{$name} )
+                {
+                    print STDERR
+                      "$palette_rel brand token $name must be $core{$name}\n";
+                    $failed++;
+                }
+            }
+        }
+        my $kinds = $palette->{roleKinds};
+        if (   ref $kinds ne 'HASH'
+            || ref $kinds->{brandGraphicAccents} ne 'ARRAY'
+            || ref $kinds->{functionalRoles} ne 'ARRAY' )
+        {
+            print STDERR
+"$palette_rel must distinguish brand graphic accents from functional roles\n";
+            $failed++;
+        }
+        my $themes = $palette->{themes};
+        if ( ref $themes ne 'HASH' ) {
+            print STDERR "$palette_rel is missing light/dark themes\n";
+            $failed++;
+        }
+        else {
+            for my $theme (qw(light dark)) {
+                my $tokens = $themes->{$theme};
+                if ( ref $tokens ne 'HASH' ) {
+                    print STDERR "$palette_rel is missing $theme theme\n";
+                    $failed++;
+                    next;
+                }
+                for my $role (@required_semantic_roles) {
+                    if ( !exists $tokens->{$role} ) {
+                        print STDERR
+"$palette_rel missing $theme semantic role $role\n";
+                        $failed++;
+                    }
+                    elsif ( ref $tokens->{$role}
+                        || $tokens->{$role} !~ /^ \# [0-9A-Fa-f]{6} $/x )
+                    {
+                        print STDERR
+"$palette_rel has invalid $theme semantic role $role\n";
+                        $failed++;
+                    }
+                }
+            }
+        }
+        walk_json_hex( $palette_rel, $palette );
+    }
+    elsif ( defined $palette ) {
+        print STDERR "$palette_rel must contain a JSON object\n";
+        $failed++;
+    }
+
+    my $css_rel = 'assets/branding/colors/palette.css';
+    my $css     = read_rel_text($css_rel);
+    if ( defined $css ) {
+        for my $role (@required_semantic_roles) {
+            my $count = () = $css =~ /--oi-\Q$role\E\s*:/gx;
+            if ( $count < 2 ) {
+                print STDERR
+"$css_rel must define --oi-$role for light and dark themes\n";
+                $failed++;
+            }
+        }
+    }
+
+    my $tokens_rel = 'assets/branding/design-tokens.json';
+    my $tokens     = decode_json_rel($tokens_rel);
+    if ( ref $tokens eq 'HASH' ) {
+        for my $key (
+            qw(
+            colors typography spacing dimensions shapes borders elevation
+            motion interactiveStates semanticRoles iconography platformMappings
+            )
+          )
+        {
+            if ( !exists $tokens->{$key} ) {
+                print STDERR "$tokens_rel missing $key tokens\n";
+                $failed++;
+            }
+        }
+        my $token_themes = $tokens->{colors} && ref $tokens->{colors} eq 'HASH'
+          ? $tokens->{colors}->{themes} : undef;
+        if ( ref $token_themes ne 'HASH' ) {
+            print STDERR "$tokens_rel missing colour theme tokens\n";
+            $failed++;
+        }
+        else {
+            for my $theme (qw(light dark)) {
+                my $tokens_for_theme = $token_themes->{$theme};
+                if ( ref $tokens_for_theme ne 'HASH' ) {
+                    print STDERR "$tokens_rel missing $theme colour tokens\n";
+                    $failed++;
+                    next;
+                }
+                for my $role (@required_semantic_roles) {
+                    if ( !exists $tokens_for_theme->{$role} ) {
+                        print STDERR "$tokens_rel missing $theme role $role\n";
+                        $failed++;
+                    }
+                    elsif ( ref $tokens_for_theme->{$role}
+                        || $tokens_for_theme->{$role} !~ /^ \# [0-9A-Fa-f]{6} $/x )
+                    {
+                        print STDERR "$tokens_rel has invalid $theme role $role\n";
+                        $failed++;
+                    }
+                    elsif ( ref $palette eq 'HASH'
+                        && ref $palette->{themes} eq 'HASH'
+                        && ref $palette->{themes}{$theme} eq 'HASH'
+                        && defined $palette->{themes}{$theme}{$role}
+                        && uc( $tokens_for_theme->{$role} )
+                        ne uc( $palette->{themes}{$theme}{$role} ) )
+                    {
+                        print STDERR
+"$tokens_rel $theme role $role differs from palette.json\n";
+                        $failed++;
+                    }
+                }
+            }
+        }
+        my $iconography = $tokens->{iconography};
+        if ( ref $iconography ne 'HASH' ) {
+            print STDERR "$tokens_rel has invalid iconography metadata\n";
+            $failed++;
+        }
+        else {
+            my $canonical_icons = $iconography->{canonical};
+            if (   ref $canonical_icons ne 'HASH'
+                || !defined $canonical_icons->{viewBox}
+                || !defined $canonical_icons->{strokeWidth}
+                || ( $canonical_icons->{lineCap} // '' ) ne 'round'
+                || ( $canonical_icons->{lineJoin} // '' ) ne 'round'
+                || ref $canonical_icons->{semanticSet} ne 'ARRAY' )
+            {
+                print STDERR
+"$tokens_rel iconography canonical metadata is incomplete\n";
+                $failed++;
+            }
+            else {
+                my %have = map { $_ => 1 } @{ $canonical_icons->{semanticSet} };
+                for my $icon (@semantic_icons) {
+                    if ( !$have{$icon} ) {
+                        print STDERR
+"$tokens_rel iconography semanticSet missing $icon\n";
+                        $failed++;
+                    }
+                }
+            }
+        }
+        walk_json_hex( $tokens_rel, $tokens );
+    }
+    elsif ( defined $tokens ) {
+        print STDERR "$tokens_rel must contain a JSON object\n";
+        $failed++;
+    }
+    return;
+}
+
+sub check_css_literals {
+    my ($rel) = @_;
+    my $text = read_rel_text($rel);
+    return unless defined $text;
+    my $count = 0;
+    while ( $text =~ /#([0-9A-Fa-f]+)/gx ) {
+        my $digits = $1;
+        $count++;
+        if ( length($digits) != 6 ) {
+            print STDERR "$rel contains non-six-digit CSS colour #$digits\n";
+            $failed++;
+            next;
+        }
+        my $hex = '#' . uc $digits;
+        if ( !$canonical{$hex} ) {
+            print STDERR "$rel contains non-canonical CSS colour $hex\n";
+            $failed++;
+        }
+    }
+    if ( $count == 0 ) {
+        print STDERR "$rel contains no palette values\n";
+        $failed++;
+    }
+    return;
+}
+
+check_svg_security_all();
+check_token_assets();
+check_css_literals('docs/stylesheets/brand.css');
+check_css_literals('assets/branding/colors/palette.css');
+
 sub check_android_vector_palette {
     my ($rel) = @_;
     my $path = File::Spec->catfile( $root, split m{ / }x, $rel );
@@ -617,41 +1073,78 @@ for my $rel (
     check_android_vector_palette($rel);
 }
 
+sub tree_files {
+    my ($base_rel) = @_;
+    my $base = File::Spec->catdir( $root, split m{ / }x, $base_rel );
+    my %files;
+    return %files unless -d $base;
+    File::Find::find(
+        {   no_chdir => 1,
+            wanted   => sub {
+                my $path = $File::Find::name;
+                my $rel  = File::Spec->abs2rel( $path, $base );
+                return if $rel eq '.';
+                $rel =~ s{ \\ }{/}gx;
+                if ( -l $path ) {
+                    print STDERR "symlink in $base_rel: $rel\n";
+                    $failed++;
+                    return;
+                }
+                if ( -d _ ) {
+                    return;
+                }
+                if ( -f _ ) {
+                    $files{$rel} = $path;
+                    return;
+                }
+                print STDERR "unsafe entry in $base_rel: $rel\n";
+                $failed++;
+                return;
+            }
+        },
+        $base
+    );
+    return %files;
+}
+
 sub check_mirrors {
 
-    # The MkDocs mirror must not silently drift from the canonical SVG
-    # masters.
-    for my $name (
-        qw(logo.svg symbol.svg logo-horizontal.svg logo-monochrome.svg logo-light.svg logo-dark.svg
-        logo.png symbol.png logo-original.png)
-      )
-    {
-        my $canonical =
-          File::Spec->catfile( $root, 'assets', 'branding', $name );
-        my $mirror =
-          File::Spec->catfile( $root, 'docs', 'assets', 'branding', $name );
-        if ( !-f $canonical || !-f $mirror ) {
-            print STDERR "docs/assets/branding/$name is missing\n";
+    # Compare the complete recursive inventories in both directions.
+    my %canonical = tree_files('assets/branding');
+    my %mirror    = tree_files('docs/assets/branding');
+    for my $rel ( sort keys %canonical ) {
+        if ( !exists $mirror{$rel} ) {
+            print STDERR "docs/assets/branding/$rel is missing\n";
             $failed++;
             next;
         }
-        my $canonical_hash = file_hash($canonical);
-        my $mirror_hash    = file_hash($mirror);
-        if ( $canonical_hash ne $mirror_hash ) {
+        if ( file_hash( $canonical{$rel} ) ne file_hash( $mirror{$rel} ) ) {
             print STDERR
-              "docs/assets/branding/$name differs from assets/branding/$name\n";
+              "docs/assets/branding/$rel differs from assets/branding/$rel\n";
             $failed++;
         }
     }
-
-    my $docs_colors =
-      File::Spec->catfile( $root, 'docs', 'assets', 'branding', 'colors.md' );
-    if ( -f $docs_colors ) {
-        my $canonical_hash = file_hash($colors_path);
-        my $docs_hash      = file_hash($docs_colors);
-        if ( $canonical_hash ne $docs_hash ) {
+    for my $rel ( sort keys %mirror ) {
+        if ( !exists $canonical{$rel} ) {
             print STDERR
-              "docs/assets/branding/colors.md differs from $colors_rel\n";
+              "docs/assets/branding/$rel is not present in assets/branding\n";
+            $failed++;
+        }
+    }
+    for my $guide (
+        qw(BRAND-GUIDELINES.md DESIGN-SYSTEM.md ICONOGRAPHY.md) )
+    {
+        my $design = File::Spec->catfile(
+            $root, 'docs', 'design', $guide );
+        my $canonical_guide = File::Spec->catfile(
+            $root, 'assets', 'branding', 'guidelines', $guide );
+        if ( !-f $design || !-f $canonical_guide ) {
+            print STDERR "guideline copy missing: $guide\n";
+            $failed++;
+        }
+        elsif ( file_hash($design) ne file_hash($canonical_guide) ) {
+            print STDERR
+              "docs/design/$guide differs from assets/branding/guidelines/$guide\n";
             $failed++;
         }
     }
@@ -696,14 +1189,36 @@ target the wrong executable or drop the application icon or product name;
 
 =item *
 
-a required asset is missing (canonical SVGs and PNGs, the MkDocs mirror under
-F<docs/assets/branding/>, the Windows ICO, the Android adaptive-icon
+a required asset is missing (canonical SVG variants, the wordmark, app and
+semantic icon sets, the GitHub artwork sources, machine-readable palette and
+design tokens, the known terminal and guideline assets, the MkDocs mirror
+under F<docs/assets/branding/>, the Windows ICO, the Android adaptive-icon
 descriptors, or the branding pages);
 
 =item *
 
-an SVG embeds a raster image, a font, script content, a remote reference or
-plain text instead of real C<< <path> >> geometry with a C<viewBox>;
+the recursive F<assets/branding/> and F<docs/assets/branding/> inventories
+differ, a mirror file is missing or byte-different, or an extra mirror file
+exists;
+
+=item *
+
+an SVG is not a standalone self-contained vector document, embeds a raster
+image, a font, style, gradient, script content, a remote reference, a
+foreignObject or plain text, or uses a fill/stroke value outside the
+canonical palette;
+
+=item *
+
+F<logo-vertical.svg> or F<symbol-dark.svg> stops being the documented
+byte-identical alias of F<logo.svg> or F<symbol.svg>;
+
+=item *
+
+F<assets/branding/colors/palette.json>, F<assets/branding/colors/palette.css>
+or F<assets/branding/design-tokens.json> is missing, malformed or omits a
+required semantic role or token group, or a CSS file contains a non-canonical
+or non-six-digit colour literal;
 
 =item *
 
@@ -722,7 +1237,10 @@ of the three core tokens is missing from that table; or
 
 =item *
 
-a canonical SVG or the MkDocs mirror drifted (byte-identical copies expected).
+a canonical SVG or the MkDocs mirror drifted (byte-identical copies expected;
+F<logo-vertical.svg> aliases F<logo.svg>, F<symbol-dark.svg> aliases
+F<symbol.svg>, and F<contrib/artwork/open-i2pd-icon.svg> remains the legacy
+alias of F<symbol.svg>).
 
 =back
 
@@ -731,13 +1249,22 @@ reports the complete set instead of stopping at the first defect.
 
 =head1 FILE FORMATS
 
-The canonical palette is read from the Markdown table in
+The canonical palette is read from the Markdown tables in
 F<assets/branding/colors.md>: a row whose second column is a six-digit hex
-value declares a token. Brand SVG C<fill> values and Android
+value declares a token. Brand SVG C<fill> and C<stroke> values, JSON palette
+and design-token hex literals, CSS colour literals and Android
 C<android:fillColor> values must resolve to one of those tokens; an opaque
-C<#AARRGGBB> spelling is normalised to the same token. Generic UI action icons
-are deliberately not checked because they use a theme tint, not a brand
-colour.
+C<#AARRGGBB> spelling is normalised to the same token. Generic Android UI
+action icons are deliberately not checked because they use a theme tint, not
+a brand colour.
+
+F<assets/branding/colors/palette.json> and F<assets/branding/colors/palette.css>
+must provide every required light/dark semantic role, while
+F<assets/branding/design-tokens.json> must provide the colour, typography,
+spacing, dimension, shape, border, elevation, motion, interaction, semantic,
+iconography and platform-mapping groups. JSON is parsed with core JSON::PP.
+The mirror sync helper is F<tools/scripts/sync-branding-assets.sh>; this
+validator never runs it.
 
 =head1 OUTPUT AND EXIT STATUS
 
@@ -749,11 +1276,12 @@ directory in a full check aborts through C<die> (typically status 255).
 =head1 DEPENDENCIES
 
 Core Perl only (strict, warnings, File::Spec, Cwd, Carp, Digest::SHA,
-Encode, FindBin, 5.016). No SVG renderer, image library or MkDocs run
-is involved.
+Encode, File::Find, FindBin, JSON::PP, 5.016). No SVG renderer, image
+library or MkDocs run is involved.
 
 =head1 SECURITY AND PORTABILITY
 
 Read-only and offline: nothing is written or fetched, SVG content is never
-rendered or executed, and every digest is computed locally. The OpenBSD base
-interpreter provides all dependencies.
+rendered or executed, JSON is parsed only as data, and every digest is
+computed locally. Symlinks and non-regular entries in the branding trees are
+rejected. The OpenBSD base interpreter provides all dependencies.

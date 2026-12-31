@@ -262,8 +262,8 @@ cmake --build build-output --parallel
 cmake --install build-output --prefix /usr
 ```
 
-Installed files include `i2pd`, optional `i2pd-tui`, its desktop launcher and
-icons in the `Tui` component, libraries/headers (including the exported
+Installed files include `i2pd`, optional `i2pd-tui`, its desktop launcher,
+AppStream metainfo and icons in the `Tui` component, libraries/headers (including the exported
 `privsep/` headers required by the internal IPC archive) when
 `WITH_LIBRARY=ON`,
 configuration files under `SYSCONFDIR/i2pd`, certificates under
@@ -279,7 +279,7 @@ Staging can select one CMake install component at a time:
 | Component | Contents |
 |---|---|
 | `Runtime` | `i2pd`, its `i2pd.1` manual page, configuration and certificates |
-| `Tui` | `i2pd-tui`, its `i2pd-tui.1` manual page, desktop launcher and icons; no service definition |
+| `Tui` | `i2pd-tui`, its `i2pd-tui.1` manual page, desktop launcher, AppStream metainfo and icons; no service definition |
 | `Mail` | `i2pd-mail` and `i2pd-mail.1` when the optional desktop mail client is built |
 | `Irc` | `i2pd-irc` and `i2pd-irc.1` when the optional desktop IRC client is built |
 | `Libraries` | `libi2pd`, `libi2pdclient`, `libi2pdlang` and the internal privilege-separation archive |

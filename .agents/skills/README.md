@@ -29,11 +29,12 @@ scenario checklist that implement the active-prompt policy in `AGENTS.md`.
 Load the smallest set that covers the change:
 
 1. Start with the subsystem skill (`openi2pd-torrent`, `openi2pd-tui`,
-   `openi2pd-android`, `openi2pd-tooling` for `tools/**`/Perl and
-   `openi2pd-privsep` for supervisor/worker framing, plus
-   `openi2pd-openbsd`/`openi2pd-linux-windows` for the platform adapter, and
+   `openi2pd-android`, `openi2pd-tooling` for `tools/**`/Perl,
+   `openi2pd-privsep` for supervisor/worker framing,
+   `openi2pd-openbsd`/`openi2pd-linux-windows` for the platform adapter,
    `openi2pd-portability` for optional Windows applications or experimental
-   ReactOS/FreeDOS boundaries).
+   ReactOS/FreeDOS boundaries, and the brand/design/icon/terminal skills for
+   visual surfaces).
 2. Add `openi2pd-cpp23` for native ownership/API changes.
 3. Add `openi2pd-memory-security` when the change parses untrusted input,
    changes concurrency/lifetime, or needs a security review.
@@ -51,6 +52,13 @@ Load the smallest set that covers the change:
    and GitHub Release operations only under explicit authorization in the
    active prompt for that specific operation; authorization does not carry
    over and subagents never perform them.
+8. Add `openi2pd-branding`, `openi2pd-design-system`,
+   `openi2pd-iconography`, `openi2pd-android-material-expressive` and/or
+   `openi2pd-terminal-design` for visual identity, tokens/themes, icon
+   families, Android Material 3 Expressive appearance/store work and terminal
+   presentation rules. Documentation-only edits still use
+   `openi2pd-documentation`; Android Material work combines the Android and
+   Material skills, and terminal presentation combines TUI and terminal-design.
 
 Do not load all skills for every task. Combine them when a change crosses
 subsystems, but keep one owner per file. Shared interfaces (`Log.h`,
@@ -91,6 +99,11 @@ by `openi2pd-tui`.
 | `openi2pd-release` | Version metadata, stable tags, release artifacts, checksums and publication | Release workflows/docs, `version.h`, artifacts |
 | `openi2pd-documentation` | Docs, licensing, branding and tracking coherence | `docs/`, metadata |
 | `openi2pd-i18n` | UI translations, locale selection, native/Android catalogs and parity tests | `i18n/`, `values-*`, TUI text |
+| `openi2pd-branding` | Visual identity, logo/wordmark variants, canonical assets and docs mirror, README/social art and provenance | `assets/branding/`, `docs/branding/`, `docs/design/BRAND-GUIDELINES.md` |
+| `openi2pd-design-system` | Canonical tokens, semantic color/theme roles, typography, spacing, shape, motion and state mappings | `docs/design/DESIGN-SYSTEM.md`, `docs/stylesheets/brand.css`, token exports |
+| `openi2pd-iconography` | Icon families, 24×24 geometry, tinting, optional badges, platform icon mappings and icon accessibility | `assets/branding/icons/`, `docs/design/ICONOGRAPHY.md`, derived icons |
+| `openi2pd-android-material-expressive` | Android Material 3 Expressive roles, adaptive/monochrome icons, notifications/tiles/shortcuts/About, appearance/store hygiene | Android resources, `docs/android-modernization.md`, Fastlane metadata |
+| `openi2pd-terminal-design` | Terminal identity, TUI theme roles, `NO_COLOR`/depth fallback, monochrome cues, ASCII/Unicode text marks and experimental ASCII rules | `tui/Theme.h`, terminal adapters, `assets/branding/terminal/` |
 
 ## Working contract
 

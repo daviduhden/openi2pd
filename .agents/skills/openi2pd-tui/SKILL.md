@@ -63,6 +63,10 @@ bridge.
   — shared internal framing/failure rules.
 - [`references/tui-checklist.md`](references/tui-checklist.md) — protocol,
   terminal and test map.
+- [`../../../docs/design/BRAND-GUIDELINES.md#terminal-and-tui-rules`](../../../docs/design/BRAND-GUIDELINES.md#terminal-and-tui-rules),
+  [`DESIGN-SYSTEM.md#tui-themes-and-terminal-capabilities`](../../../docs/design/DESIGN-SYSTEM.md#tui-themes-and-terminal-capabilities)
+  and [`openi2pd-terminal-design`](../openi2pd-terminal-design/SKILL.md) —
+  terminal identity, theme fallback and optional text-mark rules.
 
 ## Reconnaissance
 
@@ -108,9 +112,28 @@ the console.
 - Torrent control must not access engine internals, peer sockets, download
   files or JSON-RPC directly. Use the bounded local IPC control facade.
 - Use semantic color tokens from `assets/branding/colors.md`; no arbitrary
-  brand hex in terminal code.
+  brand hex in terminal code. `ThemeRole::Focus` and `Selection` are distinct
+  first-class roles: `Focus` uses `focus`/`on-secondary`, while `Selection`
+  shares the selected row. Keep status aliases (`Verified`, `Encrypted`,
+  `Unverified`) mapped to their base palette entries. `Theme.h` resolves roles
+  through wrappers; only `TerminalUnix.cpp` calls ncursesw colour functions.
 - Preserve keyboard/mouse accessibility, resize behavior and clean terminal
-  restoration on quit/error.
+  restoration on quit/error. Measure and truncate by grapheme cluster:
+  combining marks, emoji modifiers and regional-indicator flag pairs must
+  not split in `TerminalText.h` or either backend; format controls such
+  as U+200D stay sanitized as visible replacements and must not join
+  arbitrary text. `COLORTERM=truecolor`/`24bit` or Windows Terminal `WT_SESSION` may
+  enable 24-bit SGR; otherwise keep 256 colours. Bracketed paste requests
+  follow terminfo families plus explicit environment hints while basic
+  non-VT terminals stay excluded.
+- The privacy screen clears cached router and view snapshots, detaches any
+  in-flight snapshot consumer and forces fresh refresh before reveal; do not
+  restore stale rows or prompts. `:messages` still retains only closed,
+  source-owned status labels, never composed live-data strings. Persist the
+  first-run Welcome marker as `welcome-seen`; keep missing-key defaults
+  backward compatible. Register raw-key operations as bounded commands with
+  scopes and shortcuts so Help, palette and custom bindings reach the same
+  typed handler.
 
 ## Shared application terminal boundary
 
@@ -122,6 +145,17 @@ Do not add a second terminal backend, PDCurses fallback or network transport.
 See `openi2pd-portability` for client/provider boundaries.
 
 ## Known issues and decisions
+
+- Terminal design (2026-12-31, static): keep the lowercase `openi2pd` text
+  identity (no bitmap logo or external font); optional plain-text marks are
+  `assets/branding/terminal/{ascii-logo,unicode-logo,compact-ascii,compact-unicode}.txt`
+  with mandatory ASCII fallback. Preserve `NO_COLOR`, monochrome/contrast text
+  cues, `COLORFGBG` heuristic with explicit bar/selection pairs and the
+  truecolor/256/16/8/mono fallback order. Optional mail/IRC clients share the
+  terminal abstraction; FreeDOS is ASCII-only with no validated visual
+  adaptation. Use `openi2pd-terminal-design` for presentation rules and keep
+  docs/screenshot hygiene (no private data or legacy purple web-console
+  imagery).
 
 - Check `ParseCommandDisposition` against the exact `runAdmin` action,
   including legacy aliases, and exercise a real dispatch fixture. Keep

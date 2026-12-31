@@ -296,8 +296,10 @@ the headless router.
 
 Start at 80 columns by 24 rows or larger. Below 40 by 6 the console
 suspends prompts. Some forms need a larger window to show the full
-review. The Windows backend assumes 256 colors when VT output succeeds.
-It cannot detect a host limited to 16 colors. Try `--theme mono` or
+review. The Windows backend uses 256 colors when VT output succeeds and
+enables 24-bit color only when `COLORTERM` advertises `truecolor` or
+`24bit`, or Windows Terminal sets `WT_SESSION`. It cannot detect a host
+limited to 16 colors. Try `--theme mono` or
 a nonempty `NO_COLOR` environment variable if text becomes hard to read.
 See [themes and layout](user-guide/tui/themes.md).
 
@@ -349,7 +351,13 @@ Confirm the revision, toolchain and actual test results in manual CI.
 | Client on a pseudoconsole with a nonexistent endpoint | `test-tui-pty` when the client is built. Windows hosts without ConPTY skip this case. |
 
 Use an isolated Windows profile and temporary router data for interactive
-review. Keep private data out of screenshots and reports.
+review. Keep private data out of screenshots and reports. New documentation
+images must use current openi2pd branding and must not embed private
+identities, paths, tokens or credentials; inherited upstream tutorial media is
+documented in [the rebranding audit](REBRANDING.md). See the
+[brand guidelines](design/BRAND-GUIDELINES.md) and
+[terminal rules](design/BRAND-GUIDELINES.md#terminal-and-tui-rules) for
+monochrome/ASCII fallback and screenshot hygiene.
 
 1. Review MSVC and MSYS2/Clang64 builds. Check the installed client and
    its options. Record skipped tests separately.

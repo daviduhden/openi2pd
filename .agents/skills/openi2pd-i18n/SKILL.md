@@ -64,6 +64,9 @@ translations.
   language/catalog and UTF-8 decisions.
 - [`../../../docs/testing.md`](../../../docs/testing.md) — CTest labels and
   manual validation matrix.
+- [`../../../docs/design/BRAND-GUIDELINES.md`](../../../docs/design/BRAND-GUIDELINES.md)
+  and [`../../../docs/i18n.md`](../../../docs/i18n.md) — untranslated product
+  name and accessible icon/control labels.
 
 ## Reconnaissance
 
@@ -124,6 +127,16 @@ the text crosses a protocol/IPC boundary.
   represented by an empty locale list.
 
 ## Known issues and decisions
+
+- Brand language (2026-12-31, static): the official product name is always the
+  lowercase `openi2pd` and is never translated or re-capitalised (exception:
+  frozen technical `open-i2pd` identifiers). Translate human-readable icon
+  labels, content descriptions, shortcut names, About/accessibility strings
+  and store metadata in all four official locales; keep technical names and
+  executables (`i2pd`, `i2pd-tui`, `i2pd-mail`, `i2pd-irc`, protocol tokens)
+  verbatim. Never convey a state only through an icon/colour label; accessible
+  names must describe the action/state. Fastlane/store translations remain
+  subject to editorial review and pending validation.
 
 - The third string in each `tui/Commands.h` registry row is the English
   description for help, prefix suggestions, action hints and the palette.
@@ -314,7 +327,9 @@ affirmative keys in localized confirmation prompts.
 - Android user-visible validation errors use resource ids through
   `TorrentControl.UserMessageException`; hardcoded English is a defect. The
   log row, notification channel and torrent labels carry resources. `zh-TW`/
-  `zh-Hant` fall back to English and `LocaleResourceTest` pins that.
+  `zh-Hant` fall back to English and the device-only `LocaleResourceTest`
+  (manual `android_ui` lane) pins that; the default JVM/Lint job does not run
+  instrumentation tests.
 - Machine-readable CLI output, protocol verbs, field names, config
   keys, log tokens, status wire values and hashes stay English. `autoconf_i2pd`
   uses the shared catalogs; other tools resolve the environment lazily.

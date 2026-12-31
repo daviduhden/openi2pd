@@ -10,59 +10,101 @@ Documents project documentation.
 
 # Logo usage
 
-## Variants
+The [brand guidelines](../design/BRAND-GUIDELINES.md) are the complete visual
+identity manual. This page summarizes placement for the assets in
+`assets/branding/` and their `docs/assets/branding/` mirror.
 
-- **Full lockup** — symbol above the wordmark. Use when there is enough
-  vertical space: README headers, splash/identity pages, release artwork.
-- **Horizontal lockup** — symbol to the left of the wordmark. Use in wide
-  headers, desktop packaging and documentation headers.
-- **Symbol** — use at small sizes, Android launcher/adaptive icons and
-  favicons. Do not add extra text inside the symbol.
-- **Monochrome** — single-ink reproduction on white stock for stamps,
-  embroidery, fax or constrained print. The node openings are white knockouts;
-  do not place this master on dark or tinted stock without redrawing them as
-  transparent cut-outs.
-- **Light** — dark-background variant: navy and white are swapped so the mark
-  and wordmark read light on dark surfaces; the teal and blue accents remain.
-- **Dark** — light-background variant: full-colour symbol with an all-navy
-  wordmark.
+## Variants and when to use them
+
+| Variant | Assets | Use |
+|---|---|---|
+| Vertical lockup | `logo-vertical.svg`, retained `logo.svg` | Symbol above the lowercase wordmark. Use when there is enough vertical space: README headers, splash/identity pages and release artwork. |
+| Horizontal lockup | `logo-horizontal.svg` (transparent), `logo-horizontal-dark.svg` (light backgrounds), `logo-horizontal-light.svg` (dark backgrounds), `logo-horizontal-monochrome.svg` | Wide headers, desktop packaging, documentation headers and banners. |
+| Wordmark | `wordmark.svg` | Text-forward layouts with a separate symbol placement. Do not render the wordmark below 72 px / 18 mm wide. |
+| Symbol | `symbol.svg`, `symbol-dark.svg`, `symbol-light.svg` | Small sizes, Android launcher/adaptive/themed icons, favicons, notification/tile icons and compact headers. Do not add text inside the symbol. |
+| Monochrome | `logo-monochrome.svg`, `logo-monochrome-light.svg`, `logo-horizontal-monochrome.svg`, `symbol-monochrome.svg`, `symbol-monochrome-light.svg` | Single-ink reproduction, stamps, engraving, fax, high-contrast print or constrained surfaces. Use the light monochrome variants on dark stock. The static SVG masters use flat opaque ink fills (navy with white node openings for light backgrounds, white for dark backgrounds); transparent platform knockouts come from platform vector resources such as Android monochrome layers. |
+| High contrast | `logo-high-contrast.svg` | High-contrast documentation, print or accessibility contexts where the accent colors are insufficient; uses the same navy/white monochrome geometry as the single-ink lockup. |
+| Compact/small | `icon-small.svg` (64×64), `icon-distribution.svg` (512×512) | Small-size identity and package/store/installer generation inputs. |
+| Application family | `icons/app/openi2pd-*.svg` | Router, TUI, CLI, torrents, mail and IRC application icons with the canonical palette. |
+| GitHub art | `github/banner.svg` (1280×360), `github/social-preview.svg` (1280×640) | README banner and repository social-preview source; follow [social preview](../design/SOCIAL-PREVIEW.md). |
+| Terminal text marks | `terminal/ascii-logo.txt`, `terminal/unicode-logo.txt`, `terminal/compact-ascii.txt`, `terminal/compact-unicode.txt` | Optional plain-text identity; ASCII fallback is mandatory where Unicode is unavailable. |
+| Supplied reference | `logo-original.png` | Provenance reference only; never overwrite, recolor or claim exclusive authorship. |
+
+The transparent `logo.svg` and `logo-horizontal.svg` masters are intended for
+surfaces where the surrounding background already provides contrast. Use the
+explicit light/dark asset rather than applying CSS filters or altering fills.
 
 ## Clear space
 
 Keep at least the diameter of a node (about 13% of the symbol height) clear on
 all sides. Do not place the lockup against a busy image without a solid
-contrast panel.
+contrast panel. Do not place a dark-wordmark asset directly on navy or black
+stock, or a light-wordmark asset directly on white stock, without a contrast
+plate.
 
 ## Minimum sizes
 
-- Full lockup: 96 px / 24 mm wide.
+- Vertical lockup: 96 px / 24 mm wide.
 - Horizontal lockup: 160 px / 40 mm wide.
-- Symbol: 16 px / 5 mm; use the standalone symbol below 24 px.
 - Wordmark: do not render below 72 px / 18 mm wide.
+- Standalone symbol: 16 px / 5 mm; use the standalone symbol or compact
+  `icon-small.svg` below 24 px.
+- Action/UI icons: 16 px minimum on the 24×24 design grid.
 
-At very small sizes use `symbol.svg` or `symbol.png`; the three chevrons remain
-recognizable while the wordmark would become illegible.
+At very small sizes the wordmark becomes illegible. Use the standalone symbol
+or compact mark; do not shrink the full lockup.
+
+## Backgrounds and themes
+
+- Use `logo-dark.svg` / `logo-horizontal-dark.svg` / `symbol-dark.svg` on
+  white and light surfaces.
+- Use `logo-light.svg` / `logo-horizontal-light.svg` / `symbol-light.svg` on
+  navy and dark surfaces.
+- Use monochrome or high-contrast variants when color is unavailable or
+  contrast is insufficient.
+- Do not place blue-only or teal-only elements on a similar hue without a
+  neutral container.
+- Light, dark, OLED black, high-contrast and dynamic-color surfaces must
+  preserve readable contrast; high contrast takes precedence over optional
+  dynamic color on Android. Do not invert logo colors automatically.
 
 ## Prohibitions
 
-Do not stretch, skew, rotate, recolor individual chevrons, remove nodes,
-rearrange the layers, add gradients/shadows/outlines, or place the wordmark on
-top of the symbol. Do not replace `openi2pd` with `i2pd` or `PurpleI2P` in
+Do not stretch, skew, rotate, recolor individual chevrons, remove or move
+nodes, rearrange the layers, add gradients/shadows/outlines/glows, change the
+wordmark casing, or place the wordmark on top of the symbol. Do not replace
+`openi2pd` with `i2pd`, `PurpleI2P`, `open-i2pd` or `Openi2pd` in
 user-facing identity. Technical identifiers (`i2pd` binary, protocol names,
-existing config paths) remain unchanged for compatibility.
+existing configuration and data paths) remain unchanged for compatibility.
 
-## Backgrounds
+## Android, TUI and optional applications
 
-- Use `logo-dark.svg` on white/light surfaces.
-- Use `logo-light.svg` on navy/dark surfaces.
-- The transparent master is intended for surfaces where the surrounding
-  background already provides contrast.
-- Do not place the blue-only or teal-only elements on a similar hue without a
-  neutral container.
+- Android uses the standalone symbol and canonical `icons/app/` derivatives
+  inside the adaptive-icon safe zone, with a separate monochrome layer for
+  Android 13+ themed icons, a monochrome notification/tile icon, translated
+  shortcut labels and a light/dark-aware toolbar/About lockup. Dynamic color
+  and high contrast must not weaken the brand accent contrast or rely on
+  color alone. See [brand guidelines](../design/BRAND-GUIDELINES.md#android-material-3-expressive-rules)
+  and [iconography](../design/ICONOGRAPHY.md#platform-mapping).
+- The TUI uses the lowercase text token `openi2pd`, semantic color roles and
+  text cues, not a bitmap logo. `terminal/*.txt` are optional text marks with
+  ASCII and Unicode variants; respect `NO_COLOR`, monochrome/contrast themes
+  and 8/16/256/truecolor fallbacks. See [TUI themes](../user-guide/tui/themes.md)
+  and [TUI IPC](../tui-ipc.md#theme-and-terminal-capabilities).
+- Optional `i2pd-mail` and `i2pd-irc` clients use the shared terminal and
+  optional app-icon families. They are development-tree applications, not
+  published 4.2.0 packages, and do not invent a separate mark.
+- ReactOS and FreeDOS are experimental, non-validated boundaries. FreeDOS text
+  identity is ASCII only (`openi2pd` / `terminal/compact-ascii.txt`); no
+  Unicode, color, bitmap or validated adaptation is claimed.
 
-## Android and TUI
+## Static validation
 
-Android uses the standalone symbol inside the adaptive-icon safe zone; the TUI
-uses the text token/color pair, not a bitmap logo. See
-[`../android-modernization.md`](../android-modernization.md) and
-[`../tui-ipc.md`](../tui-ipc.md).
+The branding validator checks the expanded asset inventory and recursive
+documentation mirror, SVG vector/security constraints and canonical fills,
+documented aliases and pinned hashes, palette/design-token exports and
+literals, platform palette literals and localized launcher strings according
+to its current source. It does not render artwork or validate visual quality
+on Android, TUI, desktop, MkDocs, store or social-preview surfaces. See
+[asset inventory and validation](assets.md#static-validation) for the current
+coverage and pending visual checks.

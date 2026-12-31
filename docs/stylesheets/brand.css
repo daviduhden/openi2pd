@@ -5,29 +5,70 @@
  * openi2pd: brand.css.
  *
  * Read the Docs/MkDocs theme overrides defining the openi2pd light and dark
- * palette and component styles from assets/branding/colors.md.
- *
+ * palette and component styles from assets/branding/colors.md. All values are
+ * canonical `--oi-*` tokens or derived from them; no external fonts, scripts
+ * or runtime network assets are required.
  */
 
 /*
- * openi2pd documentation palette for the Read the Docs MkDocs theme.
- * Numeric values mirror assets/branding/colors.md; that file is canonical.
+ * Canonical light tokens. Numeric values mirror assets/branding/colors.md;
+ * that file (with colors/palette.json, colors/palette.css and
+ * design-tokens.json) is canonical. Keep both the light and dark token sets
+ * complete so components do not fall back to a literal.
  */
 :root {
+  color-scheme: light dark;
+
+  /* Core logo palette */
   --oi-teal: #00B2B4;
   --oi-blue: #078DE4;
   --oi-navy: #162737;
+  --oi-white: #FFFFFF;
+
+  /* Semantic roles — light */
   --oi-primary: #007C7A;
+  --oi-on-primary: #FFFFFF;
   --oi-primary-container: #C8F5F2;
+  --oi-on-primary-container: #003735;
   --oi-secondary: #0067B1;
-  --oi-surface: #FFFFFF;
+  --oi-on-secondary: #FFFFFF;
+  --oi-secondary-container: #D3E9FF;
+  --oi-on-secondary-container: #002F4F;
+  --oi-tertiary: #162737;
+  --oi-on-tertiary: #FFFFFF;
+  --oi-tertiary-container: #DCE7EF;
+  --oi-on-tertiary-container: #162737;
   --oi-background: #F7FAFC;
+  --oi-surface: #FFFFFF;
+  --oi-on-background: #162737;
   --oi-on-surface: #162737;
+  --oi-surface-variant: #DCE7EF;
   --oi-on-surface-variant: #3F5263;
   --oi-outline: #5C6E7E;
+  --oi-outline-variant: #DCE7EF;
+  --oi-selected: #D6F4F1;
+  --oi-focus: #0067B1;
+  --oi-disabled: #A7B5C0;
   --oi-error: #B3261E;
+  --oi-on-error: #FFFFFF;
+  --oi-error-container: #FFDAD6;
+  --oi-on-error-container: #410002;
   --oi-warning: #8A5A00;
   --oi-success: #1E6B45;
+  --oi-surface-container: #DCE7EF;
+  --oi-surface-container-lowest: #FFFFFF;
+  --oi-surface-container-low: #FFFFFF;
+  --oi-surface-container-high: #DCE7EF;
+  --oi-surface-container-highest: #DCE7EF;
+
+  /* Derived documentation roles */
+  --oi-on-dark: var(--oi-white);
+  --oi-nav-surface: var(--oi-navy);
+  --oi-input-surface: color-mix(in srgb, var(--oi-white) 10%, transparent);
+  --oi-plate-surface: var(--oi-white);
+  --oi-plate-text: var(--oi-navy);
+  --oi-focus-ring: 2px solid var(--oi-focus);
+  --oi-nav-focus-ring: 2px solid var(--oi-on-dark);
 }
 
 body,
@@ -38,19 +79,46 @@ body,
 
 .wy-nav-top,
 .wy-side-nav-search {
-  background-color: var(--oi-navy);
-  color: #FFFFFF;
+  background-color: var(--oi-nav-surface);
+  color: var(--oi-on-dark);
 }
 
 .wy-nav-top a,
 .wy-side-nav-search a,
+.wy-side-nav-search .version,
 .wy-side-nav-search input[type="text"] {
-  color: #FFFFFF;
+  color: var(--oi-on-dark);
+}
+
+.wy-side-nav-search img {
+  max-width: 100%;
+  height: auto;
 }
 
 .wy-side-nav-search input[type="text"] {
-  background: rgba(255, 255, 255, 0.10);
-  border-color: var(--oi-outline);
+  background: var(--oi-input-surface);
+  border-color: var(--oi-on-dark);
+  color: var(--oi-on-dark);
+}
+
+.wy-side-nav-search input[type="text"]::placeholder {
+  color: var(--oi-on-dark);
+  opacity: 1;
+}
+
+.wy-nav-side,
+.wy-menu-vertical {
+  background-color: var(--oi-nav-surface);
+}
+
+.wy-menu-vertical a {
+  color: var(--oi-on-dark);
+}
+
+.wy-menu-vertical a:hover,
+.wy-menu-vertical a:focus-visible {
+  background-color: var(--oi-primary);
+  color: var(--oi-on-primary);
 }
 
 .rst-content a {
@@ -62,20 +130,56 @@ body,
   color: var(--oi-primary);
 }
 
-.rst-content a:focus-visible,
-.wy-menu-vertical a:focus-visible {
-  outline: 2px solid var(--oi-secondary);
+.rst-content a:focus-visible {
+  outline: var(--oi-focus-ring);
+  outline-offset: 2px;
+}
+
+.wy-menu-vertical a:focus-visible,
+.wy-side-nav-search input[type="text"]:focus-visible {
+  outline: var(--oi-nav-focus-ring);
   outline-offset: 2px;
 }
 
 .rst-content h1,
 .rst-content h2,
-.rst-content h3 {
-  color: var(--oi-navy);
+.rst-content h3,
+.rst-content h4,
+.rst-content h5,
+.rst-content h6 {
+  color: var(--oi-on-surface);
 }
 
-.rst-content code {
+.rst-content code,
+.rst-content tt {
   background: var(--oi-primary-container);
+  color: var(--oi-on-primary-container);
+}
+
+.rst-content pre {
+  background: var(--oi-surface-container-high);
+  color: var(--oi-on-surface);
+  border-color: var(--oi-outline-variant);
+}
+
+.rst-content table,
+.rst-content table.docutils {
+  border-color: var(--oi-outline-variant);
+}
+
+.rst-content table.docutils thead th {
+  background: var(--oi-surface-container-high);
+  color: var(--oi-on-surface);
+}
+
+.rst-content hr {
+  border-color: var(--oi-outline-variant);
+}
+
+.rst-content .admonition,
+.rst-content details {
+  background: var(--oi-surface);
+  border-color: var(--oi-outline-variant);
   color: var(--oi-on-surface);
 }
 
@@ -85,35 +189,130 @@ body,
 }
 
 .rst-content .admonition.error,
-.rst-content details.error {
+.rst-content details.error,
+.rst-content .admonition.danger,
+.rst-content details.danger {
   border-color: var(--oi-error);
 }
 
+.rst-content .admonition.note,
+.rst-content details.note,
+.rst-content .admonition.tip,
+.rst-content details.tip {
+  border-color: var(--oi-secondary);
+}
+
+.rst-content .admonition-title {
+  color: var(--oi-on-surface);
+}
+
+.rst-content .wy-table-responsive table td,
+.rst-content table td,
+.rst-content table th {
+  border-color: var(--oi-outline-variant);
+}
+
+.rst-content .footnote,
+.rst-content .footnotes {
+  border-color: var(--oi-outline-variant);
+  color: var(--oi-on-surface-variant);
+}
+
+/* A light contrast plate for dark-wordmark lockups on arbitrary surfaces. */
+.rst-content img.brand-lockup,
+.rst-content .brand-lockup {
+  display: block;
+  box-sizing: border-box;
+  max-width: min(100%, 32rem);
+  height: auto;
+  padding: 0.75rem 1rem;
+  background: var(--oi-plate-surface);
+  color: var(--oi-plate-text);
+  border: 1px solid var(--oi-outline-variant);
+  border-radius: 8px;
+}
+
+.rst-content ::selection {
+  background: var(--oi-primary-container);
+  color: var(--oi-on-primary-container);
+}
+
+/*
+ * Dark tokens. Complete overrides for semantic roles; the core logo palette
+ * keeps its canonical values because the logo marks are authored for both
+ * light and dark backgrounds using the dedicated light/dark assets.
+ */
 @media (prefers-color-scheme: dark) {
   :root {
     --oi-primary: #59D8D4;
+    --oi-on-primary: #003735;
     --oi-primary-container: #00504E;
+    --oi-on-primary-container: #C8F5F2;
     --oi-secondary: #7CC7FF;
+    --oi-on-secondary: #002F4F;
+    --oi-secondary-container: #004A73;
+    --oi-on-secondary-container: #D3E9FF;
+    --oi-tertiary: #B7C7D6;
+    --oi-on-tertiary: #1B2B3A;
+    --oi-tertiary-container: #273746;
+    --oi-on-tertiary-container: #DCE7EF;
     --oi-background: #0B141C;
     --oi-surface: #101C26;
+    --oi-on-background: #E4EDF4;
     --oi-on-surface: #E4EDF4;
+    --oi-surface-variant: #273746;
     --oi-on-surface-variant: #C3D1DC;
     --oi-outline: #91A2B1;
+    --oi-outline-variant: #273746;
+    --oi-selected: #123B3A;
+    --oi-focus: #7CC7FF;
+    --oi-disabled: #4A5A69;
     --oi-error: #FFB4AB;
+    --oi-on-error: #690005;
+    --oi-error-container: #93000A;
+    --oi-on-error-container: #FFDAD6;
     --oi-warning: #FFD48A;
     --oi-success: #7ADFA0;
+    --oi-surface-container: #273746;
+    --oi-surface-container-lowest: #0B141C;
+    --oi-surface-container-low: #101C26;
+    --oi-surface-container-high: #273746;
+    --oi-surface-container-highest: #273746;
   }
+
   body,
   .rst-content {
     color: var(--oi-on-surface);
     background: var(--oi-background);
   }
+
   .rst-content h1,
   .rst-content h2,
-  .rst-content h3 {
+  .rst-content h3,
+  .rst-content h4,
+  .rst-content h5,
+  .rst-content h6 {
     color: var(--oi-on-surface);
   }
-  .rst-content code {
+
+  .rst-content code,
+  .rst-content tt {
     background: var(--oi-primary-container);
+    color: var(--oi-on-primary-container);
+  }
+
+  .rst-content a {
+    color: var(--oi-secondary);
+  }
+
+  .rst-content a:hover,
+  .rst-content a:focus-visible {
+    color: var(--oi-primary);
+  }
+
+  .rst-content .brand-lockup,
+  .rst-content img.brand-lockup {
+    background: var(--oi-plate-surface);
+    color: var(--oi-plate-text);
   }
 }

@@ -51,13 +51,30 @@ Do not convert “source exists” into “validated”.
 
 ## Branding review
 
-- `assets/branding/colors.md` is the color source; use semantic tokens.
-- Official mark comes from `assets/branding/symbol.svg` and approved masters.
-- Do not modify `assets/branding/logo-original.png`.
-- SVG is vector geometry; no embedded raster/font tracing.
-- Android adaptive/themed icon, TUI palette, docs and packaging use the same
-  identity.
-- No old i2pd/PurpleI2P artwork or personal endorsement links.
+- `assets/branding/colors.md` is the numeric color source; `colors/palette.json`,
+  `colors/palette.css` and `design-tokens.json` are machine-readable exports;
+  use semantic tokens and `docs/design/DESIGN-SYSTEM.md` role mapping.
+- Canonical assets live under `assets/branding/` with a byte-identical
+  `docs/assets/branding/` mirror; sync via
+  `tools/scripts/sync-branding-assets.sh` in authorized environments only.
+- Official marks include the retained root masters and expanded
+  wordmark/vertical/horizontal/symbol light-dark-monochrome/high-contrast/
+  small/distribution variants; guideline copies in
+  `assets/branding/guidelines/` and `docs/assets/branding/guidelines/` stay
+  byte-identical to `docs/design/`.
+- Do not modify `assets/branding/logo-original.png` (C2PA/generative-origin
+  metadata, pinned SHA-256, no exclusive human-authorship claim).
+- SVG is vector geometry; no embedded raster, text, font, script or remote
+  reference and no automatic pixel tracing.
+- Android adaptive/monochrome/themed icons, TUI semantic text roles, docs
+  light-on-dark sidebar logo/contrast plate and packaging/Windows icons use the
+  same identity; no external fonts/icon fonts/tracking.
+- No old i2pd/PurpleI2P artwork, stale purple web-console screenshots or
+  personal endorsement links; inherited upstream tutorial media is recorded in
+  `docs/REBRANDING.md` and must not be presented as current openi2pd UI.
+- Social preview source is 1280×640; no local raster generation, and manual
+  upload/validation remains pending. Static validators do not prove visual
+  quality or device/store rendering.
 
 ## Tracking update
 

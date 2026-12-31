@@ -29,9 +29,30 @@ depend on the [terminal](terminal-compatibility.md).
 
 On Unix, ncursesw can use direct color, 256, 16 or 8 colors or
 monochrome. The console chooses according to the terminal description
-and available color pairs. Windows assumes a 256-color palette once
-virtual terminal output is available. If a host displays indistinct
-colors, try `:theme mono` and check the [text cues](accessibility.md#text-cues).
+and available color pairs. Windows uses 256 colors once virtual terminal
+output is available, and 24-bit color only when the host advertises
+`COLORTERM=truecolor` or `24bit`, or Windows Terminal exposes
+`WT_SESSION`. If a host displays indistinct colors, try `:theme mono` and
+check the [text cues](accessibility.md#text-cues).
+
+## Semantic colors
+
+Views request semantic roles rather than raw colors. Normal text,
+selected rows and tabs, keyboard focus, warnings, errors, torrent
+direction and log levels have separate roles derived from the
+[brand palette](../../branding/colors.md). Focus uses the canonical
+`focus` and `on-secondary` tokens; it is distinct from the selected row
+and selected tab. Status aliases such as `verified`, `encrypted`,
+`information` and `warning` share their base palette entries.
+
+In monochrome and contrast modes, text labels, bold, underline and
+reverse-video cues carry the same distinctions. The full role table and
+fallback order are in the [TUI IPC reference](../../tui-ipc.md#theme-and-terminal-capabilities).
+The [design system](../../design/DESIGN-SYSTEM.md#tui-themes-and-terminal-capabilities)
+and [brand guidelines](../../design/BRAND-GUIDELINES.md#terminal-and-tui-rules)
+record the terminal identity rules: the lowercase `openi2pd` text token is the
+identity, optional marks under `assets/branding/terminal/` are plain text with
+ASCII fallbacks, and no bitmap logo or external icon font is used.
 
 ## Fit the available space
 

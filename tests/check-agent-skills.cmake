@@ -63,13 +63,17 @@ endif()
 set(expected_skills
   openi2pd-agent-coordination
   openi2pd-android
+  openi2pd-android-material-expressive
+  openi2pd-branding
   openi2pd-build
   openi2pd-ci
   openi2pd-cpp23
   openi2pd-cryptography
+  openi2pd-design-system
   openi2pd-documentation
   openi2pd-i18n
   openi2pd-i2p-interop
+  openi2pd-iconography
   openi2pd-linux-windows
   openi2pd-memory-security
   openi2pd-openbsd
@@ -77,6 +81,7 @@ set(expected_skills
   openi2pd-portability
   openi2pd-privsep
   openi2pd-release
+  openi2pd-terminal-design
   openi2pd-tooling
   openi2pd-torrent
   openi2pd-tui
@@ -329,7 +334,10 @@ foreach(required_policy IN ITEMS
     "`.codex`, `.opencode`, `.claude`"
     "Treat every compile or link error, warning (including warnings in"
     "Never consider a correction finished merely because the"
-    "search the repository for semantically")
+    "search the repository for semantically"
+    "Keep canonical brand assets under `assets/branding/` and the documentation mirror under `docs/assets/branding/` synchronized"
+    "Never add external icon fonts, tracking pixels or runtime downloads for brand assets."
+    "ReactOS and FreeDOS remain experimental with ASCII-only constraints and no validated brand adaptation.")
   string(FIND "${agents_text}" "${required_policy}" policy_position)
   if(policy_position EQUAL -1)
     message(FATAL_ERROR "AGENTS security policy drift: ${required_policy}")

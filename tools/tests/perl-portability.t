@@ -169,7 +169,8 @@ my @scripts = (
 my @discovered = map { repo_relative($_) }
   grep { -f $_ } (
     glob( File::Spec->catfile( $root, 'build', '*.pl' ) ),
-    glob( File::Spec->catfile( $root, 'tools', 'scripts', '*' ) ),
+    glob( File::Spec->catfile( $root, 'tools', 'scripts', '*.pl' ) ),
+    File::Spec->catfile( $root, 'tools', 'scripts', 'i2pdctl' ),
     glob( File::Spec->catfile( $root, 'tools', 'tests',   '*.t' ) ),
     glob( File::Spec->catfile( $root, 'tools', 'tests', 'fixtures', '*.pl' ) ),
     glob( File::Spec->catfile( $root, 'tests',   'interop', '*.pl' ) ),

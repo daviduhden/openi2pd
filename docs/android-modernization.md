@@ -145,6 +145,15 @@ order, scales minimum widths with text size, matches row heights and
 expands a partial row. Resizing must preserve the current tool and
 form state. Check fold postures, split screen and large text on devices.
 
+Programmatic screens use `UiFactory` support/section/empty/loading and
+error components plus theme-aware danger buttons based on the error
+roles. Technical protocol tokens stay in `translatable="false"` resources
+where they are not user prose. The Address book export controls map to the
+existing `HOSTS-EXPORT` wire command through `HostsExportFilter`; the raw
+protocol grammar is no longer typed into the form. Torrent page and filter
+inputs use inline field errors and bounded validation through
+`TorrentInputPolicy`.
+
 Logs and Settings give the list an initial height of 240 dp during
 scroll measurement. The list grows when space permits. A short window
 can scroll the search field and controls above the list, including
@@ -158,11 +167,21 @@ animators and the app's motion preference. The status card shows
 text throughout startup and shutdown. Its indeterminate indicator
 appears only during published transitions when motion is enabled.
 
-The symbol comes from `assets/branding/symbol.svg`. The adaptive
-launcher uses a foreground layer and an opaque background. API 33 adds
-the monochrome layer. The splash uses platform attributes on API 31
-and later. Notification and tile icons use the monochrome symbol.
-Keep these distinct from wallpaper-dependent surfaces.
+The symbol comes from `assets/branding/symbol.svg` and the canonical
+application/icon families under `assets/branding/icons/` (including
+`icons/app/openi2pd-*.svg`, `icons/scalable/*.svg` and
+`icons/monochrome/*.svg`). The adaptive launcher uses a foreground layer and
+an opaque canonical background plate; API 33 adds the monochrome layer. The
+splash uses platform attributes on API 31 and later. Notification and Quick
+Settings tile icons use the monochrome symbol. Shortcuts use distinct
+scalable/monochrome icons and translated labels, and the toolbar/About
+surfaces use a light/dark-aware lockup or symbol. Keep these distinct from
+wallpaper-dependent surfaces. Follow the
+[brand guidelines](design/BRAND-GUIDELINES.md#android-material-3-expressive-rules),
+[design-system role mapping](design/DESIGN-SYSTEM.md#role-mapping-to-android-material-3-expressive)
+and [iconography](design/ICONOGRAPHY.md#platform-mapping); no runtime icon
+font, downloaded asset, or hardcoded non-palette color is permitted. Store
+metadata and screenshots follow the branding and screenshot hygiene rules.
 
 ## Traffic and accessibility
 
@@ -217,6 +236,18 @@ Their `UiFactory.review` listeners check window visibility when the
 main queue delivers each action, including after a replacement.
 Closing a hosts review releases its unused ticket. An accepted export
 passes the ticket to the outstanding document picker.
+
+Settings restart admission is separated into `SettingsRestart`: the view
+token, resumed/not-state-saved state, view availability and router state
+must allow the prompt. An editor that is still closing defers the prompt
+instead of stacking a dialog, and switches and list choices use the same
+path as text preferences. Logs, Address book and Runtime administration
+hold view-owned capture claims through `UiAppearance.acquirePrivate` and
+release them from `onDestroyView`; overlapping screens keep the window
+protected until the last claim leaves. On Android 17 and later Settings
+reports local-network permission status and offers re-request or system
+app-settings recovery without changing the manifest permission or service
+rules.
 
 Technical fields request a suitable keyboard and preserve pasted
 characters for validation. Their input limit leaves space for one

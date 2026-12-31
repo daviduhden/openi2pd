@@ -40,7 +40,43 @@ reference was not available; check the configure summary before interpreting
 an empty result. Compile-free checks such as `build-system-static`,
 `services-static`, `language-modernization-static` and `interop-static` verify
 source contracts and fixtures without building the corresponding target
-behavior.
+behavior. Branding, navigation and agent-knowledge checks are also
+compile-free: `validate-branding.pl`, `check-doc-links.pl`,
+`check-doc-nav.pl` and `agent-skills-static` inspect files, links, palette
+literals and skill structure only.
+
+## Branding, design and documentation checks
+
+The branding validator is a static, read-only check. Its exact coverage is
+defined by `tools/scripts/validate-branding.pl`; it verifies the expanded asset
+inventory and recursive docs mirror equality, SVG vector/security constraints
+and canonical fills, documented byte-identical aliases, pinned PNG/ICO
+dimensions and the supplied `logo-original.png` digest, palette/design-token
+JSON and CSS exports/literals, canonical palette literals in platform files and
+the localized desktop/Windows launcher strings. It does not render assets,
+inspect raster pixels or prove Android, TUI, desktop, MkDocs, store or
+social-preview rendering. The
+[asset inventory](branding/assets.md#static-validation) and
+[brand guidelines](design/BRAND-GUIDELINES.md) record the source and pending
+visual checks.
+
+Documentation checks include:
+
+```sh
+perl tools/scripts/check-doc-links.pl docs
+perl tools/scripts/check-doc-nav.pl
+perl tools/scripts/validate-branding.pl
+```
+
+These commands are for authorized human/manual CI runs; repository agents
+under the static-only policy inspect files and prepare tests without running
+them locally. Markdown links, anchors, `docs/mkdocs.yml` navigation, the
+light-on-dark sidebar logo, the `docs/assets/branding/` mirror (including
+`guidelines/`) and the `docs/design/` pages must be reviewed together when
+design content changes. Visual/device validation still needs manual checks
+for docs light/dark themes, Android adaptive/monochrome icons and themes,
+TUI monochrome/contrast/8/16/256/truecolor modes, Windows shortcuts/installer
+icons, packaging desktop icons and the social-preview upload.
 
 ## Sanitizers
 

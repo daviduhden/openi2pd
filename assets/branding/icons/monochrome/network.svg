@@ -1,0 +1,19 @@
+<!--
+See the LICENSE file at the top of the project tree for copyright
+and license details.
+
+openi2pd: network monochrome icon.
+
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" role="img" aria-labelledby="title"><title id="title">network</title>
+<metadata>
+Copyright (c) 2026, David Uhden Collado
+SPDX-License-Identifier: BSD-3-Clause
+</metadata>
+<g fill="none" stroke="#162737" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+<path d="M10.5 7.2L6.5 16.8M13.5 7.2l4 9.6M7.5 19h9"/>
+<circle cx="12" cy="5" r="2.5" fill="#162737" stroke="none"/>
+<circle cx="5" cy="19" r="2.5" fill="#162737" stroke="none"/>
+<circle cx="19" cy="19" r="2.5" fill="#162737" stroke="none"/>
+</g>
+</svg>

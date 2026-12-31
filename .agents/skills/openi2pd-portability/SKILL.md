@@ -63,6 +63,9 @@ compiler `-fsyntax-only`, in every delegation.
   — component status vocabulary and current claims.
 - [`../../../docs/architecture/platform-capabilities.md`](../../../docs/architecture/platform-capabilities.md)
   — ownership and fail-closed rules.
+- [`../../../docs/design/BRAND-GUIDELINES.md#experimental-reactos-and-freedos-constraints`](../../../docs/design/BRAND-GUIDELINES.md#experimental-reactos-and-freedos-constraints)
+  and [`../../../docs/experimental/freedos-remote-client.md`](../../../docs/experimental/freedos-remote-client.md)
+  — ASCII-only experimental identity constraints.
 
 ## Reconnaissance
 
@@ -114,6 +117,14 @@ Ask for:
   language standard only with a documented exception and no core reduction.
 
 ## Known issues and decisions
+
+- Experimental visual identity (2026-12-31, static): ReactOS and FreeDOS have
+  no release artwork, installer icons, theme mockups or validated visual
+  adaptation. Any future FreeDOS remote front end is plain-text ASCII only
+  (lowercase `openi2pd`, optional `assets/branding/terminal/compact-ascii.txt`)
+  with 80×25 monochrome fallback and no Unicode/ANSI/truecolor/bitmap/mouse
+  requirement; keep stored gateway UTF-8 separate from ASCII display. Do not
+  present experimental identity as supported or validated.
 
 - Windows optional OpenPGP must use `std::condition_variable_any` for a
   stop-token `wait_for`; `std::condition_variable` lacks that overload.

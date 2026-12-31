@@ -22,9 +22,13 @@ reference these values rather than introducing independent brand hex codes.
 | `openi2pd-navy` | `#162737` | Primary text, dark surfaces |
 | `openi2pd-white` | `#FFFFFF` | Node highlights, contrast |
 
-The values above were sampled from the supplied logo. The teal and blue are
-graphic accents: they do **not** meet 4.5:1 contrast on white for normal text.
-Use the derived semantic tokens below for text and controls.
+The four canonical core values above are normalized six-digit uppercase sRGB
+tokens derived from the supplied reference artwork and locked into the SVG
+masters. They are not per-pixel extractions performed at validation time; the
+reference `logo-original.png` is retained unchanged (SHA-256
+`9e8dc2d7a8e330112f28011ebfe993871a01e9cd8be70c8cb85cb29c0d76112f`). The teal
+and blue are graphic accents: they do **not** meet 4.5:1 contrast on white for
+normal text. Use the derived semantic tokens below for text and controls.
 
 ## Semantic tokens — light theme
 
@@ -68,6 +72,30 @@ Use the derived semantic tokens below for text and controls.
 | `warning` | `#8A5A00` | Warnings |
 | `success` | `#1E6B45` | Success/connected state |
 
+## Semantic aliases — light theme
+
+These names expose the functional roles used by palette.json, palette.css,
+design-tokens.json and the iconography metadata. They reuse existing canonical
+values and introduce no new hex codes.
+
+| Token | Value | Use |
+|---|---|---|
+| `accent` | `#007C7A` | Functional accent alias of primary |
+| `text` | `#162737` | Primary text alias of on-surface |
+| `text-muted` | `#3F5263` | Secondary text alias of on-surface-variant |
+| `surface-container` | `#DCE7EF` | Mid container alias of surface-variant |
+| `selection` | `#D6F4F1` | Selected state alias of selected |
+| `information` | `#0067B1` | Informational status alias of secondary |
+| `upload` | `#0067B1` | Upload status/series alias of chart-upload |
+| `download` | `#007C7A` | Download status/series alias of chart-download |
+| `connecting` | `#8A5A00` | Connecting/in-progress state alias of warning |
+| `connected` | `#1E6B45` | Connected state alias of success |
+| `disconnected` | `#5C6E7E` | Disconnected/inactive state alias of outline |
+| `degraded` | `#8A5A00` | Degraded/caution state alias of warning |
+| `verified` | `#1E6B45` | Verified status alias of success |
+| `encrypted` | `#007C7A` | Encrypted/secure status alias of primary |
+| `unverified` | `#B3261E` | Unverified/error status alias of error |
+
 ## Semantic tokens — dark theme
 
 | Token | Value | Use |
@@ -110,6 +138,26 @@ Use the derived semantic tokens below for text and controls.
 | `warning` | `#FFD48A` | Warnings |
 | `success` | `#7ADFA0` | Success/connected state |
 
+## Semantic aliases — dark theme
+
+| Token | Value | Use |
+|---|---|---|
+| `accent` | `#59D8D4` | Functional accent alias of primary |
+| `text` | `#E4EDF4` | Primary text alias of on-surface |
+| `text-muted` | `#C3D1DC` | Secondary text alias of on-surface-variant |
+| `surface-container` | `#273746` | Mid container alias of surface-variant |
+| `selection` | `#123B3A` | Selected state alias of selected |
+| `information` | `#7CC7FF` | Informational status alias of secondary |
+| `upload` | `#7CC7FF` | Upload status/series alias of chart-upload |
+| `download` | `#59D8D4` | Download status/series alias of chart-download |
+| `connecting` | `#FFD48A` | Connecting/in-progress state alias of warning |
+| `connected` | `#7ADFA0` | Connected state alias of success |
+| `disconnected` | `#91A2B1` | Disconnected/inactive state alias of outline |
+| `degraded` | `#FFD48A` | Degraded/caution state alias of warning |
+| `verified` | `#7ADFA0` | Verified status alias of success |
+| `encrypted` | `#59D8D4` | Encrypted/secure status alias of primary |
+| `unverified` | `#FFB4AB` | Unverified/error status alias of error |
+
 ## Contrast checks
 
 The following pairs were calculated with the WCAG relative-luminance formula:
@@ -140,6 +188,44 @@ The following pairs were calculated with the WCAG relative-luminance formula:
 Do not use `openi2pd-teal` or `openi2pd-blue` as normal-size text on a light
 surface. For small teal/blue text, use the corresponding semantic token.
 
+## Non-text contrast and accessibility
+
+WCAG non-text contrast guidance applies to user-interface components,
+boundaries, icons, charts and focus indicators: these should meet at least
+3:1 against their adjacent colours. Normal-size text needs 4.5:1, and large
+or bold text needs at least 3:1. The 2 px focus outline should use `focus`
+with the documented offset and must remain visible in both themes. Do not
+encode a state with colour alone: pair it with an icon, label or shape.
+Inactive `disabled` content is exempt from the 4.5:1 text requirement but
+must still be clearly distinguishable as inactive.
+
+The contrast table records representative pairs calculated with the WCAG
+relative-luminance formula; it is not an exhaustive matrix. Recompute the
+ratio whenever a foreground/background pair is added or changed, and check
+translucency, charts and platform tints separately.
+
+## Palette provenance and machine-readable sources
+
+The core palette was normalized from the supplied reference artwork into
+six-digit uppercase sRGB hex values, then used to reconstruct the SVG masters
+as cubic Bézier paths. The original supplied PNG is preserved unchanged,
+including its embedded provenance/C2PA and generative-origin metadata, and
+the reconstructed SVGs neither embed it nor any font. The light and dark
+semantic roles and the alias tables above were derived for accessible
+contrast and reuse existing values; aliases add no new hex codes.
+
+`assets/branding/colors/palette.json` and
+`assets/branding/colors/palette.css` mirror the core palette and semantic
+roles in machine-readable and custom-property form.
+`assets/branding/design-tokens.json` adds typography, spacing, dimensions,
+shapes, borders, elevation, motion, interaction states, iconography metadata
+and platform mappings. `tools/scripts/validate-branding.pl` checks their
+presence, required roles/groups and canonical hex membership; this Markdown
+file remains canonical for exact token-to-value mapping.
+The original reference digest is pinned in the validator. Derived binary PNG
+and ICO files are checked for existence and fixed dimensions; only the supplied
+original has a pinned digest, and none are checked for per-pixel colour equality.
+
 ## Platform mappings
 
 The numeric palette above is the only source of brand values. Platform files
@@ -152,14 +238,20 @@ implement the semantic roles and must not introduce independent hex codes:
 | Android launcher/vector marks | `android/app/src/main/res/drawable/ic_logo*.xml`, `ic_launcher_*.xml` |
 | ncurses TUI | `tui/Theme.h` |
 | Documentation CSS | `docs/stylesheets/brand.css` |
-| Documentation header/favicon | `docs/img/logo.png`, `docs/img/favicon.ico` |
+| Documentation active sidebar logo and retained header/favicon | MkDocs sidebar: `assets/branding/logo-horizontal-light.svg`; retained `docs/img/logo.png` (512×512 derived header raster), `docs/img/favicon.ico` |
 | Windows executable/installer icon | `Win32/openi2pd.ico` |
-| Desktop/packaging icons | `contrib/artwork/open-i2pd-icon.svg`, `contrib/artwork/openi2pd-256.png` |
+| Desktop/packaging icons | `assets/branding/symbol.svg` (installed as `openi2pd.svg`), `contrib/artwork/openi2pd-256.png`; `contrib/artwork/open-i2pd-icon.svg` is a legacy byte-identical alias only |
+| Application icon family | `assets/branding/icons/app/openi2pd-{router,tui,cli,torrents,mail,irc}.svg` |
+| Semantic UI icon set | `assets/branding/icons/scalable/*.svg`, `assets/branding/icons/monochrome/*.svg` |
+| Machine-readable palette/design tokens | `assets/branding/colors/palette.json`, `assets/branding/colors/palette.css`, `assets/branding/design-tokens.json` |
+| GitHub artwork sources | `assets/branding/github/social-preview.svg`, `assets/branding/github/banner.svg` |
 | HTTP proxy information page | `libi2pd_client/HTTPProxy.cpp` |
 
 `tools/scripts/validate-branding.pl` checks the palette declarations and
-brand-vector fills in those source files against this document and rejects
-values that are not listed above. Binary icons are checked for existence and
-pinned dimensions, not for per-pixel colours. The terminal theme approximates
-these values for 8-, 16- and 256-colour terminals and provides a monochrome
-fallback.
+brand-vector fills/strokes in those source files against this document and
+rejects values that are not listed above. Binary icons are checked for
+existence and pinned dimensions, not for per-pixel colours. The terminal
+theme approximates these values for 8-, 16- and 256-colour terminals and
+provides a monochrome fallback. The MkDocs mirror at
+`docs/assets/branding/` must be byte-identical to `assets/branding/`, and
+`tools/scripts/sync-branding-assets.sh` reproduces that mirror.

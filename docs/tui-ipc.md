@@ -936,16 +936,27 @@ from the editable cards.
 
 ## Theme and terminal capabilities
 
-`tui/Theme.h` is the only place that calls `start_color()`,
-`use_default_colors()`, `init_pair()` or `init_extended_pair()`.  Views ask for
-a semantic role and never name a raw `COLOR_*` constant.  The header is
-header-only, so the explicit CMake target source list does not change.  The
-text identity is the lowercase word `openi2pd`; the bitmap/vector mark is not
-rendered in a terminal.
+`tui/Theme.h` resolves semantic roles and allocates colour pairs through the
+abstract `terminal::` wrappers.  Views ask for a semantic role and never name a
+raw `COLOR_*` constant.  `tui/Terminal.h` defines the platform-neutral colour
+constants; only `tui/TerminalUnix.cpp` calls ncursesw `start_color()`,
+`use_default_colors()`, `init_pair()` or `init_extended_pair()`, while
+`tui/TerminalWin32.cpp` owns the equivalent virtual-terminal output.
+`tui/Theme.h` is header-only, so the explicit CMake target source list does not
+change.  The text identity is the lowercase word `openi2pd`; the bitmap/vector
+mark is not rendered in a terminal.
 
-The palette source is `assets/branding/colors.md`.  The TUI uses its semantic
-tokens rather than the sampled logo accents, because the sampled teal/blue do
-not meet normal-text contrast on a light surface.
+The palette source is `assets/branding/colors.md`; machine-readable exports
+live in `assets/branding/colors/palette.json`,
+`assets/branding/colors/palette.css` and
+`assets/branding/design-tokens.json`. The TUI uses the semantic tokens rather
+than the sampled logo accents, because the sampled teal/blue do not meet
+normal-text contrast on a light surface. The mapping is documented in the
+[design system](design/DESIGN-SYSTEM.md#tui-themes-and-terminal-capabilities)
+and [brand guidelines](design/BRAND-GUIDELINES.md#terminal-and-tui-rules).
+Optional text marks in `assets/branding/terminal/` have ASCII and Unicode
+variants; the TUI identity remains the lowercase `openi2pd` token with no
+bitmap logo or external font requirement.
 
 | Role | Foreground | Background | Emphasis |
 |---|---|---|---|
@@ -954,6 +965,8 @@ not meet normal-text contrast on a light surface.
 | `StatusBar` | `on-surface-variant` | `surface-variant` | — |
 | `SelectedRow` | `on-primary-container` | `selected` | bold |
 | `SelectedTab` | `on-primary-container` | `primary-container` | bold |
+| `Focus` | `on-secondary` | `focus` | bold |
+| `Selection` | `on-primary-container` | `selected` | bold |
 | `PanelBorder` | `outline` | terminal default | — |
 | `Primary` | `primary` | terminal default | bold |
 | `Secondary` | `secondary` | terminal default | bold |
@@ -971,6 +984,17 @@ not meet normal-text contrast on a light surface.
 | `LogError` | `error` | terminal default | bold |
 | `LogCritical` | `background` (dark) / `on-primary` (light) | `error` | bold |
 
+`Focus` and `Selection` are explicit roles; `Focus` uses the canonical
+`focus` and `on-secondary` tokens rather than silently reusing the selected
+row or tab.  Status aliases share their base entries: `Background=LogInfo`,
+`Surface=StatusBar`, `Elevated=HeaderBar`, `Border=PanelBorder`,
+`Accent=Primary`, `Text=LogInfo`, `SecondaryText=Muted`,
+`Information=Secondary`, `Upload=TorrentUpload`, `Download=TorrentDownload`,
+`Connecting=Warning`, `Connected=Success`, `Disconnected=Error`,
+`Degraded=Warning`, `Synchronizing=Primary`, `NormalMode=Secondary`,
+`InsertMode=Success`, `VisualMode=SelectedTab`, `CommandMode=Warning`,
+`Verified=Success`, `Encrypted=Primary` and `Unverified=Warning`.
+
 `PanelBorder` is reserved for framed views; the current views do not draw
 panel frames.  Light and dark token sets are selected with a `COLORFGBG`
 heuristic (falling back to dark when it is absent or unparsable).  A light
@@ -984,7 +1008,7 @@ remain distinguishable.
 
 | Capability | Detection | Rendering |
 |---|---|---|
-| Direct colour / truecolor | extended colour functions are available and `COLORS >= 0x1000000` | RGB-packed colour indices through `init_extended_pair()`; 8-colour ANSI if pair setup fails |
+| Direct colour / truecolor | Unix: extended colour functions and `COLORS >= 0x1000000`. Windows: `COLORTERM=truecolor`/`24bit` or `WT_SESSION` with VT output | RGB pairs through `init_extended_pair()`; falls back to 256 colours and then ANSI if pair setup is unavailable |
 | 256 colours | `COLORS >= 256` | nearest xterm 6×6×6 cube or grey-ramp entry |
 | 16 colours | `COLORS >= 16` | ANSI 0–15, bright variants where useful |
 | 8 colours | `COLORS >= 8` | ANSI 0–7 |
@@ -1014,10 +1038,10 @@ Additional safety rules:
   that cannot obtain a pair falls back to its monochrome attributes, so a
   restricted terminal loses colour but not legibility.
 - If direct-colour pair initialisation fails, the theme falls back to the
-  8-colour ANSI strategy and then monochrome.  RGB-packed indices are not
-  valid 256-colour palette entries.  A build without
-  `NCURSES_EXT_COLORS`/`NCURSES_EXT_FUNCS` also uses 8-colour ANSI on a
-  direct-colour terminfo.
+  256-colour, 16-colour, 8-colour and then monochrome strategies.  RGB-packed
+  indices are not valid 256-colour palette entries.  A build without
+  `NCURSES_EXT_COLORS`/`NCURSES_EXT_FUNCS`, or a Windows console without a
+  truecolor hint, never selects direct colour.
 - `init_extended_color()` is not used to redefine palette slots.  Redefining
   slots would mutate the user's terminal palette; truecolor output uses
   ncurses direct-colour indices instead.  This keeps the no-raw-ANSI rule and
@@ -1034,9 +1058,12 @@ Static checks (can be run without a terminal):
 
 - `git diff --check`.
 - Search `tui/` for `\033`, `\x1b`, `printf`-style colour strings, ad-hoc
-  `init_pair()` calls and raw `COLOR_*` uses outside `tui/Theme.h`.
-- Confirm `tui/Theme.h` includes `<ncurses.h>` itself and only uses guarded
-  extended-colour calls.
+  `init_pair()` calls and raw `COLOR_*` uses outside `tui/Terminal.h`,
+  `tui/TerminalUnix.cpp`, `tui/TerminalWin32.cpp` and `tui/Theme.h`.
+- Confirm `tui/Theme.h` includes `Terminal.h` rather than `<ncurses.h>` and
+  that only `tui/TerminalUnix.cpp` makes guarded ncursesw colour calls.
+- Check `tests/test-tui-terminal.cpp` for the `Focus`/`Selection` role matrix,
+  grapheme-cluster width/truncation and bracketed-paste capability cases.
 - Compile `i2pd-tui` against ncursesw on Linux and OpenBSD (not run in this
   static edit).
 

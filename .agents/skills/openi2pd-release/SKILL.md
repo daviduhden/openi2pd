@@ -76,6 +76,10 @@ and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md) s
   artifact retention and triage rules.
 - [`references/release-checklist.md`](references/release-checklist.md) —
   version, validation, artifact, checksum and publication checklist.
+- [`../../../docs/design/SOCIAL-PREVIEW.md`](../../../docs/design/SOCIAL-PREVIEW.md)
+  and [`../../../docs/design/BRAND-GUIDELINES.md`](../../../docs/design/BRAND-GUIDELINES.md)
+  — social preview, README banner, store/screenshot and brand provenance
+  rules for releases.
 
 ## Reconnaissance
 
@@ -166,6 +170,19 @@ skill without abandoning pending tasks.
   rendered prose. Update the published release body from the same file.
 
 ## Known issues and decisions
+
+- Release visual hygiene (2026-12-31, static): release/readme/social/store
+  presentation uses canonical assets under `assets/branding/` and the
+  byte-identical docs mirror, with no external tracking pixels, counters,
+  external fonts/icon fonts, badge bloat or unverified claims. GitHub social
+  preview source is `assets/branding/github/social-preview.svg` (1280×640);
+  rasterization and manual upload require authorized maintainer tooling and
+  explicit authorization, never local static generation. Keep Fastlane title
+  `openi2pd` and sanitized current openi2pd screenshots/metadata (no old
+  purple i2pd web-console imagery or private data); editorial/store/platform
+  visual acceptance remains pending until actually performed. Preserve the
+  untouched supplied `logo-original.png` provenance/C2PA disclosure and
+  canonical palette/lockup checks in manual CI.
 
 Use sign_release=false for preliminary Android checks. The production
 unsigned artifact requires sign_release=true. Dispatch the full signing

@@ -56,6 +56,15 @@ and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md) s
 - [`../../../docs/REBRANDING.md`](../../../docs/REBRANDING.md) and
   [`../../../docs/branding/assets.md`](../../../docs/branding/assets.md) —
   identity and asset sources.
+- [`../../../docs/design/BRAND-GUIDELINES.md`](../../../docs/design/BRAND-GUIDELINES.md),
+  [`DESIGN-SYSTEM.md`](../../../docs/design/DESIGN-SYSTEM.md),
+  [`ICONOGRAPHY.md`](../../../docs/design/ICONOGRAPHY.md) and
+  [`SOCIAL-PREVIEW.md`](../../../docs/design/SOCIAL-PREVIEW.md) — brand,
+  design-system, iconography and social-preview guidance owned with
+  [`openi2pd-branding`](../openi2pd-branding/SKILL.md),
+  [`openi2pd-design-system`](../openi2pd-design-system/SKILL.md),
+  [`openi2pd-iconography`](../openi2pd-iconography/SKILL.md) and
+  [`openi2pd-android-material-expressive`](../openi2pd-android-material-expressive/SKILL.md).
 - [`../../../docs/testing.md`](../../../docs/testing.md) — `perl-doc-links`,
   `docs-nav-static`, `android-locale-policy` and branding static checks.
 - [`references/docs-tracking.md`](references/docs-tracking.md) — writing,
@@ -151,6 +160,27 @@ validated platforms even when a source gate or experimental option exists.
 See `openi2pd-portability`.
 
 ## Known issues and decisions
+
+- Brand/docs/assets (2026-12-31, static): the canonical identity tree
+  `assets/branding/` has a byte-identical `docs/assets/branding/` mirror; use
+  `tools/scripts/sync-branding-assets.sh` only in authorized environments and
+  never edit the mirror or the untouched supplied `logo-original.png`
+  (C2PA/generative-origin metadata, pinned SHA-256). `assets/branding/colors.md`
+  remains the numeric palette source, with `colors/palette.json`,
+  `colors/palette.css` and `design-tokens.json` exports. The design pages live
+  in `docs/design/` and mirrored `guidelines/`; the MkDocs sidebar uses the
+  light-on-dark logo while `docs/stylesheets/brand.css` uses canonical
+  `--oi-*` tokens and a contrast plate. Keep MkDocs navigation, markdown
+  links, screenshot hygiene (no private data or stale purple i2pd web-console
+  imagery; inherited upstream tutorial media is recorded in `REBRANDING.md`),
+  social-preview manual upload guidance, store metadata and release/package
+  documentation coherent. `validate-branding.pl` is static and does not render
+  art or prove device/docs/store acceptance; its coverage is whatever the
+  script source currently implements. The three guideline files under
+  `docs/design/`, `assets/branding/guidelines/` and
+  `docs/assets/branding/guidelines/` must stay byte-identical; docs-nav/checker
+  allowlist ownership for the new mirror Markdown remains with the
+  coordinator/validator owner.
 
 In the canonical mdoc pages, place FILES when present before EXIT STATUS,
 then EXAMPLES. Windows HTML Help stops on mandoc warnings before archive
