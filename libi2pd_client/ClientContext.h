@@ -34,6 +34,7 @@
 #include <string>
 #include <string_view>
 #include <stdexcept>
+#include <type_traits>
 #include <boost/asio.hpp>
 #include <boost/property_tree/ptree_fwd.hpp>
 #include "Destination.h"
@@ -278,6 +279,38 @@ namespace client
 			}
 			if (previous->IsRunning ()) return TunnelChange::RecoveryFailed;
 		}
+		std::shared_ptr<ClientDestination> previousDestination;
+		bool releasedPreviousDestination = false;
+		if constexpr (std::is_base_of_v<I2PService, Service>)
+		{
+			// A persistent identity is shared by the old and candidate
+			// listeners. Release the old listener's reference before starting
+			// the candidate so delayOpen can suspend an exclusive destination.
+			if (previous)
+			{
+				previousDestination = previous->GetLocalDestination ();
+				if (previousDestination && previousDestination == candidate.GetLocalDestination ())
+				{
+					previous->SetLocalDestination (nullptr);
+					releasedPreviousDestination = true;
+				}
+			}
+		}
+		const auto restorePreviousDestination = [&]
+		{
+			if constexpr (std::is_base_of_v<I2PService, Service>)
+			{
+				if (!releasedPreviousDestination || !previous) return;
+				try
+				{
+					previous->SetLocalDestination (previousDestination);
+					releasedPreviousDestination = false;
+				}
+				catch (...)
+				{
+				}
+			}
+		};
 		try
 		{
 			if (enable)
@@ -292,13 +325,19 @@ namespace client
 			try
 			{
 				candidate.Stop ();
-				if (candidate.IsRunning ()) return TunnelChange::RecoveryFailed;
+				if (candidate.IsRunning ())
+				{
+					restorePreviousDestination ();
+					return TunnelChange::RecoveryFailed;
+				}
 			}
 			catch (...)
 			{
+				restorePreviousDestination ();
 				return TunnelChange::RecoveryFailed;
 			}
 		}
+		restorePreviousDestination ();
 		if (!restore) return TunnelChange::Failed;
 		try
 		{

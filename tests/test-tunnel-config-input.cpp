@@ -10,6 +10,7 @@
 #include <fstream>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -116,6 +117,249 @@ namespace
 		if (!text.empty ()) out.write (text.data (), static_cast<std::streamsize> (text.size ()));
 		out.close ();
 		assert (out);
+	}
+
+	std::optional<std::string_view> Field (const boost::property_tree::ptree & section, std::string_view key)
+	{
+		for (const auto & entry : section)
+			if (std::string_view (entry.first) == key && entry.second.empty ())
+				return std::string_view (entry.second.data ());
+		return std::nullopt;
+	}
+
+	std::string_view RequiredField (const boost::property_tree::ptree & section, std::string_view key)
+	{
+		const auto value = Field (section, key);
+		assert (value);
+		return *value;
+	}
+
+	void TestJavaImportCompatibility ()
+	{
+		i2p::SecureBytes source;
+		boost::property_tree::ptree sections;
+		auto parse = [&] (std::string_view text)
+		{
+			source.assign (text);
+			assert (ParseTunnelSections (source, TunnelParseMode::Reload, sections, 16));
+		};
+
+		parse ("[client]\ntype=client\ninterface=127.0.0.2\nlistenPort=17001\n"
+			   "targetDestination=example.i2p\nsharedClient=true\n"
+			   "option.i2cp.delayOpen=true\n"
+			   "option.i2cp.destination.sigType=EdDSA_SHA512_Ed25519\n"
+			   "option.i2cp.leaseSetEncType=6,4\n"
+			   "option.i2cp.reduceIdleTime=60000\noption.i2cp.closeIdleTime=120000\n"
+			   "option.i2cp.newDestOnResume=true\noption.inbound.length=2\n"
+			   "option.outbound.length=3\noption.i2p.streaming.maxWindowSize=16\n"
+			   "option.crypto.tagsToSend=20\noption.i2cp.leaseSetOption.0=_http._tcp=80,service=web\n");
+		auto & client = sections.get_child ("client");
+		assert (RequiredField (client, "address") == "127.0.0.2");
+		assert (RequiredField (client, "port") == "17001");
+		assert (RequiredField (client, "destination") == "example.i2p");
+		assert (RequiredField (client, "keys") == "shareddest");
+		assert (RequiredField (client, "i2cp.delayOpen") == "true" && ReadTunnelDelayOpen (client));
+		assert (RequiredField (client, "signaturetype") == "7");
+		assert (RequiredField (client, "i2cp.leaseSetEncType") == "6,4");
+		assert (RequiredField (client, "i2cp.reduceIdleTime") == "60000");
+		assert (RequiredField (client, "i2cp.closeIdleTime") == "120000");
+		assert (RequiredField (client, "i2cp.newDestOnResume") == "true");
+		assert (RequiredField (client, "inbound.length") == "2");
+		assert (RequiredField (client, "outbound.length") == "3");
+		assert (RequiredField (client, "i2p.streaming.maxWindowSize") == "16");
+		assert (RequiredField (client, "crypto.tagsToSend") == "20");
+		assert (RequiredField (client, "i2cp.leaseSetOption.0") == "_http._tcp=80,service=web");
+		for (const auto * alias : { "interface", "listenPort", "targetDestination", "sharedClient",
+				 "option.i2cp.delayOpen", "option.i2cp.destination.sigType", "option.inbound.length" })
+			assert (!Field (client, alias));
+
+		// A persistent Java client key wins over sharedClient=true; DCC
+		// opt-in is consumed because the native filter always refuses it.
+		parse ("[irc]\ntype=ircclient\ninterface=127.0.0.1\nlistenPort=17002\n"
+			   "targetDestination=chat.example.i2p\nprivKeyFile=client.dat\n"
+			   "sharedClient=true\noption.persistentClientKey=true\n"
+			   "option.i2ptunnel.ircclient.enableDCC=true\n");
+		auto & irc = sections.get_child ("irc");
+		assert (RequiredField (irc, "keys") == "client.dat");
+		assert (!Field (irc, "sharedClient") && !Field (irc, "privKeyFile"));
+		assert (!Field (irc, "i2ptunnel.ircclient.enableDCC")
+			&& !Field (irc, "option.i2ptunnel.ircclient.enableDCC"));
+
+		// Java client key file is ignored unless persistentClientKey is
+		// true; the default remains a transient native identity.
+		parse ("[ephemeral]\ntype=client\nlistenPort=17003\ntargetDestination=example.i2p\n"
+			   "privKeyFile=ignored.dat\nsharedClient=false\noption.persistentClientKey=false\n");
+		auto & ephemeral = sections.get_child ("ephemeral");
+		assert (!Field (ephemeral, "keys") && !Field (ephemeral, "privKeyFile") && !Field (ephemeral, "sharedClient"));
+
+		// Streamr client fields follow the same listener/destination
+		// aliases but native Streamr requires transient keys.
+		parse ("[streamr]\ntype=streamrclient\ntargetHost=127.0.0.1\nlistenPort=12030\n"
+			   "targetDestination=stream.example.i2p\nprivKeyFile=ignored.dat\n"
+			   "sharedClient=true\noption.persistentClientKey=true\n");
+		auto & streamr = sections.get_child ("streamr");
+		assert (RequiredField (streamr, "address") == "127.0.0.1");
+		assert (RequiredField (streamr, "port") == "12030");
+		assert (RequiredField (streamr, "destination") == "stream.example.i2p");
+		assert (!Field (streamr, "keys") && !Field (streamr, "privKeyFile") && !Field (streamr, "sharedClient"));
+
+		// Java useSSL maps to listener TLS for clients and backend TLS
+		// for servers; unsupported proxy listener TLS fails closed.
+		parse ("[tls-client]\ntype=client\nlistenPort=17004\ntargetDestination=example.i2p\n"
+			   "option.useSSL=true\n");
+		auto & tlsClient = sections.get_child ("tls-client");
+		assert (RequiredField (tlsClient, "listentls") == "true" && !Field (tlsClient, "useSSL"));
+		parse ("[tls-irc]\ntype=ircclient\nlistenPort=17005\ntargetDestination=example.i2p\n"
+			   "useSSL=false\n");
+		auto & tlsIrc = sections.get_child ("tls-irc");
+		assert (RequiredField (tlsIrc, "listentls") == "false" && !Field (tlsIrc, "useSSL"));
+		parse ("[tls-proxy-off]\ntype=httpclient\nlistenPort=17006\noption.useSSL=false\n");
+		auto & tlsProxyOff = sections.get_child ("tls-proxy-off");
+		assert (!Field (tlsProxyOff, "useSSL") && !Field (tlsProxyOff, "listentls")
+			&& !Field (tlsProxyOff, "ssl"));
+		parse ("[tls-web-false]\ntype=httpserver\ntargetHost=127.0.0.1\ntargetPort=80\n"
+			   "option.useSSL=false\n");
+		assert (RequiredField (sections.get_child ("tls-web-false"), "ssl") == "false");
+
+		parse ("[case-delay]\ntype=client\nlistenPort=17007\ntargetDestination=example.i2p\n"
+			   "option.I2CP.DelayOpen=TRUE\n");
+		auto & caseDelay = sections.get_child ("case-delay");
+		assert (RequiredField (caseDelay, "i2cp.delayOpen") == "TRUE" && ReadTunnelDelayOpen (caseDelay));
+		assert (!Field (caseDelay, "option.I2CP.DelayOpen"));
+
+		// Java server fields and HTTP options.
+		parse ("[web]\ntype=httpserver\ntargetHost=127.0.0.1\ntargetPort=8080\n"
+			   "spoofedHost=site.example\nprivKeyFile=site.dat\n"
+			   "option.useSSL=true\noption.enableUniqueLocal=false\n"
+			   "option.i2cp.accessList=peer.b32.i2p\n"
+			   "option.postCheckTime=300\noption.postBanTime=1200\noption.postTotalBanTime=600\n"
+			   "option.maxPosts=3\noption.maxTotalPosts=5\n"
+			   "option.rejectInproxy=true\noption.rejectReferer=false\n"
+			   "option.rejectUserAgents=true\noption.userAgentRejectList=BadBot\n"
+			   "option.keepalive.i2p=false\noption.i2pheaders=false\n"
+			   "option.i2ptunnel.gzip=false\n"
+			   "option.targetForPort.443=127.0.0.1:8443\n"
+			   "option.spoofedHost.443=secure.example\n");
+		auto & web = sections.get_child ("web");
+		assert (RequiredField (web, "host") == "127.0.0.1");
+		assert (RequiredField (web, "port") == "8080");
+		assert (RequiredField (web, "hostoverride") == "site.example");
+		assert (RequiredField (web, "keys") == "site.dat");
+		assert (RequiredField (web, "ssl") == "true");
+		assert (RequiredField (web, "enableuniquelocal") == "false");
+		assert (RequiredField (web, "i2cp.accessList") == "peer.b32.i2p");
+		assert (RequiredField (web, "postCheckTime") == "300" && RequiredField (web, "postBanTime") == "1200"
+			&& RequiredField (web, "postTotalBanTime") == "600");
+		assert (RequiredField (web, "maxPosts") == "3" && RequiredField (web, "maxTotalPosts") == "5");
+		assert (RequiredField (web, "rejectInproxy") == "true" && RequiredField (web, "rejectReferer") == "false");
+		assert (RequiredField (web, "rejectUserAgents") == "true"
+			&& RequiredField (web, "userAgentRejectList") == "BadBot");
+		assert (RequiredField (web, "keepalive.i2p") == "false" && RequiredField (web, "i2pheaders") == "false");
+		assert (RequiredField (web, "httpgzip") == "false");
+		assert (RequiredField (web, "targetForPort.443") == "127.0.0.1:8443");
+		assert (RequiredField (web, "spoofedHost.443") == "secure.example");
+		for (const auto * alias : { "targetHost", "targetPort", "spoofedHost", "privKeyFile", "option.useSSL",
+				 "option.maxPosts", "option.keepalive.i2p", "option.i2ptunnel.gzip", "option.targetForPort.443",
+				 "option.spoofedHost.443" })
+			assert (!Field (web, alias));
+
+		// Java HTTP proxy/proxy auth and Java SOCKS mappings.
+		parse ("[proxy]\ntype=httpclient\ninterface=127.0.0.1\nlistenPort=4445\n"
+			   "proxyList=squid.i2p\nsharedClient=false\n"
+			   "option.i2ptunnel.httpclient.sendUserAgent=true\n"
+			   "option.i2ptunnel.httpclient.disableAddressHelper=true\n"
+			   "option.i2ptunnel.gzip=true\n"
+			   "option.proxyAuth=digest\noption.proxyUsername=user\noption.proxyPassword=pass\n"
+			   "option.proxy.auth.user.sha256=hash\n");
+		auto & proxy = sections.get_child ("proxy");
+		assert (RequiredField (proxy, "address") == "127.0.0.1");
+		assert (RequiredField (proxy, "port") == "4445");
+		assert (RequiredField (proxy, "outproxy") == "squid.i2p");
+		assert (RequiredField (proxy, "senduseragent") == "true");
+		assert (RequiredField (proxy, "addresshelper") == "false");
+		assert (RequiredField (proxy, "httpgzip") == "true");
+		assert (RequiredField (proxy, "auth.enabled") == "true");
+		assert (RequiredField (proxy, "auth.type") == "digest");
+		assert (RequiredField (proxy, "auth.username") == "user");
+		assert (RequiredField (proxy, "auth.password") == "pass");
+		assert (RequiredField (proxy, "auth.realm") == "I2P HTTP Proxy");
+		assert (Field (proxy, "option.proxy.auth.user.sha256") == "hash");
+
+		parse ("[socks]\ntype=sockstunnel\ninterface=127.0.0.1\nlistenPort=14447\n"
+			   "proxyList=proxy.i2p\noption.outproxyType=socks\n"
+			   "option.proxyAuth=true\noption.proxyUsername=u\noption.proxyPassword=p\n"
+			   "option.ipmapping.192.0.2.1=alias.example.i2p\noption.i2cp.dontPublishLeaseSet=true\n");
+		auto & socks = sections.get_child ("socks");
+		assert (RequiredField (socks, "address") == "127.0.0.1");
+		assert (RequiredField (socks, "port") == "14447");
+		assert (Field (socks, "proxyList") == "proxy.i2p" && !Field (socks, "outproxy"));
+		assert (RequiredField (socks, "outproxytype") == "socks5");
+		assert (RequiredField (socks, "auth.enabled") == "true");
+		assert (RequiredField (socks, "auth.username") == "u");
+		assert (RequiredField (socks, "auth.password") == "p");
+		assert (RequiredField (socks, "ipmapping.192.0.2.1") == "alias.example.i2p");
+		assert (RequiredField (socks, "i2cp.dontPublishLeaseSet") == "true");
+
+		// Java bidir fields map to the paired proxy port and backend.
+		parse ("[bidir]\ntype=httpbidirserver\ninterface=0.0.0.0\nlistenPort=4450\n"
+			   "targetHost=127.0.0.1\ntargetPort=8080\nspoofedHost=site.example\nprivKeyFile=shared.dat\n");
+		auto & bidir = sections.get_child ("bidir");
+		assert (RequiredField (bidir, "host") == "127.0.0.1" && RequiredField (bidir, "port") == "8080");
+		assert (RequiredField (bidir, "proxyport") == "4450");
+		assert (RequiredField (bidir, "hostoverride") == "site.example");
+		assert (!Field (bidir, "address") && Field (bidir, "interface") == "0.0.0.0");
+
+		// Disabled Java proxy authentication drops stale credentials; an
+		// enabled Digest config without plaintext credentials keeps
+		// auth.enabled=true with no auth.password so the native proxy
+		// rejects every request instead of falling back to an open one.
+		parse ("[disabled-auth]\ntype=httpproxy\nlistenPort=4446\nproxyAuth=false\n"
+			   "proxyUsername=stale\nproxyPassword=stale\n");
+		auto & disabled = sections.get_child ("disabled-auth");
+		assert (RequiredField (disabled, "auth.enabled") == "false");
+		assert (!Field (disabled, "auth.username") && !Field (disabled, "auth.password"));
+		parse ("[hash-only]\ntype=httpproxy\nlistenPort=4447\n"
+			   "option.proxyAuth=digest\noption.proxy.auth.user.sha256=hash\n");
+		auto & hashOnly = sections.get_child ("hash-only");
+		assert (RequiredField (hashOnly, "auth.enabled") == "true");
+		assert (RequiredField (hashOnly, "auth.type") == "digest");
+		assert (RequiredField (hashOnly, "auth.realm") == "I2P HTTP Proxy");
+		assert (!Field (hashOnly, "auth.username") && !Field (hashOnly, "auth.password"));
+
+		// Equal canonical aliases collapse; conflicting aliases or
+		// malformed mapped values fail the parse without echoing values.
+		parse ("[equal]\ntype=client\ninterface=127.0.0.1\naddress=127.0.0.1\n"
+			   "listenPort=12345\nport=12345\noption.i2p.streaming.maxWindowSize=16\n"
+			   "i2p.streaming.maxWindowSize=16\n");
+		auto & equal = sections.get_child ("equal");
+		assert (RequiredField (equal, "address") == "127.0.0.1" && RequiredField (equal, "port") == "12345");
+		assert (!Field (equal, "interface") && !Field (equal, "listenPort"));
+		for (const auto text : { "[x]\ntype=client\ninterface=127.0.0.1\naddress=127.0.0.2\n",
+				 "[x]\ntype=client\noption.i2cp.delayOpen=true\ni2cp.delayOpen=false\n",
+				 "[x]\ntype=client\noption.i2cp.delayOpen=true\noption.I2CP.DelayOpen=false\n",
+				 "[x]\ntype=client\noption.i2cp.delayOpen=maybe\n",
+				 "[x]\ntype=client\ni2cp.delayOpen=maybe\n",
+				 "[x]\ntype=server\ni2cp.delayOpen=maybe\n",
+				 "[x]\ntype=client\noption.i2cp.destination.sigType=Unknown\n",
+				 "[x]\ntype=httpclient\noption.useSSL=true\n",
+				 "[x]\ntype=connectclient\nuseSSL=true\n",
+				 "[x]\ntype=sockstunnel\noption.useSSL=true\n",
+				 "[x]\ntype=client\noption.useSSL=maybe\n",
+				 "[x]\ntype=httpserver\nuseSSL=maybe\n",
+				 "[x]\ntype=httpproxy\nproxyAuth=true\noption.proxyAuth=false\n" })
+		{
+			source.assign (text);
+			bool refused = false;
+			try
+			{
+				(void)ParseTunnelSections (source, TunnelParseMode::Reload, sections, 16);
+			}
+			catch (const std::invalid_argument &)
+			{
+				refused = true;
+			}
+			assert (refused);
+		}
 	}
 
 	void TestSelection ()
@@ -425,5 +669,6 @@ int main ()
 	TestTunnelKeyInput ();
 	TestTorrentIdentity ();
 	TestDisabledTorrent ();
+	TestJavaImportCompatibility ();
 	return 0;
 }

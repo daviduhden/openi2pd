@@ -50,6 +50,14 @@ struct StreamingRegistrationTestAccess
 };
 } // namespace i2p::stream
 
+namespace i2p::client
+{
+struct I2PServiceReadinessTestAccess
+{
+	static bool HasIdleWait (const I2PService & service) { return static_cast<bool> (service.m_IdleWait); }
+};
+} // namespace i2p::client
+
 namespace
 {
 // Counts the virtual Terminate dispatch and never allocates a socket.
@@ -824,6 +832,91 @@ int main ()
 		assert (defaultDestination->GetRejectionAction () == i2p::stream::StreamAdmission::eReset);
 		winner->Stop ();
 		assert (!defaultDestination->IsAcceptorSet ());
+	}
+
+	// delayOpen suspends only an exclusive private client destination's
+	// pool before the listener starts, resumes on the first local
+	// connection, and restores demand on stop. Idle policies must not arm
+	// a wait while suspended; shared destinations stay active and bind
+	// failures roll back the suspension.
+	{
+		using Access = i2p::client::I2PServiceReadinessTestAccess;
+		struct NoReuseClient final : i2p::client::I2PClientTunnel
+		{
+			using I2PClientTunnel::I2PClientTunnel;
+			bool ReuseAddress () const override { return false; }
+		};
+		Fixture local;
+		auto tunnel = std::make_shared<i2p::client::I2PClientTunnel> (
+			"delay", "example.i2p", "127.0.0.1", 0, local.destination, 80);
+		tunnel->SetDelayOpen (true);
+		assert (tunnel->DelayOpen () && !tunnel->IsDelayOpenPending ());
+		tunnel->SetKeepAliveInterval (60);
+		tunnel->SetReduceIdleTime (30000);
+		tunnel->SetCloseIdleTime (60000);
+		tunnel->Start ();
+		assert (tunnel->IsRunning () && tunnel->IsDelayOpenPending ());
+		auto pool = local.destination->GetTunnelPool ();
+		assert (pool && pool->GetDemand () == i2p::tunnel::PoolDemand::Suspended);
+		assert (!Access::HasIdleWait (*tunnel));
+		bool refused = false;
+		try
+		{
+			tunnel->SetDelayOpen (false);
+		}
+		catch (const std::invalid_argument &)
+		{
+			refused = true;
+		}
+		assert (refused && tunnel->DelayOpen ());
+		tunnel->ActivateForLocalConnection ();
+		assert (!tunnel->IsDelayOpenPending ());
+		assert (pool->GetDemand () == i2p::tunnel::PoolDemand::Active);
+		tunnel->UpdateLastActivityTime ();
+		assert (Access::HasIdleWait (*tunnel));
+		tunnel->ActivateForLocalConnection (); // idempotent
+		tunnel->Stop ();
+		tunnel->Start ();
+		assert (tunnel->IsDelayOpenPending ());
+		assert (pool->GetDemand () == i2p::tunnel::PoolDemand::Suspended);
+		assert (!Access::HasIdleWait (*tunnel));
+		tunnel->Stop ();
+		assert (!tunnel->IsDelayOpenPending ());
+		assert (pool->GetDemand () == i2p::tunnel::PoolDemand::Active);
+		assert (!Access::HasIdleWait (*tunnel));
+
+		// A shared destination cannot be suspended safely.
+		auto holder = std::make_shared<i2p::client::I2PService> (local.destination);
+		auto sharedTunnel = std::make_shared<i2p::client::I2PClientTunnel> (
+			"delay-shared", "example.i2p", "127.0.0.1", 0, local.destination, 80);
+		sharedTunnel->SetDelayOpen (true);
+		sharedTunnel->Start ();
+		assert (sharedTunnel->IsRunning () && !sharedTunnel->IsDelayOpenPending ());
+		assert (pool->GetDemand () == i2p::tunnel::PoolDemand::Active);
+		sharedTunnel->Stop ();
+		holder.reset ();
+
+		// A bind failure rolls back the pending suspension.
+		Fixture failureFixture;
+		boost::asio::ip::tcp::acceptor blocker (failureFixture.service,
+			boost::asio::ip::tcp::endpoint (boost::asio::ip::address_v4::loopback (), 0), false);
+		const auto blockedPort = blocker.local_endpoint ().port ();
+		auto failing = std::make_shared<NoReuseClient> (
+			"delay-bind", "example.i2p", "127.0.0.1", blockedPort, failureFixture.destination, 80);
+		failing->SetDelayOpen (true);
+		bool bindRefused = false;
+		try
+		{
+			failing->Start ();
+		}
+		catch (const boost::system::system_error &)
+		{
+			bindRefused = true;
+		}
+		assert (bindRefused && !failing->IsRunning () && !failing->IsDelayOpenPending ());
+		auto failurePool = failureFixture.destination->GetTunnelPool ();
+		assert (failurePool && failurePool->GetDemand () == i2p::tunnel::PoolDemand::Active);
+		blocker.close ();
 	}
 
 	return 0;

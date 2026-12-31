@@ -552,6 +552,19 @@ namespace client
 		/// Set only before publishing the listener.
 		void EnableIRCFilter () { m_FilterIRC = true; }
 		bool FiltersIRC () const { return m_FilterIRC; }
+		/// Java `i2cp.delayOpen` semantics for an exclusive private
+		/// client destination: bind the local listener immediately, but
+		/// keep tunnel-pool demand suspended and do not arm keep-alive
+		/// pings until the first local connection is about to open an
+		/// I2P stream. Shared or public destinations stay active.
+		void SetDelayOpen (bool delayOpen);
+		bool DelayOpen () const { return m_DelayOpen.load (std::memory_order_relaxed); }
+		bool IsDelayOpenPending () const { return m_DelayOpenPending.load (std::memory_order_relaxed); }
+		/// Release a pending delayOpen suspension for the first local
+		/// connection. No-op unless Start() suspended an exclusive
+		/// destination. Called by the listener handler and regression
+		/// tests before opening an I2P stream.
+		void ActivateForLocalConnection ();
 
 		void Start () override;
 		void Stop () override;
@@ -573,6 +586,8 @@ namespace client
 		std::string m_Name;
 		i2p::util::AtomicSharedPtr<TunnelListenerTLS> m_ListenerTLS;
 		bool m_FilterIRC = false;
+		std::atomic<bool> m_DelayOpen { false };
+		std::atomic<bool> m_DelayOpenPending { false };
 		std::vector<std::string> m_Destinations;
 		std::vector<std::shared_ptr<const Address>> m_Addresses; // resolved lazily, same order
 		size_t m_NextAddress;

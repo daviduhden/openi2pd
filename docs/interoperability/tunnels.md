@@ -24,6 +24,29 @@ Prepared mixed-router scenarios are listed in
 [test-matrix.md](test-matrix.md). See also
 [compatibility/interoperability.md](../compatibility/interoperability.md).
 
+## Java 2.14.1 configuration import
+
+The tunnel parser normalizes Java `TunnelController`/`TunnelConfig` fields
+and `option.*` spellings to native keys before validation:
+`interface`/`listenPort`/`targetHost`/`targetPort`/`targetDestination`/
+`spoofedHost`/`privKeyFile`/`sharedClient`/`proxyList`, proxy
+`outproxyType`/`proxyAuth`/`proxyUsername`/`proxyPassword`, Java
+`option.i2cp.destination.sigType` to `signaturetype`, generic
+`option.i2cp.*`/`i2p.*`/`inbound.*`/`outbound.*`/`crypto.*`/`latency.*`
+(including `leaseSetOption.*` and `leaseSetClient.*`), exact Java post/HTTP/
+keepalive options, per-port `targetForPort.*`/`spoofedHost.*`, SOCKS
+`ipmapping.*`, and `useSSL` to listener `listentls` or backend `ssl`.
+`option.i2cp.delayOpen`/`i2cp.delayOpen` is accepted only for TCP/IRC client
+destinations (deferred pool demand and keepalive/idle lifecycle for an
+exclusive private destination); proxy, UDP and Streamr types reject
+`delayOpen=true`. Enabling `useSSL` on proxy or other types without listener
+TLS also fails closed. DCC opt-in is consumed while native IRC filters still
+refuse DCC/XDCC. Equal aliases collapse; conflicting aliases or direct
+duplicates and malformed mapped values reject the parse without echoing
+values, and residual unmapped options stay inert. Prepared static coverage:
+`test-tunnel-config-input`, `test-i2ptunnel-targets`, `test-i2ptunnel-stop`;
+mixed native/Java configuration migration remains pending validation.
+
 ## Destination peer policy
 
 Java 2.14.1 [TunnelPeerSelector.selectExplicit](https://github.com/i2p/i2p.i2p/blob/i2p-2.14.1/router/java/src/net/i2p/router/tunnel/pool/TunnelPeerSelector.java)

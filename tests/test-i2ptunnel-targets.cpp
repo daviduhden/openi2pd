@@ -42,6 +42,7 @@
 #include "SOCKS.h"
 #include "Identity.h"
 #include "PersistentStorage.h"
+#include "TemporaryDirectory.h"
 #include "io-context-drain.h"
 
 namespace i2p::stream
@@ -1042,6 +1043,197 @@ int main ()
 		i2p::config::m_Options.erase ("tunnelsdir");
 		assert (std::filesystem::remove (path));
 		assert (std::filesystem::remove (root));
+	}
+
+	// --- Java tunnel field/option import reaches instantiated services
+	// -----------------------------------------------------------------
+	{
+		const auto root = std::filesystem::temp_directory_path ()
+			/ ("openi2pd-java-import-" + std::to_string (i2p::crypto::RandomUInt32 ()));
+		assert (std::filesystem::create_directory (root));
+		const auto path = root / "tunnels.conf";
+		auto set = [] (const char * name, const std::string & value)
+		{ i2p::config::m_Options.insert_or_assign (name, boost::program_options::variable_value (value, false)); };
+		set ("tunconf", path.string ());
+		set ("tunnelsdir", (root / "unused").string ());
+		assert (std::ofstream (path)
+			<< "[java-irc]\ntype=ircclient\nname=java-irc\ninterface=127.0.0.1\n"
+			   "listenPort=12020\ntargetDestination=chat.example.i2p\nkeys=transient\n"
+			   "sharedClient=false\nenable=false\n"
+			   "option.i2ptunnel.ircclient.enableDCC=true\noption.i2cp.delayOpen=true\n"
+			   "[java-web]\ntype=httpserver\nname=java-web\ntargetHost=127.0.0.1\n"
+			   "targetPort=12021\nspoofedHost=java.example\nkeys=transient\nenable=false\n"
+			   "option.i2ptunnel.gzip=true\noption.maxPosts=3\noption.maxTotalPosts=5\n"
+			   "option.postCheckTime=60\noption.rejectInproxy=true\noption.rejectReferer=true\n"
+			   "option.rejectUserAgents=true\noption.userAgentRejectList=JavaBot\n"
+			   "option.keepalive.i2p=false\noption.targetForPort.443=127.0.0.1:8443\n"
+			   "option.spoofedHost.443=secure.example\n"
+			   "[java-proxy]\ntype=httpclient\nname=java-proxy\ninterface=127.0.0.1\n"
+			   "listenPort=12022\nkeys=transient\nsharedClient=false\nenable=false\n"
+			   "proxyList=http://outproxy.i2p:8080/\noption.proxyAuth=true\n"
+			   "option.proxyUsername=java-user\noption.proxyPassword=java-pass\n"
+			   "option.i2ptunnel.httpclient.sendUserAgent=true\n"
+			   "option.i2ptunnel.httpclient.disableAddressHelper=true\n"
+			   "option.i2ptunnel.gzip=true\n"
+			   "[java-proxy-open]\ntype=httpclient\nname=java-proxy-open\ninterface=127.0.0.1\n"
+			   "listenPort=12024\nkeys=transient\nsharedClient=false\nenable=false\n"
+			   "option.i2ptunnel.gzip=true\n"
+			   "[java-socks]\ntype=sockstunnel\nname=java-socks\ninterface=127.0.0.1\n"
+			   "listenPort=12023\nkeys=transient\nenable=false\noption.outproxyType=socks\n"
+			   "option.proxyAuth=true\noption.proxyUsername=socks-user\n"
+			   "option.proxyPassword=socks-pass\n"
+			   "option.ipmapping.198.51.100.7=mapped.example.i2p\n");
+		{
+			i2p::client::ClientContext client;
+			const auto ticket = client.PreviewTunnelReload ();
+			assert (ticket > 0);
+			const auto report = client.GetTunnelReloadReport ();
+			for (const auto * name : { "java-irc", "java-web", "java-proxy", "java-proxy-open", "java-socks" })
+				assert (report.entries.at (name) == i2p::client::TunnelChange::Add);
+			assert (client.ReloadConfig (ticket));
+			auto services = client.GetClientTunnelsSnapshot ();
+			assert (services.size () == 4);
+			std::shared_ptr<i2p::client::I2PClientTunnel> irc;
+			std::shared_ptr<i2p::proxy::HTTPProxy> proxy;
+			std::shared_ptr<i2p::proxy::HTTPProxy> openProxy;
+			std::shared_ptr<i2p::proxy::SOCKSProxy> socks;
+			for (const auto & item : services)
+			{
+				if (auto candidate = std::dynamic_pointer_cast<i2p::client::I2PClientTunnel> (item.second))
+					irc = candidate;
+				else if (auto candidate = std::dynamic_pointer_cast<i2p::proxy::HTTPProxy> (item.second))
+				{
+					if (candidate->GetName () == std::string ("java-proxy")) proxy = candidate;
+					else if (candidate->GetName () == std::string ("java-proxy-open")) openProxy = candidate;
+				}
+				else if (auto candidate = std::dynamic_pointer_cast<i2p::proxy::SOCKSProxy> (item.second))
+					socks = candidate;
+			}
+			assert (irc && irc->FiltersIRC ());
+			assert (irc->DelayOpen ());
+			assert (irc->GetDestinations ().size () == 1 && irc->GetDestinations ().front () == "chat.example.i2p");
+			assert (proxy && proxy->GetAuthScheme () == i2p::proxy::ProxyAuthScheme::Basic);
+			assert (proxy->GetBasicAuth ().HasUsableCredentials ());
+			assert (proxy->GetBasicAuth ().username == "java-user");
+			assert (proxy->GetBasicAuth ().password == "java-pass");
+			// Authenticated HTTP proxies intentionally expose no compression
+			// counters and reject SetHTTPCompression(true).
+			assert (proxy->HTTPCompression () == nullptr);
+			assert (openProxy && openProxy->GetAuthScheme () == i2p::proxy::ProxyAuthScheme::None);
+			const auto proxyCompression = openProxy->HTTPCompression ();
+			assert (proxyCompression && proxyCompression->enabled.load ());
+			assert (socks && socks->GetAuth ().IsEnabled ());
+			assert (socks->GetAuth ().username == "socks-user");
+			assert (socks->GetAuth ().password == "socks-pass");
+			assert (socks->GetIpMappings ().Lookup ("198.51.100.7") == "mapped.example.i2p");
+
+			auto servers = client.GetServerTunnelsSnapshot ();
+			assert (servers.size () == 1);
+			std::shared_ptr<i2p::client::I2PServerTunnelHTTP> web;
+			for (const auto & item : servers)
+				web = std::dynamic_pointer_cast<i2p::client::I2PServerTunnelHTTP> (item.second);
+			assert (web);
+			assert (web->GetAddress () == "127.0.0.1" && web->GetPort () == 12021);
+			assert (web->GetPolicy ().HostFor (80) == "java.example");
+			assert (web->GetPolicy ().HostFor (443) == "secure.example");
+			assert (!web->IsKeepAlive ());
+			const auto selected = web->GetTargets ().Select (443);
+			assert (selected.status == i2p::client::I2PServerTunnelTargetMap::Selection::Status::eTarget);
+			assert (selected.host == "127.0.0.1" && selected.port == 8443);
+			assert (web->GetPolicy ().GetPostLimit () == 5);
+			assert (web->GetPolicy ().IsRejectInproxy () && web->GetPolicy ().IsRejectReferer ());
+			assert (web->GetPolicy ().GetNumRejectUserAgents () == 1);
+			const auto webCompression = web->HTTPCompression ();
+			assert (webCompression && webCompression->enabled.load ());
+
+			// A malformed delayOpen value (option or direct) rejects the
+			// reload instead of silently starting an active or
+			// half-configured tunnel.
+			assert (std::ofstream (path)
+				<< "[bad-delay]\ntype=client\nport=12099\ndestination=example.i2p\n"
+				   "keys=transient\nenable=false\noption.i2cp.delayOpen=maybe\n");
+			assert (client.PreviewTunnelReload () == 0);
+			assert (std::ofstream (path)
+				<< "[bad-delay]\ntype=client\nport=12099\ndestination=example.i2p\n"
+				   "keys=transient\nenable=false\ni2cp.delayOpen=maybe\n");
+			assert (client.PreviewTunnelReload () == 0);
+		}
+		i2p::config::m_Options.erase ("tunconf");
+		i2p::config::m_Options.erase ("tunnelsdir");
+		assert (std::filesystem::remove (path));
+		assert (std::filesystem::remove (root));
+	}
+
+	// --- persistent identity reload with delayOpen, and unsupported
+	// --- proxy delayOpen rejection
+	// --------------------------------------
+	{
+		const std::string previousDataDir = i2p::fs::GetDataDir ();
+		i2p::test::TemporaryDirectory temporary;
+		const auto & root = temporary.Path ();
+		i2p::fs::DetectDataDir (root.string ());
+		const auto path = root / "tunnels.conf";
+		auto set = [] (const char * name, const std::string & value)
+		{ i2p::config::m_Options.insert_or_assign (name, boost::program_options::variable_value (value, false)); };
+		set ("tunconf", path.string ());
+		set ("tunnelsdir", (root / "unused").string ());
+		const std::string firstConfig
+			= "[persist]\ntype=client\nname=persist\nport=0\nkeys=persist.identity\n"
+			  "destination=example.i2p\nenable=true\n"
+			  "option.i2cp.delayOpen=true\n"
+			  "option.i2cp.reduceIdleTime=30000\noption.i2cp.closeIdleTime=60000\n";
+		const std::string secondConfig
+			= "[persist]\ntype=client\nname=persist\nport=0\nkeys=persist.identity\n"
+			  "destination=example.i2p\nenable=true\n"
+			  "option.i2cp.delayOpen=true\n"
+			  "option.i2cp.reduceIdleTime=45000\noption.i2cp.closeIdleTime=60000\n";
+		{
+			assert (std::ofstream (path) << firstConfig);
+			i2p::client::ClientContext client;
+			auto ticket = client.PreviewTunnelReload ();
+			assert (ticket > 0);
+			assert (client.ReloadConfig (ticket));
+			std::shared_ptr<i2p::client::I2PClientTunnel> first;
+			for (const auto & item : client.GetClientTunnelsSnapshot ())
+				if (auto candidate = std::dynamic_pointer_cast<i2p::client::I2PClientTunnel> (item.second))
+					if (candidate->GetName () == std::string ("persist")) first = candidate;
+			assert (first && first->DelayOpen () && first->IsDelayOpenPending ());
+			auto destination = first->GetLocalDestination ();
+			assert (destination && destination->GetRefCounter () == 1);
+			auto pool = destination->GetTunnelPool ();
+			assert (pool && pool->GetDemand () == i2p::tunnel::PoolDemand::Suspended);
+
+			// A changed section replaces the running listener while reusing
+			// the persistent identity; ownership handoff keeps refcount 1.
+			assert (std::ofstream (path) << secondConfig);
+			ticket = client.PreviewTunnelReload ();
+			assert (ticket > 0);
+			assert (client.GetTunnelReloadReport ().entries.at ("persist")
+				== i2p::client::TunnelChange::Replace);
+			assert (client.ReloadConfig (ticket));
+			std::shared_ptr<i2p::client::I2PClientTunnel> second;
+			for (const auto & item : client.GetClientTunnelsSnapshot ())
+				if (auto candidate = std::dynamic_pointer_cast<i2p::client::I2PClientTunnel> (item.second))
+					if (candidate->GetName () == std::string ("persist")) second = candidate;
+			assert (second && second != first);
+			assert (second->DelayOpen () && second->IsDelayOpenPending ());
+			auto reloadedDestination = second->GetLocalDestination ();
+			assert (reloadedDestination == destination && reloadedDestination->GetRefCounter () == 1);
+			assert (reloadedDestination->GetTunnelPool ()->GetDemand () == i2p::tunnel::PoolDemand::Suspended);
+
+			// Java delayOpen applies to proxies too, which lack native
+			// listener lifecycle support: true must fail closed on preview.
+			for (const auto * type : { "httpclient", "connectclient", "sockstunnel", "socksirctunnel" })
+			{
+				assert (std::ofstream (path) << "[bad-proxy]\ntype=" << type
+											 << "\nname=bad-proxy\nport=12098\nkeys=transient\n"
+												"enable=false\noption.i2cp.delayOpen=true\n");
+				assert (client.PreviewTunnelReload () == 0);
+			}
+		}
+		i2p::config::m_Options.erase ("tunconf");
+		i2p::config::m_Options.erase ("tunnelsdir");
+		if (!previousDataDir.empty ()) i2p::fs::DetectDataDir (previousDataDir);
 	}
 
 	// --- administrative name helpers

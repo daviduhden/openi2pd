@@ -3147,6 +3147,7 @@ namespace client
 	{
 		auto owner = GetOwner ();
 		if (!owner || !owner->IsRunning ()) return Terminate ();
+		std::static_pointer_cast<I2PClientTunnel> (owner)->ActivateForLocalConnection ();
 		owner->UpdateLastActivityTime ();
 		owner->CreateStream (std::bind (&I2PClientTunnelHandler::HandleStreamRequestComplete, shared_from_this (),
 								 std::placeholders::_1),
@@ -3238,6 +3239,12 @@ namespace client
 		m_ListenerTLS.Store (std::move (identity));
 	}
 
+	void I2PClientTunnel::SetDelayOpen (bool delayOpen)
+	{
+		if (IsRunning ()) throw std::invalid_argument ("Cannot change delayOpen while running");
+		m_DelayOpen.store (delayOpen, std::memory_order_relaxed);
+	}
+
 	bool I2PClientTunnel::RotateListenerTLS (
 		std::shared_ptr<TunnelListenerTLS> expected, std::shared_ptr<TunnelListenerTLS> replacement)
 	{
@@ -3249,12 +3256,96 @@ namespace client
 	{
 		if (auto tls = ListenerTLS (); tls && !tls->ValidNow ())
 			throw std::runtime_error ("Invalid listener certificate");
-		TCPIPAcceptor::Start ();
-		GetAddress ();
+		bool delayed = false;
+		{
+			std::lock_guard lock (m_AddressMutex);
+			m_DelayOpenPending.store (false, std::memory_order_relaxed);
+			if (m_DelayOpen.load (std::memory_order_relaxed))
+			{
+				auto destination = GetLocalDestination ();
+				if (destination && !destination->IsPublic ()
+					&& destination->SetExclusiveDemand (i2p::tunnel::PoolDemand::Suspended, true))
+				{
+					m_DelayOpenPending.store (true, std::memory_order_relaxed);
+					delayed = true;
+				}
+				else
+				{
+					LogPrint (eLogWarning, "I2PTunnel: delayOpen ignored for ", m_Name,
+						" because its destination is shared, public or unavailable");
+				}
+			}
+		}
+		bool started = false;
+		try
+		{
+			// I2PService::Start must observe the suspended demand so its
+			// idle policy cannot arm a reduce timer while delayOpen waits.
+			TCPIPAcceptor::Start ();
+			started = true;
+			GetAddress ();
+		}
+		catch (...)
+		{
+			if (started)
+			{
+				try
+				{
+					Stop ();
+				}
+				catch (...)
+				{
+				}
+			}
+			if (delayed)
+			{
+				std::lock_guard lock (m_AddressMutex);
+				if (m_DelayOpenPending.exchange (false, std::memory_order_relaxed))
+				{
+					if (auto destination = GetLocalDestination ())
+					{
+						destination->Acquire ();
+						destination->Release ();
+					}
+				}
+			}
+			throw;
+		}
 		std::lock_guard lock (m_AddressMutex);
+		if (m_DelayOpenPending.load (std::memory_order_relaxed))
+		{
+			if (m_KeepAliveTimer)
+			{
+				m_KeepAliveTimer->cancel ();
+				m_KeepAliveTimer = nullptr;
+			}
+			return;
+		}
 		if (m_KeepAliveInterval)
 		{
-			m_KeepAliveTimer = std::make_shared<boost::asio::steady_timer> (GetLocalDestination ()->GetService ());
+			if (!m_KeepAliveTimer)
+				m_KeepAliveTimer
+					= std::make_shared<boost::asio::steady_timer> (GetLocalDestination ()->GetService ());
+			ScheduleKeepAliveTimer ();
+		}
+	}
+
+	void I2PClientTunnel::ActivateForLocalConnection ()
+	{
+		std::lock_guard lock (m_AddressMutex);
+		if (!m_DelayOpenPending.exchange (false, std::memory_order_relaxed)) return;
+		if (auto destination = GetLocalDestination ())
+		{
+			// Acquire/Release restores shared demand and clears the
+			// idle suspension without changing the reference count.
+			destination->Acquire ();
+			destination->Release ();
+		}
+		if (IsRunning () && m_KeepAliveInterval)
+		{
+			if (!m_KeepAliveTimer)
+				m_KeepAliveTimer
+					= std::make_shared<boost::asio::steady_timer> (GetLocalDestination ()->GetService ());
 			ScheduleKeepAliveTimer ();
 		}
 	}
@@ -3263,6 +3354,14 @@ namespace client
 	{
 		TCPIPAcceptor::Stop ();
 		std::lock_guard lock (m_AddressMutex);
+		if (m_DelayOpenPending.exchange (false, std::memory_order_relaxed))
+		{
+			if (auto destination = GetLocalDestination ())
+			{
+				destination->Acquire ();
+				destination->Release ();
+			}
+		}
 		for (auto & it : m_Addresses) it = nullptr;
 		if (m_KeepAliveTimer)
 		{

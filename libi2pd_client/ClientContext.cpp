@@ -2671,6 +2671,16 @@ namespace client
 					// Reject an ambiguous authority before any tunnel starts,
 					// including sections recovered from a malformed file.
 					(void)ConfiguredTunnelStart (section.second);
+					if (ReadTunnelDelayOpen (section.second))
+					{
+						const auto typeNode = section.second.find (I2P_TUNNELS_SECTION_TYPE);
+						const std::string delayType = typeNode == section.second.not_found ()
+							? std::string ()
+							: NormalizeTunnelSectionType (typeNode->second.data ());
+						if (delayType != I2P_TUNNELS_SECTION_TYPE_CLIENT
+							&& delayType != I2P_TUNNELS_SECTION_TYPE_IRCCLIENT)
+							throw std::invalid_argument ("delayOpen is not supported for this tunnel type");
+					}
 					const auto type = section.second.find (I2P_TUNNELS_SECTION_TYPE);
 					if (type != section.second.not_found () && type->second.data () == I2P_TUNNELS_SECTION_TYPE_TORRENTS)
 					{
@@ -3004,6 +3014,10 @@ namespace client
 					}
 
 					CheckStreamingProfile (options, localDestination);
+					const bool delayOpen = ReadTunnelDelayOpen (section.second);
+					if (delayOpen && type != I2P_TUNNELS_SECTION_TYPE_CLIENT
+						&& type != I2P_TUNNELS_SECTION_TYPE_IRCCLIENT)
+						throw std::invalid_argument ("delayOpen is not supported for this tunnel type");
 					if (type == I2P_TUNNELS_SECTION_TYPE_UDPCLIENT)
 					{
 						// udp client; the endpoint must be an IP literal, not a hostname
@@ -3163,6 +3177,7 @@ namespace client
 							// tcp client
 							auto tun = std::make_shared<I2PClientTunnel> (
 								name, dest, address, port, localDestination, destinationPort);
+							tun->SetDelayOpen (delayOpen);
 							if (listenTLS) tun->SetListenerTLS (TunnelListenerTLS::Load ());
 							if (ircClient) tun->EnableIRCFilter ();
 							clientTunnel = tun;
@@ -3315,7 +3330,8 @@ namespace client
 						std::string hostOverride
 							= section.second.get<std::string> (I2P_SERVER_TUNNEL_HOST_OVERRIDE, "");
 						bool i2pheaders = section.second.get (I2P_SERVER_TUNNEL_I2P_HEADERS, true);
-						const bool keepAlive = section.second.get (I2P_SERVER_TUNNEL_KEEPALIVE, true);
+						const bool keepAlive = section.second.get (
+							boost::property_tree::ptree::path_type (I2P_SERVER_TUNNEL_KEEPALIVE, '/'), true);
 						serverTunnel = std::make_shared<I2PServerTunnelHTTP> (name, host, port, localDestination,
 							hostOverride, inPort, gzip, i2pheaders, proxyPort, keepAlive);
 					}
@@ -3343,17 +3359,17 @@ namespace client
 						LogPrint (eLogWarning, "Clients: delayOpen is not supported and is ignored for ", name);
 
 					// targetForPort.&lt;port&gt;=host:port (bounded, Java compatible)
+					const auto targetForPortPrefix = ToLowerCopy (I2P_SERVER_TUNNEL_TARGET_FOR_PORT);
 					I2PServerTunnelTargetMap targets;
 					bool invalidTarget = false;
 					for (const auto & property : section.second)
 					{
 						if (!property.second.empty ()) continue; // not a leaf value
-						auto lower = ToLowerCopy (property.first);
-						if (!lower.starts_with (I2P_SERVER_TUNNEL_TARGET_FOR_PORT)) continue;
+						const auto lower = ToLowerCopy (property.first);
+						if (!lower.starts_with (targetForPortPrefix)) continue;
 						uint16_t localPort = 0;
 						std::string error;
-						if (!ParseLocalPort (
-								lower.substr (std::string_view (I2P_SERVER_TUNNEL_TARGET_FOR_PORT).size ()), localPort)
+						if (!ParseLocalPort (lower.substr (targetForPortPrefix.size ()), localPort)
 							|| !targets.AddSpec (localPort, property.second.get_value<std::string> (), error))
 						{
 							std::string reason = error.empty () ? std::string ("invalid port") : error;
@@ -3412,15 +3428,15 @@ namespace client
 						auto httpTunnel = std::static_pointer_cast<I2PServerTunnelHTTP> (serverTunnel);
 						httpTunnel->SetHTTPCompression (section.second.get<bool> ("httpgzip", false));
 
+						const auto spoofedHostPrefix = ToLowerCopy (I2P_SERVER_TUNNEL_SPOOFED_HOST);
 						for (const auto & property : section.second)
 						{
 							if (!property.second.empty ()) continue;
-							auto lower = ToLowerCopy (property.first);
-							if (!lower.starts_with (I2P_SERVER_TUNNEL_SPOOFED_HOST)) continue;
+							const auto lower = ToLowerCopy (property.first);
+							if (!lower.starts_with (spoofedHostPrefix)) continue;
 							uint16_t localPort = 0;
 							std::string error;
-							if (!ParseLocalPort (
-									lower.substr (std::string_view (I2P_SERVER_TUNNEL_SPOOFED_HOST).size ()), localPort)
+							if (!ParseLocalPort (lower.substr (spoofedHostPrefix.size ()), localPort)
 								|| !httpTunnel->SetSpoofedHost (
 									localPort, property.second.get_value<std::string> (), error))
 							{
