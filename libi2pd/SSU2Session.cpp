@@ -53,6 +53,60 @@ namespace transport
 			const auto r = right.to_v6 ().to_bytes ();
 			return std::equal (l.begin (), l.begin () + 8, r.begin ());
 		}
+
+		// Build a DateTime-augmented data payload in out. Java
+		// PacketBuilder2 inserts DateTime after ACKs/fragments/other blocks
+		// and before padding when the pre-padding size plus 7 bytes fits the
+		// current MTU payload budget. Returns the new length, or zero when the
+		// payload shape or capacity cannot accept a DateTime block.
+		size_t AppendPeriodicDateTime (
+			uint8_t * out, size_t capacity, const uint8_t * buf, size_t len, uint32_t seconds)
+		{
+			if (!out || !buf || !len || len > SSU2_MAX_PACKET_SIZE || capacity < 8) return 0;
+			capacity = std::min<size_t> (capacity, SSU2_MAX_PACKET_SIZE);
+			size_t offset = 0, contentEnd = len;
+			bool gotPadding = false, hasTermination = false;
+			while (offset < len)
+			{
+				if (len - offset < 3) return 0;
+				const uint8_t type = buf[offset];
+				const size_t size = bufbe16toh (buf + offset + 1);
+				if (size > len - offset - 3) return 0;
+				if (gotPadding) return 0;
+				if (type == eSSU2BlkTermination) hasTermination = true;
+				if (type == eSSU2BlkPadding)
+				{
+					gotPadding = true;
+					contentEnd = offset;
+				}
+				offset += 3 + size;
+			}
+			if (offset != len || hasTermination) return 0;
+			if (contentEnd + 7 > capacity) return 0;
+			const size_t padLen = len - contentEnd;
+			const size_t padCapacity = capacity - contentEnd - 7;
+			memcpy (out, buf, contentEnd);
+			size_t outLen = contentEnd;
+			out[outLen++] = eSSU2BlkDateTime;
+			htobe16buf (out + outLen, 4);
+			outLen += 2;
+			htobe32buf (out + outLen, seconds);
+			outLen += 4;
+			if (padLen >= 3 && padCapacity >= 3)
+			{
+				const size_t oldPadSize = padLen - 3;
+				const size_t newPadSize = std::min (oldPadSize, padCapacity - 3);
+				out[outLen++] = eSSU2BlkPadding;
+				htobe16buf (out + outLen, static_cast<uint16_t> (newPadSize));
+				outLen += 2;
+				if (newPadSize)
+				{
+					memcpy (out + outLen, buf + contentEnd + 3, newPadSize);
+					outLen += newPadSize;
+				}
+			}
+			return outLen >= 8 ? outLen : 0;
+		}
 	}
 
 	bool SSU2IncompleteMessage::AttachNextFragment (const uint8_t * fragment, size_t fragmentSize)
@@ -182,7 +236,6 @@ namespace transport
 		, m_State (eSSU2SessionStateUnknown)
 		, m_SendPacketNum (0)
 		, m_HighestReceivedPacketNum (0)
-		, m_LastDatetimeSentPacketNum (0)
 		, m_IsDataReceived (false)
 		, m_IsInvalidMessage (false)
 		, m_ReceivedTermination (false)
@@ -202,6 +255,7 @@ namespace transport
 		, m_NextRouterInfoResendTime (0)
 		, m_LastFirewallPingTimestamp (0)
 	{
+		if (in_RemoteRouter) m_ShouldSendToken = ShouldSendSSU2Token (*in_RemoteRouter);
 		if (in_RemoteRouter && m_Address)
 		{
 			// outgoing
@@ -566,7 +620,9 @@ namespace transport
 		uint8_t payload[20];
 		const size_t payloadSize = CreatePaddingBlock (payload, sizeof (payload), 8);
 		if (!payloadSize) return false;
-		if (!SendData (payload, payloadSize, 0, nullptr, nullptr, false, false)) return false;
+		// Keep the firewall ping padding-only even on a periodic packet
+		// number so the peer's non-activity classifier remains valid.
+		if (!SendData (payload, payloadSize, 0, nullptr, nullptr, false, false, false)) return false;
 		m_LastFirewallPingTimestamp = nowMs;
 		return true;
 	}
@@ -1255,7 +1311,6 @@ namespace transport
 		case eSSU2TokenRequest: return ProcessTokenRequest (header, buf, len); break;
 		case eSSU2PeerTest:
 		{
-			// TODO: remove later
 			if (len < 56)
 			{
 				LogPrint (eLogWarning, "SSU2: PeerTest message too short ", len);
@@ -2450,6 +2505,7 @@ namespace transport
 					});
 		}
 		SetRemoteIdentity (ri->GetRouterIdentity ());
+		m_ShouldSendToken = ShouldSendSSU2Token (*ri);
 		AdjustMaxPayloadSize ();
 		m_RemoteTransports = ri->GetCompatibleTransports (false);
 		m_RemotePeerTestTransports = 0;
@@ -2915,7 +2971,7 @@ namespace transport
 		}
 		else
 #endif
-			InitNoiseXKState1 (*m_NoiseState, m_Address->s); // reset Noise TODO: check state
+			InitNoiseXKState1 (*m_NoiseState, m_Address->s); // reset for the validated version
 
 		m_TerminationReason = eSSU2TerminationReasonNormalClose;
 		if (!SendSessionRequest (token))
@@ -3042,13 +3098,15 @@ namespace transport
 	}
 
 	bool SSU2Session::SendData (const uint8_t * buf, size_t len, uint8_t flags, uint32_t * packetNum,
-		const SSU2SentPacket * retry, bool granted, bool recordActivity)
+		const SSU2SentPacket * retry, bool granted, bool recordActivity, bool allowPeriodicDateTime)
 	{
-		return SendDataTo (GetRemoteEndpoint (), buf, len, flags, packetNum, retry, granted, recordActivity);
+		return SendDataTo (GetRemoteEndpoint (), buf, len, flags, packetNum, retry, granted, recordActivity,
+			allowPeriodicDateTime);
 	}
 
 	bool SSU2Session::SendDataTo (const boost::asio::ip::udp::endpoint & to, const uint8_t * buf, size_t len,
-		uint8_t flags, uint32_t * packetNum, const SSU2SentPacket * retry, bool granted, bool recordActivity)
+		uint8_t flags, uint32_t * packetNum, const SSU2SentPacket * retry, bool granted, bool recordActivity,
+		bool allowPeriodicDateTime)
 	{
 		// Once the cache owns the next nonce even a queued retry
 		// must never seal data using the old session.
@@ -3077,6 +3135,21 @@ namespace transport
 				m_Server.GetService (), [self] () { self->RequestTermination (eSSU2TerminationReasonTimeout); });
 			return false;
 		}
+		uint8_t adjustedPayload[SSU2_MAX_PACKET_SIZE];
+		const uint8_t * plaintext = buf;
+		size_t plaintextLen = len;
+		if (allowPeriodicDateTime && ShouldSendSSU2DateTime (m_SendPacketNum))
+		{
+			const auto seconds
+				= static_cast<uint32_t> ((i2p::util::GetMillisecondsSinceEpoch () + 500) / 1000);
+			const size_t withDateTime
+				= AppendPeriodicDateTime (adjustedPayload, limit, buf, len, seconds);
+			if (withDateTime)
+			{
+				plaintext = adjustedPayload;
+				plaintextLen = withDateTime;
+			}
+		}
 		Header header;
 		header.h.connID = m_DestConnID;
 		header.h.packetNum = htobe32 (m_SendPacketNum);
@@ -3087,25 +3160,25 @@ namespace transport
 		CreateNonce (m_SendPacketNum, nonce);
 		uint8_t payload[SSU2_MAX_PACKET_SIZE];
 		if (!m_Server.AEADChaCha20Poly1305Encrypt (
-				buf, len, header.buf, 16, m_KeyDataSend, nonce, payload, SSU2_MAX_PACKET_SIZE))
+				plaintext, plaintextLen, header.buf, 16, m_KeyDataSend, nonce, payload, SSU2_MAX_PACKET_SIZE))
 		{
 			LogPrint (eLogError, "SSU2: Data message AEAD encryption failed");
 			return false;
 		}
 		// Commit before a potentially throwing transport handoff.
 		const auto sealedNumber = m_SendPacketNum++;
-		const auto firstMask = CreateHeaderMask (m_Address->i, payload + (len - 8));
-		const auto secondMask = CreateHeaderMask (m_KeyDataSend + 32, payload + (len + 4));
+		const auto firstMask = CreateHeaderMask (m_Address->i, payload + (plaintextLen - 8));
+		const auto secondMask = CreateHeaderMask (m_KeyDataSend + 32, payload + (plaintextLen + 4));
 		if (!firstMask || !secondMask) return false;
 		header.ll[0] ^= firstMask;
 		header.ll[1] ^= secondMask;
-		const bool sent = granted ? m_Server.SendGranted (header.buf, 16, payload, len + 16, to)
-								  : m_Server.Send (header.buf, 16, payload, len + 16, to);
+		const bool sent = granted ? m_Server.SendGranted (header.buf, 16, payload, plaintextLen + 16, to)
+								  : m_Server.Send (header.buf, 16, payload, plaintextLen + 16, to);
 		if (packetNum) *packetNum = sealedNumber;
 		// Treat local UDP loss like network loss for reliable data.
 		// Never reuse a packet number after sealing the payload. Firewall
 		// keepalive pings opt out of activity/byte accounting.
-		if (sent && recordActivity) UpdateNumSentBytes (len + 32);
+		if (sent && recordActivity) UpdateNumSentBytes (plaintextLen + 32);
 		return true;
 	}
 
@@ -3553,7 +3626,9 @@ namespace transport
 			case eSSU2BlkPathResponse:
 			{
 				LogPrint (eLogDebug, "SSU2: Path response");
-				if (size >= 8 && m_PathChallenge)
+				// Java DataHelper.eq requires an exact 8-byte value; a
+				// different length is ignored rather than moving the peer.
+				if (size == 8 && m_PathChallenge)
 				{
 					const auto now = i2p::util::GetMillisecondsSinceEpoch ();
 					if (from && *from == m_PathChallenge->endpoint
@@ -3634,9 +3709,21 @@ namespace transport
 			}
 			break;
 		case eSSU2SessionStateEstablished:
-			// The data phase records clock skew per peer in Java; it does
-			// not terminate the session or reuse the termination reason.
+		{
+			// PeerState2.gotDateTime() adjusts only the per-peer clock
+			// observation. The data phase never terminates on skew and does
+			// not feed the handshake's global time correction.
+			const uint32_t peerSeconds = bufbe32toh (buf);
+			const double peerMs = static_cast<double> (peerSeconds) * 1000.0;
+			const double nowMs = static_cast<double> (i2p::util::GetMillisecondsSinceEpoch ());
+			const double rttHalf = m_RTT > 0 ? m_RTT / 2.0 : 0.0;
+			const double sample = nowMs - peerMs - rttHalf;
+			if (!m_RemoteClockSkew)
+				m_RemoteClockSkew = sample;
+			else
+				*m_RemoteClockSkew = 0.9 * *m_RemoteClockSkew + 0.1 * sample;
 			break;
+		}
 		case eSSU2SessionStateIntroduced:
 			// Java EstablishmentManager.receiveHolePunch() checks the DateTime
 			// block skew before accepting the RelayResponse.
@@ -3675,29 +3762,39 @@ namespace transport
 		// block
 		std::shared_ptr<const i2p::data::RouterInfo> newRi;
 		bool updated = false;
+		size_t uncompressedSize = 0;
 		if (buf[0] & SSU2_ROUTER_INFO_FLAG_GZIP) // compressed?
 		{
 			auto ri = ExtractRouterInfo (buf, len);
 			if (ri)
+			{
+				uncompressedSize = ri->GetBufferLen ();
 				newRi = i2p::data::netdb.AddRouterInfo (
 					ri->GetBuffer (), static_cast<int> (ri->GetBufferLen ()), updated);
+			}
 		}
 		else // use buffer directly (the single-fragment byte was checked above)
+		{
+			uncompressedSize = len - 2;
 			newRi = i2p::data::netdb.AddRouterInfo (buf + 2, static_cast<int> (len - 2), updated);
+		}
 
 		if (newRi)
 		{
 			// PeerState2.gotRI honors the request-flood bit: only a newly
-			// accepted/replaced RouterInfo is forwarded, and Java additionally
-			// requires floodfillEnabled() plus a spare per-key FloodThrottler
-			// budget. A replayed old RI must not cause repeated flooding.
-			if (updated && (buf[0] & SSU2_ROUTER_INFO_FLAG_REQUEST_FLOOD))
+			// accepted/replaced RouterInfo whose decompressed size is below
+			// 3 KiB is forwarded, and Java additionally requires
+			// floodfillEnabled() plus a spare per-key FloodThrottler budget.
+			// A replayed old RI must not cause repeated flooding.
+			if (IsSSU2RouterInfoFloodAllowed (
+					(buf[0] & SSU2_ROUTER_INFO_FLAG_REQUEST_FLOOD) != 0, updated, uncompressedSize))
 				i2p::data::netdb.FloodRouterInfoConditional (newRi);
 			auto remoteIdentity = GetRemoteIdentity ();
 			if (remoteIdentity && remoteIdentity->GetIdentHash () == newRi->GetIdentHash ())
 			{
 				// peer's RouterInfo update
 				SetRemoteIdentity (newRi->GetIdentity ());
+				m_ShouldSendToken = ShouldSendSSU2Token (*newRi);
 				auto address
 					= m_RemoteEndpoint.address ().is_v6 () ? newRi->GetSSU2V6Address () : newRi->GetSSU2V4Address ();
 				if (address)
@@ -5404,7 +5501,7 @@ namespace transport
 		if (!riBuffer || len < 5) return 0;
 		buf[0] = eSSU2BlkRouterInfo;
 		size_t size = riBuffer->GetBufferLen ();
-		if (size + 5 < len)
+		if (size + 5 <= len)
 		{
 			memcpy (buf + 5, riBuffer->data (), size);
 			buf[3] = 0; // flag
@@ -5630,14 +5727,8 @@ namespace transport
 	{
 		uint8_t payload[SSU2_MAX_PACKET_SIZE];
 		size_t payloadSize = 0;
-		if (m_SendPacketNum > m_LastDatetimeSentPacketNum + SSU2_SEND_DATETIME_NUM_PACKETS)
-		{
-			payload[0] = eSSU2BlkDateTime;
-			htobe16buf (payload + 1, 4);
-			htobe32buf (payload + 3, static_cast<uint32_t> ((i2p::util::GetMillisecondsSinceEpoch () + 500) / 1000));
-			payloadSize += 7;
-			m_LastDatetimeSentPacketNum = m_SendPacketNum;
-		}
+		// Periodic DateTime is inserted before padding in SendDataTo(),
+		// matching Java PacketBuilder2.buildPacket() for every data packet.
 		payloadSize += CreateAckBlock (payload + payloadSize, m_MaxPayloadSize - payloadSize);
 		if (includeRelayTag)
 			payloadSize += CreateRelayTagBlock (payload + payloadSize, m_MaxPayloadSize - payloadSize);
@@ -5651,11 +5742,52 @@ namespace transport
 	bool SSU2Session::SendTermination ()
 	{
 		// The SSU2 spec recommends including an ACK block with Termination.
-		// Java PacketBuilder2.buildSessionDestroyPacket() always does so.
+		// Java PacketBuilder2.buildSessionDestroyPacket() always does so and
+		// adds a NewToken for the clean close reasons when the peer should
+		// receive one.
 		uint8_t payload[SSU2_MAX_PACKET_SIZE];
-		size_t payloadSize = CreateAckBlock (payload, m_MaxPayloadSize - 15);
-		payloadSize += CreateTerminationBlock (payload + payloadSize, m_MaxPayloadSize - payloadSize);
-		if (!payloadSize) return false;
+		// C++ IdleTimeout is Java REASON_TIMEOUT (2); C++ Timeout is Java
+		// REASON_FRAME_TIMEOUT (14), which does not carry a NewToken.
+		const bool tokenReason = m_TerminationReason == eSSU2TerminationReasonNormalClose
+			|| m_TerminationReason == eSSU2TerminationReasonTerminationReceived
+			|| m_TerminationReason == eSSU2TerminationReasonIdleTimeout;
+		uint64_t token = 0;
+		uint32_t tokenExpiry = 0;
+		if (tokenReason && m_ShouldSendToken && m_MaxPayloadSize >= 12 + 15)
+		{
+			const auto tsMs = i2p::util::GetMillisecondsSinceEpoch ();
+			const auto now = i2p::util::GetSecondsSinceEpoch ();
+			auto existing = m_Server.m_IncomingTokens.find (m_RemoteEndpoint);
+			if (existing != m_Server.m_IncomingTokens.end () && existing->second.first
+				&& now + SSU2_TOKEN_EXPIRATION_THRESHOLD < existing->second.second)
+			{
+				token = existing->second.first;
+				tokenExpiry = existing->second.second;
+			}
+			else
+			{
+				const auto fresh = m_Server.NewIncomingToken (m_RemoteEndpoint);
+				if (fresh.first && SSU2Capacity::FreshReconnect (tsMs, fresh.second))
+				{
+					token = fresh.first;
+					tokenExpiry = fresh.second;
+				}
+			}
+		}
+		const size_t reserved = 12 + (token ? 15 : 0);
+		const size_t ackCapacity = m_MaxPayloadSize > reserved ? m_MaxPayloadSize - reserved : 0;
+		size_t payloadSize = CreateAckBlock (payload, ackCapacity);
+		if (token)
+		{
+			payload[payloadSize] = eSSU2BlkNewToken;
+			htobe16buf (payload + payloadSize + 1, 12);
+			htobe32buf (payload + payloadSize + 3, tokenExpiry - SSU2_TOKEN_EXPIRATION_THRESHOLD);
+			memcpy (payload + payloadSize + 7, &token, 8);
+			payloadSize += 15;
+		}
+		const size_t terminationSize = CreateTerminationBlock (payload + payloadSize, m_MaxPayloadSize - payloadSize);
+		if (!terminationSize) return false;
+		payloadSize += terminationSize;
 		payloadSize += CreatePaddingBlock (payload + payloadSize, m_MaxPayloadSize - payloadSize);
 		return SendData (payload, payloadSize);
 	}
@@ -5667,6 +5799,7 @@ namespace transport
 			LogPrint (eLogWarning, "SSU2: PathResponse ignored outside an established data session");
 			return;
 		}
+		if (len && !data) return;
 		uint8_t payload[SSU2_MAX_PACKET_SIZE];
 		size_t payloadSize = 0;
 		// datetime block
@@ -5684,7 +5817,7 @@ namespace transport
 		}
 		payload[payloadSize] = eSSU2BlkPathResponse;
 		htobe16buf (payload + payloadSize + 1, static_cast<uint16_t> (len));
-		memcpy (payload + payloadSize + 3, data, len);
+		if (len) memcpy (payload + payloadSize + 3, data, len);
 		payloadSize += len + 3;
 		// ack block
 		if (payloadSize < m_MaxPayloadSize)

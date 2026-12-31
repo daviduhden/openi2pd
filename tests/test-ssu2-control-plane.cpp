@@ -740,9 +740,17 @@ struct SSU2CloseTestAccess
 			packet = buildInbound (server, *session, 2, 0, token);
 			session->ProcessData (packet.data (), packet.size (), candidate);
 			assert (server.m_OutgoingTokens.at (remote).first == 42 && !server.m_OutgoingTokens.contains (candidate));
+			// Java compares an exact 8-byte PathResponse value. A longer
+			// block is accepted by framing validation but must not complete
+			// the migration.
+			std::vector<uint8_t> wrongResponse { eSSU2BlkPathResponse, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+			htobuf64 (wrongResponse.data () + 3, session->m_PathChallenge->challenge);
+			packet = buildInbound (server, *session, 3, 0, wrongResponse);
+			session->ProcessData (packet.data (), packet.size (), candidate);
+			assert (session->IsMigrating () && session->GetRemoteEndpoint () == remote);
 			std::vector<uint8_t> response { eSSU2BlkPathResponse, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0 };
 			htobuf64 (response.data () + 3, session->m_PathChallenge->challenge);
-			packet = buildInbound (server, *session, 3, 0, response);
+			packet = buildInbound (server, *session, 4, 0, response);
 			session->ProcessData (packet.data (), packet.size (), candidate);
 			assert (!session->IsMigrating () && session->GetRemoteEndpoint () == candidate);
 			assert (!server.m_OutgoingTokens.contains (remote) && !server.m_IncomingTokens.contains (remote));
@@ -1040,6 +1048,209 @@ struct SSU2CloseTestAccess
 			assert (!session->m_IsDataReceived);
 			assert (session->GetNumReceivedBytes () == receivedBefore + keepAlivePacket.size () + ackSize);
 		}
+		{
+			// Java PacketBuilder2 inserts DateTime at packet numbers
+			// 255 mod 256 when the pre-padding payload plus 7 bytes fits the
+			// current MTU payload budget.
+			auto wire = std::make_shared<Capture> ();
+			SSU2Server server;
+			server.SetNetworkTransport (wire);
+			auto session = makeSession (server, 104, 204);
+			const std::array<uint8_t, 8> ackOnly { eSSU2BlkAck, 0, 5, 0, 0, 0, 0, 0 };
+			session->m_SendPacketNum = 255;
+			session->m_MaxPayloadSize = ackOnly.size ();
+			assert (session->SendData (ackOnly.data (), ackOnly.size ()));
+			SSU2Session::Header header;
+			std::vector<uint8_t> plain;
+			decryptOutgoing (server, *session, wire->last, header, plain);
+			assert (bufbe32toh (header.buf + 8) == 255u);
+			assert (plain == std::vector<uint8_t> (ackOnly.begin (), ackOnly.end ()));
+
+			session->m_SendPacketNum = 255;
+			session->m_MaxPayloadSize = ackOnly.size () + 7;
+			assert (session->SendData (ackOnly.data (), ackOnly.size ()));
+			decryptOutgoing (server, *session, wire->last, header, plain);
+			assert (bufbe32toh (header.buf + 8) == 255u);
+			assert (plain.size () == ackOnly.size () + 7);
+			assert (plain[0] == eSSU2BlkAck);
+			assert (plain[8] == eSSU2BlkDateTime && bufbe16toh (plain.data () + 9) == 4);
+			assert (ValidateSSU2PayloadBlocks (eSSU2SessionStateEstablished, plain.data (), plain.size ()));
+		}
+		{
+			// SendQueue must carry the periodic DateTime too, before padding.
+			auto wire = std::make_shared<Capture> ();
+			SSU2Server server;
+			server.SetNetworkTransport (wire);
+			transports.Budget (false).Reset (1024, 1024);
+			auto session = makeSession (server, 105, 205);
+			session->SetRemoteIdentity (identity);
+			session->m_SendPacketNum = 255;
+			auto msg = NewI2NPShortMessage ();
+			assert (msg);
+			msg->FillI2NPMessageHeader (eI2NPData, 1);
+			msg->SetEnqueueTime (i2p::util::GetMonotonicMicroseconds ());
+			session->m_SendQueue.push_back (msg);
+			session->SendQueue ();
+			assert (wire->sent == 1);
+			SSU2Session::Header header;
+			std::vector<uint8_t> plain;
+			decryptOutgoing (server, *session, wire->last, header, plain);
+			assert (bufbe32toh (header.buf + 8) == 255u);
+			bool sawDateTime = false, sawPadding = false;
+			for (size_t off = 0; off < plain.size ();)
+			{
+				assert (plain.size () - off >= 3);
+				const uint8_t type = plain[off];
+				const size_t size = bufbe16toh (plain.data () + off + 1);
+				assert (off + 3 + size <= plain.size ());
+				if (type == eSSU2BlkDateTime) sawDateTime = true;
+				if (type == eSSU2BlkPadding)
+				{
+					sawPadding = true;
+					assert (off + 3 + size == plain.size ());
+				}
+				off += 3 + size;
+			}
+			assert (sawDateTime && sawPadding);
+			assert (ValidateSSU2PayloadBlocks (eSSU2SessionStateEstablished, plain.data (), plain.size ()));
+			assert (session->m_SendPacketNum == 256);
+		}
+		{
+			// Established DateTime updates only the per-peer clock skew
+			// observation (Java PeerState2.gotDateTime) without terminating.
+			auto wire = std::make_shared<Capture> ();
+			SSU2Server server;
+			server.SetNetworkTransport (wire);
+			auto session = makeSession (server, 106, 206);
+			session->SetRemoteIdentity (identity);
+			session->m_RTT = 200;
+			const uint32_t behind = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch () - 3);
+			std::vector<uint8_t> dated { eSSU2BlkDateTime, 0, 4, 0, 0, 0, 0, eSSU2BlkPadding, 0, 0 };
+			htobe32buf (dated.data () + 3, behind);
+			auto packet = buildInbound (server, *session, 0, 0, dated);
+			const uint64_t before = i2p::util::GetMillisecondsSinceEpoch ();
+			session->ProcessData (packet.data (), packet.size (), remote);
+			const uint64_t after = i2p::util::GetMillisecondsSinceEpoch ();
+			assert (session->IsEstablished () && !session->IsTerminated ());
+			const auto skew = session->GetRemoteClockSkew ();
+			assert (skew.has_value ());
+			const double low = static_cast<double> (before) - static_cast<double> (behind) * 1000.0 - 101.0;
+			const double high = static_cast<double> (after) - static_cast<double> (behind) * 1000.0 - 99.0;
+			assert (*skew >= low && *skew <= high);
+			assert (wire->sent == 0);
+			const double firstSkew = *skew;
+
+			const uint32_t ahead = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch () + 3);
+			htobe32buf (dated.data () + 3, ahead);
+			packet = buildInbound (server, *session, 1, 0, dated);
+			session->ProcessData (packet.data (), packet.size (), remote);
+			assert (session->IsEstablished () && !session->IsTerminated ());
+			const auto updated = session->GetRemoteClockSkew ();
+			assert (updated && *updated < firstSkew && !session->m_ReceivedTermination);
+		}
+		{
+			// SendTermination adds NewToken only for the Java clean-close
+			// reasons, only when shouldSendToken is set, and only if it fits.
+			auto checkTermination = [&] (SSU2TerminationReason reason, bool shouldSendToken, bool seedToken,
+									size_t maxPayload, bool expectToken)
+			{
+				auto wire = std::make_shared<Capture> ();
+				SSU2Server server;
+				server.SetNetworkTransport (wire);
+				auto session = makeSession (server, 120, 220);
+				session->SetRemoteIdentity (identity);
+				session->m_SendPacketNum = 10;
+				session->m_MaxPayloadSize = maxPayload;
+				session->m_ShouldSendToken = shouldSendToken;
+				uint64_t issued = 0;
+				uint32_t issuedExpiry = 0;
+				if (seedToken)
+				{
+					const auto token = server.NewIncomingToken (remote);
+					assert (token.first && token.second);
+					issued = token.first;
+					issuedExpiry = token.second;
+				}
+				session->m_TerminationReason = reason;
+				assert (session->SendTermination ());
+				assert (wire->sent == 1);
+				SSU2Session::Header header;
+				std::vector<uint8_t> plain;
+				decryptOutgoing (server, *session, wire->last, header, plain);
+				bool sawToken = false, sawTermination = false;
+				for (size_t off = 0; off < plain.size ();)
+				{
+					assert (plain.size () - off >= 3);
+					const uint8_t type = plain[off];
+					const size_t size = bufbe16toh (plain.data () + off + 1);
+					assert (off + 3 + size <= plain.size ());
+					if (type == eSSU2BlkNewToken)
+					{
+						sawToken = true;
+						assert (size == 12);
+						uint64_t token = 0;
+						std::memcpy (&token, plain.data () + off + 7, 8);
+						assert (token != 0);
+						if (seedToken)
+						{
+							assert (token == issued);
+							assert (bufbe32toh (plain.data () + off + 3)
+								== issuedExpiry - SSU2_TOKEN_EXPIRATION_THRESHOLD);
+						}
+					}
+					else if (type == eSSU2BlkTermination)
+					{
+						sawTermination = true;
+						assert (size >= 9);
+						assert (plain[off + 3 + 8] == static_cast<uint8_t> (reason));
+					}
+					off += 3 + size;
+				}
+				assert (sawTermination && sawToken == expectToken);
+				assert (ValidateSSU2PayloadBlocks (eSSU2SessionStateEstablished, plain.data (), plain.size ()));
+			};
+			checkTermination (eSSU2TerminationReasonNormalClose, true, true, 1420, true);
+			checkTermination (eSSU2TerminationReasonTerminationReceived, true, true, 1420, true);
+			checkTermination (eSSU2TerminationReasonIdleTimeout, true, true, 1420, true);
+			checkTermination (eSSU2TerminationReasonRouterShutdown, true, true, 1420, false);
+			checkTermination (eSSU2TerminationReasonTimeout, true, true, 1420, false);
+			checkTermination (eSSU2TerminationReasonNormalClose, false, false, 1420, false);
+			checkTermination (eSSU2TerminationReasonNormalClose, true, true, 20, false);
+			checkTermination (eSSU2TerminationReasonNormalClose, true, false, 1420, true);
+		}
+		{
+			// A bounded non-8-byte PathChallenge is forwarded verbatim by
+			// PathResponse, while the session remains established.
+			auto wire = std::make_shared<Capture> ();
+			SSU2Server server;
+			server.SetNetworkTransport (wire);
+			auto session = makeSession (server, 107, 207);
+			session->SetRemoteIdentity (identity);
+			const std::vector<uint8_t> challenge { eSSU2BlkPathChallenge, 0, 9, 1, 2, 3, 4, 5, 6, 7, 8, 9 };
+			auto packet = buildInbound (server, *session, 0, 0, challenge);
+			session->ProcessData (packet.data (), packet.size (), remote);
+			assert (wire->sent == 1 && !session->IsMigrating ());
+			SSU2Session::Header header;
+			std::vector<uint8_t> plain;
+			decryptOutgoing (server, *session, wire->last, header, plain);
+			assert (ValidateSSU2PayloadBlocks (eSSU2SessionStateEstablished, plain.data (), plain.size ()));
+			bool sawResponse = false;
+			for (size_t off = 0; off < plain.size ();)
+			{
+				assert (plain.size () - off >= 3);
+				const uint8_t type = plain[off];
+				const size_t size = bufbe16toh (plain.data () + off + 1);
+				assert (off + 3 + size <= plain.size ());
+				if (type == eSSU2BlkPathResponse)
+				{
+					sawResponse = true;
+					assert (size == 9);
+					assert (std::equal (challenge.begin () + 3, challenge.end (), plain.begin () + off + 3));
+				}
+				off += 3 + size;
+			}
+			assert (sawResponse);
+		}
 	}
 };
 }
@@ -1118,7 +1329,7 @@ std::string NonPublishedSSU2Options (std::string_view caps, bool withIntroducer)
 	return options;
 }
 
-std::vector<uint8_t> BuildBody (const std::string & options)
+std::vector<uint8_t> BuildBody (const std::string & options, std::string_view routerCaps = "O")
 {
 	std::vector<uint8_t> body;
 	AppendBe64 (body, 1700000000000ULL); // timestamp in milliseconds
@@ -1133,7 +1344,7 @@ std::vector<uint8_t> BuildBody (const std::string & options)
 	body.push_back (0); // peers (never parsed)
 
 	std::string properties;
-	AppendParam (properties, "caps", "O");
+	AppendParam (properties, "caps", routerCaps);
 	AppendParam (properties, "netId", std::to_string (i2p::context.GetNetID ()));
 	AppendParam (properties, "router.version", "2.50.0");
 	AppendBe16 (body, static_cast<uint16_t> (properties.size ()));
@@ -1156,10 +1367,23 @@ std::vector<uint8_t> SignRouterInfo (const i2p::data::PrivateKeys & keys, const 
 	return buffer;
 }
 
-std::shared_ptr<i2p::data::RouterInfo> Parse (const i2p::data::PrivateKeys & keys, const std::string & options)
+std::shared_ptr<i2p::data::RouterInfo> Parse (const i2p::data::PrivateKeys & keys, const std::string & options,
+	std::string_view routerCaps = "O")
 {
-	const auto buffer = SignRouterInfo (keys, BuildBody (options));
+	const auto buffer = SignRouterInfo (keys, BuildBody (options, routerCaps));
 	return std::make_shared<i2p::data::RouterInfo> (buffer.data (), buffer.size ());
+}
+
+void TestShouldSendToken (const i2p::data::PrivateKeys & keys)
+{
+	const auto options = NonPublishedSSU2Options ("B4", false);
+	assert (ShouldSendSSU2Token (*Parse (keys, options, "R")));
+	assert (ShouldSendSSU2Token (*Parse (keys, options, "Rf")));
+	assert (ShouldSendSSU2Token (*Parse (keys, options, "RO")));
+	assert (!ShouldSendSSU2Token (*Parse (keys, options, "O")));
+	assert (!ShouldSendSSU2Token (*Parse (keys, options, "RL")));
+	assert (!ShouldSendSSU2Token (*Parse (keys, options, "RE")));
+	assert (!ShouldSendSSU2Token (*Parse (keys, options, "RG")));
 }
 
 void TestDualFamilyAddressSplit (const i2p::data::PrivateKeys & keys)
@@ -1440,6 +1664,12 @@ void TestOutOfSessionVersionAndRouterInfoFrag ()
 	assert (!IsSSU2RouterInfoFragmentAcceptable (0x11));
 	assert (!IsSSU2RouterInfoFragmentAcceptable (0x12));
 	assert (SSU2_ROUTER_INFO_FRAG_SINGLE == 0x01);
+
+	// Periodic DateTime is based on Java PacketBuilder2's 256-packet mask.
+	assert (!ShouldSendSSU2DateTime (254));
+	assert (ShouldSendSSU2DateTime (255));
+	assert (!ShouldSendSSU2DateTime (256));
+	assert (ShouldSendSSU2DateTime (511));
 }
 
 void TestPeerTestEndpointValidation ()
@@ -1575,6 +1805,7 @@ int main ()
 	i2p::transport::SSU2CloseTestAccess::CheckDataPackets (keys.GetPublic ());
 	TestDualFamilyAddressSplit (keys);
 	TestUnpublishedAddressWithoutEndpointIsNotReachable ();
+	TestShouldSendToken (keys);
 	TestPQPublicationUsesPerFamilyMTU (keys);
 	TestPathMtu ();
 	TestStatePayloadBlockMatrix ();

@@ -6,16 +6,32 @@
  *
  * Negative framing matrix for the pure SSU2 decrypted-payload
  * validator: truncated headers, DateTime size, termination size/order,
- * padding order and the per-state block whitelist. No socket or session
- * is created.
+ * padding order, PathChallenge/PathResponse lengths, the per-state block
+ * whitelist and the RouterInfo block size boundary. No socket is opened;
+ * the RouterInfo fit check uses a bare session object.
  *
  */
 
+#include <algorithm>
 #include <cassert>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 #include "SSU2Session.h"
+#include "SSU2.h"
+
+namespace i2p::transport
+{
+struct SSU2PayloadBlockTestAccess
+{
+	static size_t CreateRouterInfoBlock (SSU2Session & session, uint8_t * buf, size_t len,
+		std::shared_ptr<const i2p::data::RouterInfo::Buffer> ri)
+	{
+		return session.CreateRouterInfoBlock (buf, len, std::move (ri));
+	}
+};
+} // namespace i2p::transport
 
 namespace
 {
@@ -133,12 +149,14 @@ int main ()
 	first = Block (eSSU2BlkAck, { 0, 0, 0, 3, 0, 3, 0 });
 	assert (ValidateSSU2PayloadBlocks (eSSU2SessionStateSessionConfirmedSent, first.data (), first.size (), &info));
 	assert (!info.ConfirmsSession (4));
-	assert (!Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkPathChallenge, std::vector<uint8_t> (7, 0))));
-	assert (!Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkPathChallenge, std::vector<uint8_t> (9, 0))));
-	assert (Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkPathChallenge, std::vector<uint8_t> (8, 0))));
-	assert (!Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkPathResponse, std::vector<uint8_t> (7, 0))));
-	assert (!Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkPathResponse, std::vector<uint8_t> (9, 0))));
-	assert (Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkPathResponse, std::vector<uint8_t> (8, 0))));
+	// Java accepts any framed PathChallenge/PathResponse length; the
+	// handlers bound forwarding and only an exact 8-byte response completes
+	// migration. The global frame overrun checks still apply.
+	for (size_t pathSize : { size_t { 0 }, size_t { 7 }, size_t { 8 }, size_t { 9 }, size_t { 64 } })
+	{
+		assert (Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkPathChallenge, std::vector<uint8_t> (pathSize, 0))));
+		assert (Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkPathResponse, std::vector<uint8_t> (pathSize, 0))));
+	}
 	assert (!Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkRelayRequest, std::vector<uint8_t> (60, 0))));
 	assert (Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkRelayRequest, std::vector<uint8_t> (61, 0))));
 	assert (!Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkRelayResponse, std::vector<uint8_t> (51, 0))));
@@ -147,6 +165,47 @@ int main ()
 	assert (Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkRelayIntro, std::vector<uint8_t> (93, 0))));
 	assert (!Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkPeerTest, std::vector<uint8_t> (18, 0))));
 	assert (Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkPeerTest, std::vector<uint8_t> (19, 0))));
+
+	// Java SSU2Payload clears request-flood when the decompressed RI is at
+	// least 3 KiB; only a newly accepted/updated RouterInfo is forwarded.
+	static_assert (SSU2_ROUTER_INFO_MAX_FLOOD_SIZE == 3 * 1024);
+	assert (IsSSU2RouterInfoFloodAllowed (true, true, SSU2_ROUTER_INFO_MAX_FLOOD_SIZE - 1));
+	assert (!IsSSU2RouterInfoFloodAllowed (true, true, SSU2_ROUTER_INFO_MAX_FLOOD_SIZE));
+	assert (!IsSSU2RouterInfoFloodAllowed (true, true, SSU2_ROUTER_INFO_MAX_FLOOD_SIZE + 1));
+	assert (!IsSSU2RouterInfoFloodAllowed (false, true, 128));
+	assert (!IsSSU2RouterInfoFloodAllowed (true, false, 128));
+
+	// An uncompressed RouterInfo block that exactly fills the supplied
+	// capacity must be copied without gzip. One byte short must not be
+	// misreported as an uncompressed exact fit.
+	{
+		std::vector<uint8_t> raw (256);
+		uint32_t state = 0x12345678;
+		for (auto & byte : raw)
+		{
+			state = state * 1664525u + 1013904223u;
+			byte = static_cast<uint8_t> (state >> 24);
+		}
+		auto ri = std::make_shared<i2p::data::RouterInfo::Buffer> (raw.data (), raw.size ());
+		i2p::transport::SSU2Server server;
+		i2p::transport::SSU2Session session (server);
+		std::vector<uint8_t> out (raw.size () + 16, 0xA5);
+		const size_t exact = i2p::transport::SSU2PayloadBlockTestAccess::CreateRouterInfoBlock (
+			session, out.data (), raw.size () + 5, ri);
+		assert (exact == raw.size () + 5);
+		assert (out[0] == i2p::transport::eSSU2BlkRouterInfo);
+		assert (out[3] == 0);
+		assert (out[4] == i2p::transport::SSU2_ROUTER_INFO_FRAG_SINGLE);
+		assert (bufbe16toh (out.data () + 1) == raw.size () + 2);
+		assert (std::equal (raw.begin (), raw.end (), out.begin () + 5));
+		assert (out[exact] == 0xA5);
+
+		std::fill (out.begin (), out.end (), 0xA5);
+		const size_t tooSmall = i2p::transport::SSU2PayloadBlockTestAccess::CreateRouterInfoBlock (
+			session, out.data (), raw.size () + 4, ri);
+		assert (tooSmall == 0);
+		assert (out[0] == 0xA5);
+	}
 
 	return 0;
 }

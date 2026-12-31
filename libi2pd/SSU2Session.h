@@ -129,7 +129,15 @@ namespace transport
 	// The published/effective IPv6 MTU is clamped to the SSU2 IPv6 ceiling
 	// (Java PeerState2.MAX_IPV6_MTU) while keeping the 1280 byte floor.
 	const int SSU2_MAX_IPV6_MTU = 1488;
-	const int SSU2_SEND_DATETIME_NUM_PACKETS = 256;
+	constexpr uint32_t SSU2_SEND_DATETIME_NUM_PACKETS = 256;
+	static_assert ((SSU2_SEND_DATETIME_NUM_PACKETS & (SSU2_SEND_DATETIME_NUM_PACKETS - 1)) == 0,
+		"SSU2 DateTime send frequency must be a power of two");
+	// Java PacketBuilder2 checks (pktNum & (DATETIME_SEND_FREQUENCY - 1)) ==
+	// DATETIME_SEND_FREQUENCY - 1 before sealing a data packet.
+	constexpr bool ShouldSendSSU2DateTime (uint32_t packetNum)
+	{
+		return (packetNum & (SSU2_SEND_DATETIME_NUM_PACKETS - 1)) == SSU2_SEND_DATETIME_NUM_PACKETS - 1;
+	}
 	const int SSU2_MIN_RELAY_RESPONSE_RESEND_VERSION = MAKE_VERSION_NUMBER (0, 9, 64); // 0.9.64
 	// Java PeerState2 connection migration: at most four PathChallenge
 	// sends and a 30 s overall budget, with the retry delay doubling from
@@ -787,7 +795,10 @@ namespace transport
 				break;
 			case eSSU2BlkPathChallenge:
 			case eSSU2BlkPathResponse:
-				if (size != 8) return false;
+				// Java SSU2Payload accepts any framed length here. The
+				// handlers bound the reflected response by the negotiated
+				// payload size and only an exact 8-byte PathResponse may
+				// complete connection migration.
 				break;
 			default: break;
 			}
@@ -1082,6 +1093,26 @@ namespace transport
 	// RouterInfo flags
 	const uint8_t SSU2_ROUTER_INFO_FLAG_REQUEST_FLOOD = 0x01;
 	const uint8_t SSU2_ROUTER_INFO_FLAG_GZIP = 0x02;
+	// Java SSU2Payload clears the request-flood bit when the decompressed
+	// RouterInfo is at least 3 KiB; keep the same bound as NTCP2.
+	constexpr size_t SSU2_ROUTER_INFO_MAX_FLOOD_SIZE = 3 * 1024;
+	constexpr bool IsSSU2RouterInfoFloodAllowed (bool requestFlood, bool updated, size_t uncompressedSize)
+	{
+		return requestFlood && updated && uncompressedSize < SSU2_ROUTER_INFO_MAX_FLOOD_SIZE;
+	}
+
+	// Java OutboundEstablishState2.shouldSendToken() gates NewToken blocks
+	// on the peer's signed router capabilities.
+	inline bool ShouldSendSSU2Token (const i2p::data::RouterInfo & router)
+	{
+		const uint8_t caps = router.GetCaps ();
+		if (!(caps & i2p::data::RouterInfo::eReachable)) return false;
+		if (caps & i2p::data::RouterInfo::eFloodfill) return true;
+		if (router.GetBandwidthCap () == i2p::data::CAPS_FLAG_LOW_BANDWIDTH2) return false;
+		const auto congestion = router.GetCongestion ();
+		return congestion != i2p::data::RouterInfo::eHighCongestion
+			&& congestion != i2p::data::RouterInfo::eRejectAll;
+	}
 
 	/// Per-server admission budget shared by all session indexes.
 	/// A slot follows the session through introduction, promotion and migration.
@@ -1185,6 +1216,7 @@ namespace transport
 		friend struct SSU2CloseTestAccess;
 		friend struct SSU2PeerTestTestAccess;
 		friend struct SSU2ReassemblyTestAccess;
+		friend struct SSU2PayloadBlockTestAccess;
 
 	protected:
 		/// First 16 bytes of an SSU2 long header, in wire order. `connID` is
@@ -1268,6 +1300,10 @@ namespace transport
 			return m_RemotePeerTestTransports;
 		};
 		int GetRemoteVersion () const { return m_RemoteVersion; };
+		/// Last authenticated data-phase peer clock observation in
+		/// milliseconds; positive means the local clock is ahead. Service
+		/// thread owned; mirrors Java PeerState2.gotDateTime() EWMA.
+		std::optional<double> GetRemoteClockSkew () const { return m_RemoteClockSkew; }
 		// `m_Address` is written by the service thread (SessionConfirmed,
 		// RouterInfo update, peer test) and read from other threads through
 		// GetAddress(), so the accessors copy under the mutex. Internal
@@ -1431,13 +1467,15 @@ namespace transport
 		// number 0 is a valid data packet number, so it is never used as an
 		// error sentinel.
 		bool SendData (const uint8_t * buf, size_t len, uint8_t flags = 0, uint32_t * packetNum = nullptr,
-			const SSU2SentPacket * retry = nullptr, bool granted = false, bool recordActivity = true);
+			const SSU2SentPacket * retry = nullptr, bool granted = false, bool recordActivity = true,
+			bool allowPeriodicDateTime = true);
 		// Send to an explicit endpoint without publishing a migration.
 		// recordActivity=false preserves session activity/byte counters
 		// for firewall keepalive pings while still using server budget.
+		// allowPeriodicDateTime=false keeps a firewall ping padding-only.
 		bool SendDataTo (const boost::asio::ip::udp::endpoint & to, const uint8_t * buf, size_t len, uint8_t flags = 0,
 			uint32_t * packetNum = nullptr, const SSU2SentPacket * retry = nullptr, bool granted = false,
-			bool recordActivity = true);
+			bool recordActivity = true, bool allowPeriodicDateTime = true);
 		struct WaitingPacket
 		{
 			std::shared_ptr<SSU2SentPacket> packet;
@@ -1542,7 +1580,7 @@ namespace transport
 		std::atomic<SSU2SessionState> m_State;
 		std::atomic<bool> m_Terminated { false };
 		uint8_t m_KeyDataSend[64] = { }, m_KeyDataReceive[64] = { };
-		uint32_t m_SendPacketNum, m_HighestReceivedPacketNum, m_LastDatetimeSentPacketNum;
+		uint32_t m_SendPacketNum, m_HighestReceivedPacketNum;
 		// Bit n records receipt of highest - n. Bit 0 stays clear until
 		// the first authenticated packet, which may itself be packet 0.
 		std::bitset<SSU2_RECEIVE_WINDOW_SIZE> m_ReceivedPackets;
@@ -1561,6 +1599,8 @@ namespace transport
 		bool m_IsDataReceived, m_IsInvalidMessage;
 		bool m_ReceivedTermination;
 		bool m_AddressReceived = false; // SessionCreated Address block observed
+		bool m_ShouldSendToken = false; // Java PeerState2._shouldSendToken
+		std::optional<double> m_RemoteClockSkew; // in milliseconds, positive local ahead
 		double m_RTT;
 		double m_RTTDeviation; // RFC 6298 variation, in milliseconds
 		int m_MsgLocalExpirationTimeout;
