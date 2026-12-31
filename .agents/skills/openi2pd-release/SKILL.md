@@ -44,7 +44,7 @@ and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md) s
   `CHANGELOG.md`, `ChangeLog`, `SECURITY.md`, `.github/SECURITY.md`,
   `README.md`, `docs/release/4.1.0-readiness.md`,
   `docs/release/4.0.0-readiness.md`, `docs/ci.md`, `.agents/audits/ci/*`,
-  `docs/INTEROPERABILITY.md`, `docs/FEATURE-PARITY.md` and
+  `.agents/audits/interoperability/INTEROPERABILITY.md`, `.agents/audits/feature-parity/FEATURE-PARITY.md` and
   `docs/upstream-sync.md`.
 - `.github/workflows/release-preparation.yml`, the platform build and
   packaging workflows, `.github/actions/stage-candidate/` and the

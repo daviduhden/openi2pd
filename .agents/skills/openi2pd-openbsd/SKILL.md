@@ -150,6 +150,13 @@ Ask for:
   write/poll failure closes the composed queue instead of replaying a frame.
   Keep zero-budget idle sends distinct from Linux record-queue regressions;
   the imsg correction still needs its own OpenBSD execution evidence.
+- `ImsgChannel::AdoptValidated()` installs `Endpoint` enforcement on the
+  adopted channel and validates the outer imsg type/ID even on the
+  recoverable malformed-payload refusal path; `ImsgChannel` tests expect
+  `TooLarge` for an oversized Ping and the CMake `I2PD_HAVE_IMSGBUF_GET=1`
+  definition is public so the adapter and test compile the same accessor.
+  Preopened storage-root/descriptor checks reject `O_PATH` and non-read-only
+  directories.
 - The maintained port template delegates sample installation to
   `contrib/openbsd/port/install-examples.sh`, merged beside the external
   Makefile and invoked through `${.CURDIR}`. Do not require a new helper in
@@ -245,6 +252,18 @@ Ask for:
   directory, no final symlink, matching dev/inode/mode); diagnostics must not
   disclose the path. OpenBSD has no pidfd here: when `waitpid` returns ECHILD,
   retain lost wait authority without numeric signalling or claiming a reap.
+- OpenBSD `stdio` permits `sendmsg(2)`/`recvmsg(2)` on an already connected
+  inherited channel when no address or SCM_RIGHTS is supplied (the kernel
+  maps `SYS_sendmsg`/`SYS_recvmsg` to `PLEDGE_STDIO`); it also provides
+  `socketpair(2)`. Do NOT add `unix` to Supervisor/Log/Storage/Crypto/Admin
+  roles that create no sockets: `unix` would authorize new AF_UNIX
+  socket/bind/connect operations. Only Network keeps `unix` and optional
+  `recvfd`; no role grants `sendfd`. The `imsg` adapter enables fd passing
+  unconditionally and is documented/tested separately as requiring
+  `recvfd sendfd`; production worker channels remain `SOCK_SEQPACKET`.
+  `TestPolicySeparation`/`ExpectRoleChannelIO` prove sendmsg/recvmsg under
+  the minimal promise set. Keep pre-opened descriptor checks rejecting
+  `O_PATH` and missing `FD_CLOEXEC`.
 
 ## Do not
 
@@ -271,8 +290,11 @@ Ask for:
 
 - OpenBSD 7.7–7.9 expose `imsg_get()`; 8.0 replaced it with `imsgbuf_get()`
   (1/0/-1 instead of a total size). `build/CMakeLists.txt` probes
-  `imsgbuf_get` against `libutil` and defines `I2PD_HAVE_IMSGBUF_GET`; keep the
-  fallback compiling on the documented 7.7 floor rather than raising it.
+  `imsgbuf_get` against `libutil` and defines `I2PD_HAVE_IMSGBUF_GET` as a
+  public definition on `i2pd_privsep`; keep the fallback compiling on the
+  documented 7.7 floor rather than raising it. `Channel::AdoptValidated`
+  proves connected AF_UNIX peers on platforms without usable
+  `SO_ACCEPTCONN` instead of rejecting every descriptor on `ENOPROTOOPT`.
 
 ## Tracking
 

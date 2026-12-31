@@ -41,12 +41,26 @@ after a failed send, key change, disconnect and fragmented input.
 An interrupted fragment chain must be discarded. Bind trust and session
 actions to the selected query, account, network and current fingerprint.
 Keep the explicit F8 review and freeze private operations while a nick
-change is outstanding. Repeat leak checks with the actual distribution
+change is outstanding. OTRv3 SMP uses libotr's public initiate/respond/abort
+API only; secrets are 1..256 UTF-8 bytes, never persist or log, are cleansed
+from owned buffers and prompts, and completion persists verification only
+when the current active fingerprint still matches. Answering a peer question
+proves our identity but does not authenticate the peer; never copy or show
+the incoming question text. Local abort, timeout, protocol errors and terminal
+events emit `SMP_ABORT` where needed and call `otrl_sm_state_free` so secret
+MPIs do not persist. Repeat leak checks with the actual distribution
 provider. Use only its public cleanup API, even when source review
 suggests a provider-side allocation needs investigation.
 Review [provider constraints](../../../docs/architecture/otr.md) and
 `tests/test-irc-otr.cpp` against the distro's public headers. A provider
-round trip gives no evidence about other IRC clients.
+round trip gives no evidence about other IRC clients. Capture every
+libotr `Poll()`-generated frame per peer, validate/fragment it through the
+same bounded path, queue it for `Session::Tick`, and fail closed on poll
+corruption; allow OTR after a confirmed nickname change only while keeping
+the same active-fingerprint policy. PGP/MIME signature, control and
+ciphertext leaves are structurally validated but never exported as user
+attachments; wipe decrypted Windows cancellation output and cleanse
+move-only message/submission buffers on every path.
 
 When adapting garlic envelopes, select the wrapper from the recipient's
 published key type. Clear temporary key and envelope material on every
@@ -71,8 +85,8 @@ is never an acceptable workaround.
   key derivation, reseed, identity parsing and PQ negotiation.
 - Key/certificate length checks, algorithm identifiers and failure paths.
 - The current crypto and identity rows in
-  [`../../../docs/INTEROPERABILITY.md`](../../../docs/INTEROPERABILITY.md) and
-  [`../../../docs/FEATURE-PARITY.md`](../../../docs/FEATURE-PARITY.md).
+  [`../../../.agents/audits/interoperability/INTEROPERABILITY.md`](../../../.agents/audits/interoperability/INTEROPERABILITY.md) and
+  [`../../../.agents/audits/feature-parity/FEATURE-PARITY.md`](../../../.agents/audits/feature-parity/FEATURE-PARITY.md).
 - The threat model at
   [`../../../docs/security/threat-model.md`](../../../docs/security/threat-model.md).
 
@@ -82,7 +96,7 @@ is never an acceptable workaround.
   — assets, adversaries and key-flow constraints.
 - [`../../../docs/security/memory-safety-2026.md`](../../../docs/security/memory-safety-2026.md)
   — crypto/ratchet findings and residual risks.
-- [`../../../docs/INTEROPERABILITY.md`](../../../docs/INTEROPERABILITY.md) —
+- [`../../../.agents/audits/interoperability/INTEROPERABILITY.md`](../../../.agents/audits/interoperability/INTEROPERABILITY.md) —
   Java cryptographic behavior and known divergences.
 - [`references/crypto-boundaries.md`](references/crypto-boundaries.md) — key
   surfaces, fail-closed rules and test map.
@@ -773,7 +787,7 @@ decision, test vectors, provider matrix and residual risk. Keep `PARITY-*` and
 
 - [Cryptographic boundaries](references/crypto-boundaries.md)
 - [Threat model](../../../docs/security/threat-model.md)
-- [Interoperability audit](../../../docs/INTEROPERABILITY.md)
+- [Interoperability audit](../../../.agents/audits/interoperability/INTEROPERABILITY.md)
 - [Global policy](../../../AGENTS.md)
 
 When a provider derivation can fail, propagate its result through every

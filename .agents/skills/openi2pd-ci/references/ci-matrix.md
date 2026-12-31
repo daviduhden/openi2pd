@@ -107,7 +107,7 @@ service unit, RPM integration and README; it does not compile or load policy.
   `51415543679` (seven Homebrew style offenses), `51415564251` (service-contract
   SELinux checker CMake regex), `51415562961` (Agent Skills Perl inventory)
   and `51415543404` (metadata success) are recorded in `.agents/audits/ci.md` and
-  `docs/BUILD-REGRESSIONS.md`; they predate the static corrections and do not
+  `.agents/audits/build-regressions/BUILD-REGRESSIONS.md`; they predate the static corrections and do not
   validate the current tree.
 
 Platform-only tests register only on their host:

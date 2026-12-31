@@ -136,9 +136,28 @@ run Gradle, install an APK or run a device test.
 - Setup autostart reads/writes stay on `SETUP_IO` and catch runtime failures;
   deferred setup completion runs after the resume transaction through the
   main handler and `MainActivity.completeSetup()` reports acceptance before
-  clearing pending state. Every bundled `tunnels.d/*.conf` must stay
+  clearing pending state. Settings autostart reads/writes stay on `CONFIG_IO`
+  with independent read/write generations, catch worker `RuntimeException`
+  and executor rejection, restore/re-enable the row on failed writes and
+  report localized read/change failures. `MainActivity.attachBaseContext`
+  applies the saved night mode with
+  `AppCompatDelegate.setDefaultNightMode(...)` before calling
+  `super.attachBaseContext(base)`; never call `getDelegate()` before the
+  AppCompat base is attached. `UiAppearance.prepare` applies overlays and
+  dynamic color in `onCreate`. Every bundled `tunnels.d/*.conf` must stay
   commented out until explicitly enabled. Device validation still covers
-  stopped-completion resume, rotation and the `MainActivity` attach ordering.
+  stopped-completion resume, rotation, Settings failure paths and cold-start
+  theme ordering. About's exported-component check accepts only signature or
+  signatureOrSystem base permissions; `PROTECTION_FLAG_PRIVILEGED` never
+  upgrades a normal/dangerous permission. SAF open/write admission separates
+  declared length from verified provider extent and must not truncate after
+  cancellation or leak a creation token; cover those cases with the SAF JVM
+  fixtures and device providers.
+- Fastlane store metadata keeps `en-US`, `es-ES`, `ru-RU` and `zh-CN` title,
+  short description and full description fixtures under
+  `android/fastlane/metadata/android/`; keep the brand title `openi2pd`,
+  list those fixtures in `docs/file-headers.md`, and treat editorial review
+  plus store validation as pending until manual release work.
 
 - Keep the five navigation destinations synchronized with the bottom bar,
   landscape rail, width resources, saved back stack and tests. More owns
@@ -268,9 +287,20 @@ values have no direction qualifier.
   window identity before accepting replies. Pin UIDL selections to the
   listener and recheck them before retrieval. Keep Bcc envelope-only.
   A confirmed SAF text document never grants a path or a permanent
-  capability. Check `MailMessageTest`, `MailProtocolTest`,
+  capability. `MailMessage` projects HTML only through the bounded plain-text
+  `MailHtml` path (never a WebView/renderer), retains only safe bracketed
+  links and prefers plain text over HTML regardless of part order. Reply All
+  copies only validated visible To/Cc recipients and requires the current
+  account to be visible; SMTP prefers AUTH LOGIN and uses AUTH PLAIN only
+  when advertised, accepting RCPT 250/251/252. Keep RFC 2231 named-part
+  handling bounded. Check `MailMessageTest`, `MailProtocolTest`,
   `MailLifecycleTest` and `MailDocumentTest` plus provider cancellation
   on API 29 and rotation before and after the SMTP final marker.
+- Android IRC decodes the native `INVITE` event through `IrcClient.Kind`,
+  the isolated wire ordinals and `IrcPresentation`/`IrcViews` without
+  exposing host metadata; keep `irc_invited` and `mail_reply_all` in all four
+  locale catalogs and use caller-runs close tasks so retired channels cannot
+  leak descriptors.
 
 - Check HTTP compression reviews through both Binder and JNI. The
   built-in proxy alias `main` is read-only. Submit the returned ticket
@@ -1209,6 +1239,15 @@ does not resolve intentional ABI coverage or AGP deprecation findings.
   a device, project scripts, validators or compiler `-fsyntax-only` locally.
   Prepare checks for manual-only CI and use only static source inspection and
   read-only Git locally.
+- About security status is read-only and validates both cloud/device
+  extraction sections, base cleartext denial and rejection of any
+  `cleartextTrafficPermitted="true"`, and exported components' strong
+  protection levels (`signature`/`signatureOrSystem`); `privileged` is
+  only a flag and never upgrades a normal/dangerous base level; absent
+  optional components are not treated as exported. It reports manifest and
+  platform-policy declarations, not native seccomp/no-new-privs or isolated
+  service startup. Keep `RouterComponentAuthorityTest` device case and
+  `check-junit-reports.sh` fixture in sync when adding tests.
 - Do not bundle a JDK, add Kotlin/Compose, enable cleartext, export the service
   or reintroduce broad storage permissions.
 - Do not add main-thread JNI, unbounded snapshots, raw native pointers, raw

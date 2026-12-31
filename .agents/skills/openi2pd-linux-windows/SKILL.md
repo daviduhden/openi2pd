@@ -371,6 +371,38 @@ worker exit; retain both without removing containment to change results.
   `CreateProcess` returns. AppContainer profile SIDs are `FreeSid`-owned.
   A nested job cannot set UI limits; keep containment/resource limits, drop
   only UI restrictions, and retry without `JOB_LIST` once for a rejected job.
+- Route Windows worker children through an explicit minimal
+  `SystemDrive`/`SystemRoot`/`windir` environment and system working
+  directory; never inherit the launcher environment or CWD. MSYS2 tests
+  must stage the toolchain DLL closure beside their executables because the
+  minimal environment intentionally has no `PATH`. The staging checker
+  ignores unresolved `api-ms-win-*`/`ext-ms-win-*` API-set entries just as
+  its PE import pass does, but fails on every other unresolved loader entry
+  or malformed `ldd` line.
+- Restricted worker tokens are validated by effective privileges, disabled/
+  deny-only administrative groups, restricting SIDs, low integrity and the
+  default DACL, not `TokenElevation`: `LUA_TOKEN` created from an elevated
+  parent may retain `TokenElevation=1`. AppContainer capability SIDs must be
+  an exact enabled, non-deny-only set. Pipe DACLs must parse and canonicalize
+  SIDs and reject broad groups/capability SIDs parsed by SID, not only text.
+- `AcceptBound()` requires the expected container for every AppContainer
+  role, rejects a container for restricted-token roles and requires the peer
+  low-integrity level. `AcceptBoundTestPeer()` is an explicit test-only
+  same-process seam that skips only those spawn checks; never use it in
+  production. Fixed router storage requires a protected directory DACL
+  (`SE_DACL_PROTECTED`); update fixtures with private directory creation and
+  document operator ACL preparation.
+- Linux seccomp restrictions are tracked as independent bits plus a
+  monotonic socket scope, not enum order; a network bootstrap must not
+  suppress a later local-only/profile request. Cgroup-v2 paths reject `/`
+  and all-slash aliases, control values are single complete writes, and
+  failure after an earlier limit write is documented as non-transactional.
+  `SO_ACCEPTCONN` can be unsupported on Darwin/NetBSD; fall back to a
+  connected AF_UNIX peer proof rather than treating the getsockopt error as
+  a listener.
+- macOS credential protection reports `BLOCKED_BY_PLATFORM` until a
+  validated Keychain/native adapter exists; keep mail/IRC secrets memory-only
+  and do not infer support from source portability.
 
 - `i2pd` is a GUI-subsystem (`WIN32`) executable. A headless CTest launch can
   block with no console; bound the wait and use the exit status, and keep man

@@ -169,6 +169,36 @@ See `openi2pd-portability` for client/provider boundaries.
   and complete CAP replies before enabling negotiated behavior. Check
   NAMES membership against the local nickname before publishing a roster.
   OTR actions must bind the current query and the reviewed fingerprint.
+  OTR SMP uses a separate masked editor prompt sending one fixed `/otr smp `
+  prefix and sharing one exact secret parser with `Session::Command`; never
+  accept a literal shared secret through visible input, keep the editor/buffer
+  secret cleansed and never persist or log it. Timeout and protocol errors
+  emit a real `SMP_ABORT` TLV and release libotr SMP MPIs through
+  `otrl_sm_state_free`. IRCv3
+  `cap-notify`/`message-tags` negotiate through bounded CAP parsing and inert
+  unknown tags. NickServ/ChanServ password and `PASS`/`AUTHENTICATE` commands
+  remain blocked; do not add credential literal commands.
+- Keep SMTP `AUTH LOGIN` preferred when advertised and use the two-step
+  `AUTH PLAIN` exchange only when PLAIN is advertised; accept RCPT
+  250/251/252 as positive acceptance and never treat an unknown reply as
+  success. The adapter still has no TLS; keep that warning explicit.
+  Accept empty/header-only messages and decode RFC 2231 single/continued
+  display labels with contiguous homogeneous parts. HTML link targets are
+  visible bracketed text only for safe `http(s)`/`mailto` schemes and are
+  never opened. PGP/MIME security leaves validate structurally but never
+  become exportable attachments. `Message` is move-only with destructor
+  cleansing; keep `PgpMime` and workspace submission ownership RAII.
+- IRC `--alt-nick` is a one-shot registration fallback on nickname numeric
+  errors; unknown `CASEMAPPING` is nonfatal; `CHANTYPES` accepts `+`/`!`;
+  queued lines for a retired peer or self part/kick are canceled instead of
+  killing the session. Negotiate `invite-notify`, `chghost`,
+  `userhost-in-names` and `standard-replies` only after ACK; publish
+  `Invite` events without retaining host metadata. OTR poll-generated frames
+  follow the same bounded validation/fragmentation path and are drained by
+  `Tick`; allow OTR after a confirmed nickname change and admit unsolicited
+  bounded private queries. Keep mail confirmation prompts profile-aware,
+  the OpenPGP key screen reachable, and IRC selection/page navigation
+  visible; disabled optional features must report an explicit notice.
 - Keep `--openpgp` optional in `mail/UiInput.h` and the help synopsis.
   Bind protection to each draft. Require complete fingerprint and Bcc
   review before opening SMTP, leave uncertain drafts locked and omit
@@ -179,6 +209,12 @@ See `openi2pd-portability` for client/provider boundaries.
   installs the same locked candidate. No automatic unlock, submission,
   deletion or reuse of the credential prompt. Exercise these paths
   independently of `--attachments` and optional OpenPGP.
+  The saved-draft picker uses the bounded private `List` snapshot;
+  interrupted-draft recovery checks/removes only an owner-only, single-link
+  0600 staging leaf on Unix and stays manual on Windows. Contacts stay in
+  memory per account, validate display/routing operands, deduplicate without
+  changing account case and insert once into To/Cc/Bcc. Multi-term inbox and
+  draft filters operate only on in-memory headers/attachment names.
 - For `mail/main.cpp`, keep `--imap` on a confirmed mail route from
   7661 to an explicit `.i2p` destination on port 143. Allow no external
   override or automatic POP3 fallback. Check `CAPABILITY` and `AUTH=PLAIN`
@@ -360,6 +396,21 @@ display pending or failed settings writes alongside the applied values.
 - Status G cycles complete native windows independently of the
   terminal polling history. Keep a missing sample distinct from zero
   and draw the selected chart before the scrollable status fields.
+
+- The read-only `STATE` projection exposes `security.platform`
+  (runtime-detected ReactOS on Windows, plus FreeDOS on DJGPP),
+  `security.isolation` (`partial`/`monolithic`), worker-role markers
+  (confirmed log sink delivery/acknowledged slot, configured/delegated
+  other roles; network UDP/TCP markers report configured delegation even
+  while unbound, while `OperationalMetrics` keeps its 0/1/2 bound detail;
+  reseed uses installed verifier state) and legacy core
+  network/persistent-write bits. Translate all Status labels and role names
+  through the catalogs. Render them on Status and allow the CLI `isolation`
+  projection to parse them when present; never describe them as runtime
+  validation, sandbox-install proof or worker liveness, or hide legacy core
+  authority. Keep `daemon/TuiServerCommon.cpp`, `tui/ConsoleReport.h`,
+  `tui/main.cpp`, the four native catalogs and
+  `tests/check-control-security.cmake` aligned.
 
 - In `TORRENT-PAGE`, the row key is local to the reply. Display the
   absolute `.index` and pin the file revision when opening the prompt.

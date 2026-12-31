@@ -27,7 +27,10 @@ Read the [platform matrix reference](references/windows-optional-applications.md
 and the [experimental boundary reference](references/experimental-platforms.md)
 before changing a platform claim. Keep the capability matrix vocabulary in
 `applications/PlatformCapabilities.*` and `docs/platforms/compatibility.md`
-identical. ReactOS and FreeDOS are never "validated" from source review.
+identical. ReactOS and FreeDOS are never "validated" from source review;
+macOS remains source-only with credential protection/privilege separation
+reported `BLOCKED_BY_PLATFORM` until a validated Keychain/sandbox/XPC
+backend exists.
 
 ## Activate when
 

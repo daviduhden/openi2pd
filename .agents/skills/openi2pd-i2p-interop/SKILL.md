@@ -53,16 +53,16 @@ relabel old findings, fixtures or runs as 2.14.1 evidence.
 
 ## Inspect first
 
-- Read the [detailed parity register](../../audits/FEATURE-PARITY.md) and
-  [exchange evidence](../../audits/INTEROPERABILITY.md) for task IDs and
+- Read the [detailed parity register](../../audits/feature-parity/FEATURE-PARITY.md) and
+  [exchange evidence](../../audits/interoperability/INTEROPERABILITY.md) for task IDs and
   historical findings. Keep the public pages focused on observed behavior,
   version pins, gaps and client requirements.
 
 - The exact C++ parser/serializer and all of its call sites.
 - The matching Java class/function in the read-only reference checkout, if it
   is available to the coordinator.
-- [`../../../docs/INTEROPERABILITY.md`](../../../docs/INTEROPERABILITY.md) and
-  [`../../../docs/FEATURE-PARITY.md`](../../../docs/FEATURE-PARITY.md), including
+- [`../../../.agents/audits/interoperability/INTEROPERABILITY.md`](../../../.agents/audits/interoperability/INTEROPERABILITY.md) and
+  [`../../../.agents/audits/feature-parity/FEATURE-PARITY.md`](../../../.agents/audits/feature-parity/FEATURE-PARITY.md), including
   residual gaps.
 - Deterministic fixtures in `tests/interop/` and their provenance notes.
 - The relevant protocol document in
@@ -70,9 +70,9 @@ relabel old findings, fixtures or runs as 2.14.1 evidence.
 
 ## Reference sources
 
-- [`../../audits/INTEROPERABILITY.md`](../../audits/INTEROPERABILITY.md) —
+- [`../../audits/interoperability/INTEROPERABILITY.md`](../../audits/interoperability/INTEROPERABILITY.md) —
   Java class/function references, confirmed findings and open work.
-- [`../../../docs/FEATURE-PARITY.md`](../../../docs/FEATURE-PARITY.md) —
+- [`../../../.agents/audits/feature-parity/FEATURE-PARITY.md`](../../../.agents/audits/feature-parity/FEATURE-PARITY.md) —
   functional matrices for router, crypto, client services, torrents and
   administration.
 - [`../../../tests/interop/README.md`](../../../tests/interop/README.md) and
@@ -1013,7 +1013,12 @@ a new advertised network capability.
   retry metadata stays keyed to the original source and conditional
   validators are sent only there. Secret paths/queries stay out of logs.
 - BOB is loopback-only legacy: 16-session cap, 4 KiB command lines,
-  `getkeys` requires `bob.allowgetkeys`, no operand logging. The I2PControl
+  `getkeys` requires `bob.allowgetkeys`, no operand logging. `inhost`/`outhost`
+  accept IP literals synchronously or ASCII hostnames through the bounded
+  8 s asynchronous resolver; `.i2p`/`.i2p.alt` names are refused before DNS.
+  SAM UDP forward `HOST` has the same literal/hostname split with a 60 s
+  deadline, and I2P destination names are never sent to the system resolver.
+  The I2PControl
   AF_UNIX path is owner/type-checked, 0600, removed only while it is this
   process's socket and requires a same-UID peer. I2PControl password changes
   persist the native PBKDF2-HMAC-SHA256 artifact (not Java bcrypt), return
@@ -1276,6 +1281,46 @@ a new advertised network capability.
   floodfill RouterInfo lookups while own/hidden/unreachable/expiry rules
   remain.
 
+- SSU2 RouterInfo blocks accept an uncompressed RouterInfo when it fits
+  exactly (`size + 5 <= len`); request-flood forwarding is granted only for
+  an updated RI smaller than 3 KiB (3072 bytes), matching Java. Data packets
+  insert periodic DateTime every 256 packets and record established-phase
+  peer clock skew without terminating the session. Clean termination may
+  include NewToken for Java's unspecified/termination/timeout reasons when
+  a token is available and fits; a peer RouterInfo update during the data
+  phase refreshes that token decision from the new signed capabilities
+  (`ShouldSendSSU2Token`). PathChallenge/PathResponse framing accepts
+  bounded non-8-byte challenge sizes while only an exact 8-byte response
+  completes migration.
+- LeaseSet2 encrypted outer expiration is relative to its published time
+  and is NOT truncated to the next UTC midnight; only the 16-bit wire
+  maximum clamps it. LS2/MetaLeaseSet properties must be sorted 7-bit
+  ASCII keys and values with duplicate/malformed rejection: Java's
+  non-UTF-8 property reserialization cannot round-trip non-ASCII bytes.
+- NTCP2 Termination accepts a block of at least 9 bytes (trailing extension
+  bytes ignored); a hidden non-floodfill router admits an explicit
+  DatabaseLookup only for its own hash and returns only its own RouterInfo
+  without cache/nearest-peer leakage. HTTP/SOCKS numeric-target checks
+  canonicalize IPv6 literals and reject zone IDs, noncanonical embedded
+  IPv4 spellings and IPv6 forms whose embedded IPv4 is blocked/private/loopback
+  before resolution (canonical public IPv4-mapped/compatible/translated/6to4
+  literals remain allowed).
+- SAM pending UDP/STREAM-FORWARD hostname resolution may keep a teardown
+  probe on the tail of the control buffer while buffered complete commands
+  are parsed; use the probe-read state and `AppendControlRead()` rather than
+  blocking all buffered control commands or moving bytes under an active
+  read. Keep loopback pipelined CREATE/ADD/FORWARD regression coverage.
+- Native mail prefers advertised SMTP AUTH LOGIN and accepts AUTH PLAIN as
+  fallback; RCPT 250/251/252 are positive, empty/header-only messages are
+  valid, and HTML projection never opens links. Native IRC `USER`
+  normalization follows Java (`hostname`/`localhost`/`*` servername and
+  realname after the last colon); Java IRC filters and tunnel examples must
+  remain aligned with native DCC/XDCC refusal. OTR remains OTRv3 via libotr
+  4.1.1+ and never claims OTRv4/group/post-quantum parity; PGP/MIME
+  security leaves remain non-exportable. All mixed SusiMail/IRC/OTR/PGP
+  rows in the interoperability matrix are specification-only until an
+  authorized exact-revision run records artifacts.
+
 ## Do not
 
 - Do not compile, configure, build, run CTest, interop scripts, Java peers,
@@ -1308,8 +1353,8 @@ dynamic validation. Follow the coordinator-owned tracking rules and status vocab
 ## References
 
 - [Wire review and differential matrix](references/wire-review.md)
-- [Interoperability audit](../../audits/INTEROPERABILITY.md)
-- [Feature parity](../../../docs/FEATURE-PARITY.md)
+- [Interoperability audit](../../audits/interoperability/INTEROPERABILITY.md)
+- [Feature parity](../../../.agents/audits/feature-parity/FEATURE-PARITY.md)
 - [Global policy](../../../AGENTS.md)
 
 Verify the pinned named reference tag directly. Resolve historical Java

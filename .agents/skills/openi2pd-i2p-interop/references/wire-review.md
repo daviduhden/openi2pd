@@ -35,8 +35,8 @@ inspection or parser vectors alone, and never weaken security for parity.
   validation provenance.
 - Location: external read-only checkout selected by the coordinator; never
   vendored into this repository or downloaded by a build.
-- Source of truth for open work: `docs/INTEROPERABILITY.md` and
-  `docs/FEATURE-PARITY.md`.
+- Source of truth for open work: `.agents/audits/interoperability/INTEROPERABILITY.md` and
+  `.agents/audits/feature-parity/FEATURE-PARITY.md`.
 
 ## Surface map
 

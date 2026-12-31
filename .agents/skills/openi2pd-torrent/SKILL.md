@@ -46,9 +46,14 @@ piece to release its slot by completing. Never start a fresh low-priority
 piece on that path. Recheck the epoch under the reservation lock.
 
 In the mixed Snark fixture, bind roles across topics and stop markers
-to the current stage. Wait for EOF after a stop response. Reinstall
-unchanged metainfo on the stopped Java receiver before retrying a
-damaged piece. Check final traffic, files and both stop closures before
+to the current stage. Wait for EOF after a stop response and require the
+stationary seeder to drain its old peer list (Java seed peers or native
+`detail.peers == 0`) before publishing the damaged payload. In Java-receiver
+lanes remove the stopped `Snark` from its `SnarkManager` and re-add a fresh
+one from the saved metainfo, keeping the manager destination for tracker
+identity binding; keep the stopped receiver baseline in the aggregate
+download counter and assert the fresh peer ID, piece count and stable
+recheck. Check final traffic, files and both stop closures before
 recording a result. Compare `tests/check-snark-interop.cmake` and the
 manual Linux job when an interop contract changes.
 
@@ -783,9 +788,32 @@ A typed null completion and an allocation exception are separate paths.
   these views into owning JSON values on the torrent service thread.
   Keep missing metainfo fields empty, and exercise escaping and absence
   through the existing loopback RPC security regression.
+- RPC `torrent-get` also reports real `isPrivate`, optional `dateCreated`
+  and `peersFrom` connection origins; omit unsupported telemetry
+  (`isStalled`, labels, queues, seed-ratio fields) instead of inventing
+  defaults and keep omitted fields `null` in table format. `torrent-get`
+  `files[].name` is derived lexically from validated metainfo layout with
+  generic separators and never probes the mutable filesystem path;
+  `trackerStats` omits unmodeled scrape/start/timeout fields and reports
+  `announceState` only as observable 0/1 and `nextAnnounceTime` as 0 when
+  overdue/unscheduled. `session-get` reports UTF-8 paths, the
+  unknown-capacity `-1` sentinel, engine/tunnel peer bounds and
+  `TORRENT_PORT`. `torrent-set` validates in the fixed order `trackerAdd`
+  URL syntax, `ids` scope, unsupported fields, then one atomic
+  common-tracker update; reject unsupported keys with fixed errors instead
+  of ignoring them, and keep file priorities on the native administrative
+  load gate. `tests/test-torrents-rpc.cpp` pins this
+  contract and must stay in `I2PD_TORRENT_TESTS` with security/memory labels.
   Imported bencode byte strings may be invalid display text: share
   `IsValidTorrentMetaText` with editing validation and omit invalid RPC
   text without modifying the original metainfo or infohash.
+
+- The per-torrent DHT peer cache keeps at most
+  `MAX_DHT_PEERS_PER_TORRENT` evictable remote entries plus one protected
+  local/rendezvous slot. A full cache admits a remote peer by evicting an
+  expired entry first, then the oldest timestamp, with a deterministic hash
+  tie-break; remote announcements cannot refresh or replace the local slot.
+  Keep `TestPeerCacheEviction` aligned when changing admission.
 
 - `TorrentsRPCServer` callbacks own an internal state instead of borrowing
   the facade. Sessions weakly reference it, admission is capped at 16, and
@@ -1008,7 +1036,17 @@ A typed null completion and an allocation exception are separate paths.
   session -> torrent -> peer as one staged operation with no partial debit;
   web seeds charge session+torrent only; cancels retain the debit; peer
   budgets reset on teardown and torrent budgets on stop. `limits-v1` stays
-  unchanged; these keys are config-only. A daemon-wide cross-tunnel
+  unchanged; these keys are config-only. `maxfilespertorrent` (default 2000,
+  hard 10000) bounds metainfo admission/preview/creator traversal early;
+  the default per-torrent peer ceiling is 24 (Java
+  `I2PSnarkUtil.MAX_CONNECTIONS`) with explicit ceilings up to the hard 40
+  preserved. Configuration is read from the section key
+  `maxfilespertorrent`. Local verification pending blocks tracker announce,
+  seed flags, DHT `CanAnnounce`/`CanPublish`/seed visibility and deferred
+  discovery except explicit stopped/unannounce cleanup; completion resumes
+  pending discovery. DHT lookup/announce requires an awake tunnel pool
+  (`WakePool()`), and the periodic DHT schedule does not advance while the
+  pool is waking. A daemon-wide cross-tunnel
   coordinator and runtime UI edits remain follow-up work.
 - `SNARK-012` retains per-file recheck, typed results, global multi-tunnel
   coordination, exact Java torrent-wide rate semantics if desired, and live
@@ -1089,10 +1127,14 @@ A typed null completion and an allocation exception are separate paths.
   Re-read IsStopped after a resume because missing peer identity blocks
   the transition even with valid metadata.
 - Comments stay disabled by default and private torrents never exchange them.
-  `filter` is an ignored 0..64-byte hint; TAB is normalized to a space, other
-  C0/DEL/C1 controls are rejected. Dedupe uses a normalized owner/text key
-  (whitespace collapse, zero-width removal) while storing the original text;
-  peer replays cannot change a rating. Only a revision-bound operator
+  `filter` is an ignored optimization hint regardless of its type, content
+  or length; only the overall bencode/payload bound applies. Wire ages map
+  negative values to now and floor pre-2005 results at Java's 2005 epoch
+  (1104537600) with safe int32 saturation; TAB is normalized to a space and
+  other C0/DEL/C1 controls are rejected. Dedupe uses a normalized owner/text
+  key (whitespace collapse, zero-width removal) while storing the original
+  text; peer replays cannot change a rating and content dedupe intentionally
+  ignores timestamps. Only a revision-bound operator
   action on a visible record with the persisted local flag can edit a
   vote. Test spoofed owner labels, unhide and migration from multiple
   local ratings together. Anonymous entries have a
@@ -1354,4 +1396,9 @@ a later durability-write failure, keep the root valid and block its
 `.openi2pd-state` child rather than making the root a regular file.
 When a tracker datagram receiver or session is unavailable, report it
 through the normal tracker failure/backoff path instead of dropping the
-request silently.
+request silently. Torrent/resume/log diagnostics use `LogPathLabel()`
+leaf labels or info-hash identifiers rather than full filesystem paths;
+`DirectRemoveArtifact` for Sybil artifacts requires an owner-only private
+directory/leaf and fsync, and `mail::workspace::PrivateFile::RemoveStage`
+handles the two-link publication crash state only after verifying the
+unique published leaf in the same store.

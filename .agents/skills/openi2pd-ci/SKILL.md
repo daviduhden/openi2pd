@@ -37,7 +37,7 @@ in sync. Only the supervisor can authorize the selected revision.
 Every manual entry calls `reusable-supervisor.yml` before checkout. Keep
 the runner job's first two keys as `needs` and `if`. Check the gate result,
 current attempt and any listed opt-in together, including on signing jobs.
-Review the [external rules](../../../docs/ci/SUPERVISOR-APPROVAL.md),
+Review the [external rules](../../../.agents/audits/ci/SUPERVISOR-APPROVAL.md),
 `VALIDATION_WORKFLOW`, `VALIDATION_SHA` and the optional distinct Windows
 `VALIDATION_WORKFLOW_SHA` without authorizing or dispatching a campaign.
 Select both Linux opt-ins when comparing full CTest with the SAM TSV.
@@ -378,7 +378,7 @@ even when the Windows compiler has yet to reach the new target.
   SELinux `portcon` compile, Mock timeout/exit 137 and Atomic VM missing
   `/dev/kvm`; `51415564251` hit the service-contracts SELinux checker CMake
   regex error; `51415562961` failed the Agent Skills perlcritic inventory.
-  Record these as historical evidence in `.agents/audits/ci.md`/`.agents/audits/BUILD-REGRESSIONS.md`,
+  Record these as historical evidence in `.agents/audits/ci.md`/`.agents/audits/build-regressions/BUILD-REGRESSIONS.md`,
   require fresh runs on the published revision after static corrections, and
   never invent outcomes for in-progress/unavailable runs or treat a successful
   sibling/metadata job as package validation. The complete default manual
@@ -1103,7 +1103,7 @@ and termination stack still do not identify the failing initializer.
   and leave its execution Pending CI until the manual matrix passes.
 - Supervisor approval and pending validation tracking live in
   `.agents/workflows/SUPERVISOR-APPROVAL.md`, `.agents/tracking/PENDING-VALIDATIONS.md`,
-  `docs/ci/VALIDATION-MATRIX.md` and `.agents/audits/ci/REGRESSION-HISTORY.md`.
+  `.agents/audits/ci/VALIDATION-MATRIX.md` and `.agents/audits/ci/REGRESSION-HISTORY.md`.
   Environment rules (required reviewers/branch policy) are external
   GitHub settings that static files cannot prove; workflows remain
   `workflow_dispatch` and agents never dispatch, rerun or watch runs.
@@ -1406,7 +1406,7 @@ default-constructed steady_timer has epoch expiry (`time_point{}`), not
 Shell checkers shared with OpenBSD must use POSIX ERE instead of GNU
 `\b` word boundaries.
 
-Keep `docs/ci/PENDING-VALIDATIONS.md` on the
+Keep `.agents/audits/ci/PENDING-VALIDATIONS.md` on the
 `ID/Component/SHA/Workflow/Platform/Priority/Reason/Status` columns and
 default new cases to `AWAITING_SUPERVISOR_APPROVAL`. Split Perl regular
 expressions under `RegularExpressions::ProhibitComplexRegexes` into short
@@ -1414,3 +1414,15 @@ named `qr//` chunks instead of suppressing the policy. Unix port source
 archives must include hidden repository files except `.git`, and every new
 shell helper or required TUI test belongs to the syntax, checker and
 verdict inventories.
+- The manual Linux `interop` job requires Perl, selects `interop-static` and
+  `snark-interop-static`, and lists both in `check-ctest-verdicts.pl`;
+  `validation.yml` `skills-static` runs `check-snark-interop.cmake`.
+  `snark.tsv` currently has 26 explicit rows (TEST-4701–4726, with 4724–4726
+  open magnet variants). CMake list variables split on semicolons: protect
+  semicolons in scenario rows before line splitting (TEST-4725 contains
+  them), and check the real `-P "${CMAKE_CURRENT_SOURCE_DIR}/..."` inventory
+  spelling. Keep `TEST-4801` for the SAM stream report, not TEST-0439.
+- Historical 4.2.0 proxy evidence emitted `PROXY_PROBE_OK socks-negative
+  reply=2`; the tightened probe requires Java `reply=2,4` plus exact EOF and
+  has no current-source run. Parser fixtures remain historical 2.13.0
+  provenance; never cite them as 2.14.1 validation.

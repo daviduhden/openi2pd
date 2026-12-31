@@ -808,9 +808,19 @@ the direct file as a fallback.
   receive, reject pre-queued records with a nonblocking peek, and close the
   channel on violation-budget exhaustion. Keep `MessageSpec` validation and
   send-side checks synchronized with the registry; rejected decoded payloads
-  are cleansed before discard. OpenBSD imsg adoption rejects non-AF_UNIX,
+  are cleansed before discard. OpenBSD imsg `AdoptValidated()` applies the
+  `Endpoint` policy and the malformed-payload refusal path validates the
+  outer imsg envelope before replying; adoption rejects non-AF_UNIX,
   listening and pre-queued descriptors, and a received descriptor is
   detached before `imsg_free` and closed exactly once on decode failure.
+  Production OpenBSD worker channels remain `SOCK_SEQPACKET` because the
+  16 KiB imsg ceiling cannot carry 32 KiB router-storage replies.
+- Windows `AcceptBound()` requires the expected container for AppContainer
+  roles, no container for restricted-token roles and low peer integrity;
+  `AcceptBoundTestPeer()` is an explicit test-only same-process seam and must
+  not be used by production code. Protected directories/files require
+  protected user/SYSTEM DACLs; inherited directory DACLs are refused, and
+  the temporary/persistent storage helpers use `IsPrivateDirectoryInput()`.
 - Windows `ConnectBound` verifies the server PID/session without opening the
   supervisor token from the container; pipe receives use exactly the max
   frame size, failed pipe I/O closes the channel, and worker standard
@@ -950,3 +960,18 @@ handle for the data directory and every intermediate component, including
 direct-leaf selectors, until the leaf read completes. Supervisor and
 direct IPC spawn refuse policy-only roles before creating an AppContainer,
 pipe or process, and AppContainer path grants refuse reparse points.
+Windows worker pipes use canonical SID validation and a low-integrity
+no-write-up SACL when serving low-integrity/AppContainer peers; restricted
+tokens validate enabled privileges/admin denial, restricting SIDs, low
+integrity and a private default DACL rather than `TokenElevation`.
+`CreateProcessW`/`CreateProcessAsUserW` must include
+`CREATE_UNICODE_ENVIRONMENT` with the minimal system-only environment and
+system working directory. Real service-account SACL acceptance and token
+layout remain manual Windows validation.
+- On OpenBSD, `stdio` alone covers `sendmsg(2)`/`recvmsg(2)` on an inherited
+  connected channel without an address or descriptor passing; do not grant
+  `unix` to Supervisor/Log/Storage/Crypto/Admin roles that create no sockets.
+  Keep `unix` only for Network, `recvfd` opt-in for socket handoff, and no
+  `sendfd`. The imsg adapter enables fd passing and is documented separately
+  from production `SOCK_SEQPACKET` channels. Keep O_PATH/close-on-exec checks
+  on pre-opened roots and descriptors.

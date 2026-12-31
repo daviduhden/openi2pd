@@ -48,7 +48,7 @@ Use with `SKILL.md`. This is a source map, not a parity or isolation claim.
     until serialized disk cleanup succeeds; stale jobs must not mutate a
     replacement. Delete native settings even when retaining payload. Cleanup
     failures retain the reservation until daemon restart; see
-    [`local state`](../../../docs/torrent/local-state.md) for backend limits.
+    [`local state`](../../../../docs/torrent/local-state.md) for backend limits.
 12. Local metainfo ceiling is 8 MiB; BEP 9 peer metadata ceiling is
     1,638,400 bytes (100 blocks). Peer advertisement/acceptance must use the
     peer ceiling without lowering local import/persistence limits.

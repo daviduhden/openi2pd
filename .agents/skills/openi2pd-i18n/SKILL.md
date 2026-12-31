@@ -105,6 +105,15 @@ the text crosses a protocol/IPC boundary.
   `values-zh-rCN`; `locales_config` uses `zh-CN` and `localeFilters` uses `zh-rCN`
   with `zh-CN` as the per-app tag. `values-zh` alone is forbidden because it
   would also match Traditional Chinese.
+- Fastlane store metadata under `android/fastlane/metadata/android/` keeps
+  the same four locales (`en-US`, `es-ES`, `ru-RU`, `zh-CN`) with the unchanged
+  `openi2pd` title and no added download claims; those text fixtures are
+  listed in `docs/file-headers.md` and their translations remain pending
+  editorial review.
+- Optional application sources `mail/main.cpp` and `irc/main.cpp` are harvested
+  by `i18n/check-i18n-catalogs.pl`; every new visible `tr(...)` key, including
+  OTR SMP states/prompts, mail contacts, search and staging recovery, must be
+  added to Spanish, Russian and Simplified Chinese alongside the source.
 - TUI `Put` takes terminal columns, not bytes; use `DisplayWidth`/`FitUtf8`
   and never advance tab layout by `std::string::size()` for translated text.
 - Native selection precedence: explicit `--lang` / configuration, then
@@ -332,6 +341,16 @@ affirmative keys in localized confirmation prompts.
   `std::string(...)` before concatenation (TUI status/footer builders do this).
   `check-i18n.cmake` rejects the unwrapped pattern in `tui/main.cpp`; a new
   rendering helper must follow the same shape.
+- IRC SMP prompt `Enter to continue · Esc cancel` and TUI worker labels
+  (`Platform`, `Isolation`, `Active workers`, `Core network and writes`,
+  `partial`, `monolithic`, `log`, `artifacts`, `router-storage`, `signer`,
+  `reseed`, `network-udp`, `network-tcp`) are present in all three translated
+  native catalogs; keep source keys exact and preserve free-form `Enter`/`Esc`
+  tokens. Android About QR accessibility key `identity_qr_accessibility`
+  stays in all four Android catalogs. Mail Android uses `mail_reply_all`;
+  IRC Android uses `irc_invited`; desktop optional clients use the active
+  mail confirmation labels, `Invited`, disabled-feature notices and visible
+  IRC selection/page hints in all supported catalogs.
 - The December 25e continuation added four-catalog keys for Android
   address-book conflict review (`address_book_conflict_*`), Android/torrent
   creation web-seed hints/errors (`torrent_create_web_seed*`), Android

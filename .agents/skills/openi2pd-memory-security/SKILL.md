@@ -1369,11 +1369,17 @@ so asynchronous lookups complete even when registration is refused.
   credentials reject uid 0 and gid 0 and return value snapshots; SELinux
   capability grants are core-only least privilege and unreadable confined
   contexts fail closed.
-- Async client ownership: SAM STREAM FORWARD hostname resolution uses a
-  generation/weak owner, deadline timer and cancellation in Terminate();
-  SOCKS UDP relay registrations are reset and the trusted port released once
-  on teardown. NTCP2 establishment uses a total session deferred deadline,
-  and SSU2 fragment expiry uses immutable first-fragment time.
+- Async client ownership: SAM STREAM FORWARD and SESSION CREATE/ADD UDP
+  forward hostname resolution use generation/weak owners, deadline timers
+  (60 s), a bounded pending-read probe for client teardown and cancellation
+  in Terminate(); BOB `inhost`/`outhost` resolution uses an 8 s deadline,
+  sequential hostname queries, one bounded read, a pending-session registry,
+  nickname/proxy revalidation before commit and cancellation on
+  stop/destruction. `.i2p`/`.i2p.alt` and invalid numeric/hex shorthand never
+  reach the system resolver. SOCKS UDP relay
+  registrations are reset and the trusted port released once on teardown.
+  NTCP2 establishment uses a total session deferred deadline, and SSU2
+  fragment expiry uses immutable first-fragment time.
 
 - 2026-12-24 preventive audit fixes: pool deleters retain shared state;
   SSU2 endpoint snapshots use a mutex; `RouterContext` publishes COW address
@@ -1465,6 +1471,28 @@ so asynchronous lookups complete even when registration is refused.
   never writes on Stop/destructor. Encrypted LeaseSet2 cache decryption in
   NetDb/Destination must install a fresh inner destination object and must
   not hold netDb/lease-set locks across decryption.
+- POSIX namespace durability uses `i2p::fs::SyncDirectory()` only for
+  directory descriptors: `EINVAL`, `ENOTSUP` and `EROFS` do not turn an
+  already completed rename/link/unlink into failure, while file `fsync()`
+  and every other error remain strict. Route new persistence helpers through
+  this policy instead of hard-coding directory `fsync`.
+- OTR asynchronous SMP frames must be merged with the requested operation
+  result before any early return; validate malformed operation arguments
+  before taking pending frames so a timeout abort is never dropped. Retiring
+  or replacing a conversation during Start/query must not clear those queued
+  abort frames; only an explicit Forget/reset retires them with the peer. In
+  the IRC session, discard a bounded pending provider group when its peer is
+  no longer eligible or output is temporarily full instead of disconnecting
+  the whole session; malformed provider frames remain fatal.
+- `mail/Mime.h` `Message` is move-only with a destructor that cleanses
+  body, attachment bytes and protected wire; honor its move assignment
+  cleansing and keep `Submission`/MailContent RAII ownership intact.
+  RFC 2231 continuations must have contiguous indices from zero with
+  homogeneous encoding and stay display-label-only; PGP/MIME security
+  leaves are structurally decoded/cleansed without entering the exportable
+  attachment list. On Windows cancellation, wipe decrypted `Opened` bytes,
+  and on OpenBSD use the libc `closefrom(3)` call rather than the worker
+  helper type. Android safe HTML projection remains bounded plain text.
 
 ## Do not
 
@@ -1566,3 +1594,10 @@ independent counter. Windows direct-leaf private reads must pin the
 configured data directory even when the selector has no intermediate
 directory. POSIX worker path walks reject `..` components instead of
 passing them to `openat`.
+- Ordinary logs must not interpolate full local paths; use
+  `i2p::fs::LogPathLabel()` (validated leaf or `<path>`). Mail staging
+  recovery accepts a crash-left `nlink==2` stage only when the unique other
+  link is a private local leaf with the same inode in that store and then
+  removes only the stage link. Sybil direct removal validates owner-only
+  private directory/leaf mode, single link and fsync; Windows requires
+  protected user/SYSTEM directory DACLs.

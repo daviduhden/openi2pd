@@ -166,7 +166,7 @@ Before moving policy text, distinguish file-specific required phrases in
   the new owner. Inspect installed links separately from repository links,
   including docs/mkdocs.yml, CMake filters and manual packaging checks.
   Update the three localized quick starts when user commands change.
-Keep docs/BUILD-REGRESSIONS.md focused on portable diagnostics. Preserve
+Keep .agents/audits/build-regressions/BUILD-REGRESSIONS.md focused on portable diagnostics. Preserve
 historical filenames and link to jobs for the revision that emitted
 each diagnostic. Identify later path migrations separately.
 Separate per-proposal implementation evidence from the results of
@@ -205,7 +205,7 @@ available.
   for file scope and list the subset included in each dispatch. Record
   corrections against the failing job before citing a later passing run.
 
-- The PROP register in docs/FEATURE-PARITY.md owns the ID inventory.
+- The PROP register in .agents/audits/feature-parity/FEATURE-PARITY.md owns the ID inventory.
   Count rows instead of expanding a continuous range. The bootstrap
   review was merged into PROP-013 before approval. Cross-link status
   changes to the exact code revision and manual run in .agents/tracking/PROGRESS.md.
@@ -304,7 +304,7 @@ available.
   `en/es/ru/zh-Hans`, Android `en/es/ru/zh-CN`, English fallback, `zh-TW`/
   `zh-Hant` fallback, plural arity and the translated/identifier boundary.
   README, the docs index and the configuration table must link it.
-- `docs/FEATURE-PARITY.md` compares behavior, not UI architecture. Pin every
+- `.agents/audits/feature-parity/FEATURE-PARITY.md` compares behavior, not UI architecture. Pin every
   Java source claim to the official revision and pair wire claims with the
   normative spec. Reconcile current-state rows when later native work closes
   an older gap; preserve dated history as historical evidence. Source review
@@ -349,7 +349,7 @@ available.
   `security-integration-static` contract checks the linked files and docs
   navigation; remote GitHub settings remain pending administrator validation.
 
-- Historical CI inventories (`.agents/audits/ci/*.md`, `.agents/audits/BUILD-REGRESSIONS.md`,
+- Historical CI inventories (`.agents/audits/ci/*.md`, `.agents/audits/build-regressions/BUILD-REGRESSIONS.md`,
   `.agents/audits/testing.md`, parity TSV) must separate static corrections from
   validated runs, scan successful jobs for warnings/skips, never turn a
   malformed input or test fixture failure into a compiler diagnosis, and keep

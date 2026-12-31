@@ -95,6 +95,15 @@ run tests.
   already present, adapted, omitted, deferred) and reason.
 - Preserve upstream notices and first-party license headers; do not relicense
   imported files.
+- Keep documentation and tools pins distinct: the documentation comparison
+  pin may advance after read-only GitHub verification, while the tools pin
+  must match `docs/tools/provenance.md` and the imported `tools/` snapshot
+  until all manifests and provenance are refreshed together.
+- When porting copied tunnel-guide examples, keep `signaturetype` spelling,
+  comments on their own lines (everything after `=` is part of the value),
+  I2P base64 PSKs (`-`/`~`) and accurate HTTP proxy examples; follow
+  `docs/upstream-sync.md` and record verified tips in
+  `.agents/audits/upstream-sync.md`.
 
 ## Reconstruct the review window
 

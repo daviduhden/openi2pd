@@ -230,7 +230,11 @@ Ask for exact paths and package names. Do not let them run `dpkg-buildpackage`,
   and version, own no `/etc` or `/var` paths, add no `/etc/i2pd` migration
   and carry no fetcher/hash/lockfile/base32 origin. Their service modules
   are disabled by default, preserve `i2pd.service`/`i2pd` paths, use
-  foreground mode with 660-second stop budgets; the Guix Shepherd
+  foreground mode with 660-second stop budgets; the NixOS module also
+  carries the canonical `OPENI2PD_RESTART=systemd-v1`, exit-status `75`,
+  restart limits and compatible hardening directives, while omitting
+  `PrivateDevices` and `SystemCallFilter` for the documented `/dev/log`
+  and unproven allow-list reasons. The Guix Shepherd
   `make-kill-destructor` process-group signal caveat must not be equated
   with systemd `KillMode=mixed`. `scripts/packaging/check-packaging-inventory.pl`
   rejects Python, GNU make calls, network fetchers, embedded checksums and
@@ -553,7 +557,7 @@ of manager startup and of the existing start-limit settings.
   `pkgconfig(systemd)`/SELinux `portcon`/Mock timeout exit 137/Atomic VM
   missing KVM, `51415564251` service-contract SELinux checker CMake regex,
   `51415562961` Agent Skills Perl inventory) are recorded in `.agents/audits/ci.md`
-  and `docs/BUILD-REGRESSIONS.md`. The default manual transport on
+  and `.agents/audits/build-regressions/BUILD-REGRESSIONS.md`. The default manual transport on
   `79cf34a95` (2026-12-24) subsequently passed: Arch/Artix all ten rows
   `51612639313`, Fedora 44/45/Rawhide plus Mock/SELinux compile
   `51612645099`, Packaging `51612650351`, Debian derivatives including
@@ -745,7 +749,7 @@ of manager startup and of the existing start-limit settings.
   `check-doc-links.pl`, `check-doc-nav.pl`, `check-workflows.pl` and the
   packaging checkers in the manual static jobs; keep dynamic lanes pending
   until a manual run passes, and record exact historical run failures/fixes
-  in `.agents/audits/ci.md`/`.agents/audits/BUILD-REGRESSIONS.md` without inventing outcomes.
+  in `.agents/audits/ci.md`/`.agents/audits/build-regressions/BUILD-REGRESSIONS.md` without inventing outcomes.
   No AUR, COPR, PPA, Arch/Artix/Fedora repository or bottle publication is
   allowed without explicit authorization in the active prompt for that
   specific publication; authorization does not carry over.
@@ -780,6 +784,29 @@ of manager startup and of the existing start-limit settings.
   from separate rules.
 - CI artifact uploads must stay inside `GITHUB_WORKSPACE`; `upload-artifact`
   v4 skips absolute paths such as `/tmp/static-file`.
+- Linux static-musl, Docker/OCI, Homebrew and Guix CMake invocations must
+  explicitly pass `-DWITH_HARDENING=ON`; checks in `check-packaging.cmake`
+  pin all four. Distribution/static scripts must not silently drop project
+  fortification/PIE/RELRO defaults.
+- IRC examples keep destination identities separate: ILITA uses
+  `irc-keys.dat` on local port `6668`, Irc2P uses `irc-irc2p-keys.dat` on
+  `6669` in desktop and Android assets; packaging/Android checkers reject
+  shared key files or colliding ports.
+- SysVinit `prepare_directory` validates an existing directory's owner
+  (`$I2PD_USER`), group (`$I2PD_GROUP`) and exact `0700`/`700` mode instead
+  of accepting it; keep `debian/i2pd.init` (symlink) identical. SELinux
+  guide installation examples must match the current candidate package
+  version (4.3.0 currently), not the obsolete 4.1.0 RPM.
+- `check_irc_example` in `tests/check-packaging.cmake` must parse the
+  commented example format (optional leading whitespace and one optional `#`
+  per line before `[section]`/keys), reject duplicate keys/sections and
+  reused identity files, and keep positive/negative fixtures. The Windows
+  MSYS2 staging step resolves `ldd`/`cygpath`/`realpath` paths, stages the
+  canonical `/clang64/bin` closure, verifies copies and checks PE imports;
+  `check-ci-runtime-contracts.cmake` pins `CREATE_UNICODE_ENVIRONMENT` and
+  the minimal environment/CWD for both CreateProcess variants. Keep
+  `2b9d7aec32d0` present/adapted in the upstream ledger (Streaming saved
+  packets bounded to 64 per stream).
 - Debian Lintian overrides are scoped by binary package: an
   `i2pd-tui:` tag belongs in `debian/i2pd-tui.lintian-overrides`, not the
   daemon's `i2pd.lintian-overrides`. `debugedit` may report unknown DWARF
