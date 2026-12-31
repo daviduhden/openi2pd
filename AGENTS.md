@@ -30,19 +30,96 @@ continue the authorized work. Follow [coordination](.agents/workflows/SUBAGENT-C
 **NO PREMATURE FINAL RESPONSES.**
 **NO EXECUTION OF SUBSEQUENT INDEPENDENT PROMPTS UNTIL THE CURRENT PROMPT HAS FULLY TERMINATED.**
 
+## Permanent continuity and parallel-development policy
+
+These rules apply to every session and remain in force across prompts,
+interruptions and context compaction. In this section and the referenced
+workflows, MUST, MUST NOT, SHOULD and MAY are normative.
+
+1. Process one independent prompt at a time. When the environment exposes a
+   queue and lets the coordinator control ordering, process prompts FIFO. A
+   clarification, extension or correction to the active task MUST be
+   incorporated immediately; an explicit cancellation or priority change has
+   immediate precedence. A later independent prompt MUST remain untouched
+   until the active prompt has passed the synchronization barrier and
+   emitted its final response. NEVER anticipate, delegate or mix a queued
+   prompt, abandon an active prompt because another is pending, or emit a
+   final response while delegated work is active.
+2. Launch several specialized read-only subagents before implementation and
+   continue using subagents for reconnaissance, investigation, design,
+   implementation, refactoring, documentation, test preparation, independent
+   review, integration and recovery of forgotten work.
+3. Maintain the centralized cumulative inventory in
+   [`.agents/tracking/MASTER-TODO.md`](.agents/tracking/MASTER-TODO.md) together
+   with [TASKS](.agents/tracking/TASKS.md), [WORKSTREAMS](.agents/tracking/WORKSTREAMS.md),
+   [DEPENDENCIES](.agents/tracking/DEPENDENCIES.md), [TODO](.agents/tracking/TODO.md),
+   [PROGRESS](.agents/tracking/PROGRESS.md), [CONTINUATION](.agents/tracking/CONTINUATION.md),
+   [PENDING-VALIDATIONS](.agents/tracking/PENDING-VALIDATIONS.md),
+   [DECISIONS](.agents/context/DECISIONS.md) and [BLOCKERS](.agents/tracking/BLOCKERS.md).
+   Every task retains a stable ID, objective, origin, priority, state,
+   dependencies, files, owner, work done/remaining, risks, acceptance criteria,
+   prepared tests, pending validation and next concrete action.
+4. Recover every unfinished compatible instruction and partial implementation
+   before starting a new phase; never silently drop old tasks because a newer
+   prompt arrives. Apply a later incompatible instruction only to the affected
+   requirement and record the resolution.
+5. Distribute independent implementations to parallel writers with exclusive
+   paths and explicit contracts. Keep one writer per shared interface or file;
+   the coordinator defines shared contracts first, integrates results and
+   assigns available capacity to neglected fronts across rounds.
+6. Separate implementation, complete integration, static review, prepared
+   tests, compilation evidence, functional validation and demonstrated
+   interoperability in every record. Never label partial work complete or
+   claim dynamic evidence from source review or historical CI.
+7. Record architectural decisions and reusable knowledge in the appropriate
+   human documentation, `.agents/context/DECISIONS.md`, skills and tracking
+   files; update `AGENTS.md` and Agent Skills after every significant change.
+8. Generate the continuation record before predictable interruption or context
+   compaction, with repository HEAD, uncommitted/new files, active fronts,
+   assignments, dependencies, blockers, decisions, prepared tests and pending
+   validation. After compaction recover the policy, inventory, Git state and
+   subagent results and continue from the last integrated point rather than
+   restarting.
+9. Wait for every subagent and descendant, collect and review all reports and
+   diffs, resolve conflicts, integrate results and update tracking before
+   sending the final response. Do not advance to the next queued independent
+   prompt while any subagent or integration result from the current prompt
+   remains active.
+10. Preserve the static-only restrictions, no-commit/no-push and publication
+    boundaries in this file; do not attribute changes to an agent. A blocked
+    item MUST NOT stop independent authorized fronts. When a subagent fails,
+    blocks or returns insufficient work, investigate the cause, preserve valid
+    work, correct instructions, resume or reassign it, complete directly when
+    necessary and repeat affected checks; never cancel solely for slowness,
+    retry endlessly without a strategy change, or declare a blocked objective
+    completed. The synchronization barrier also covers local processes,
+    asynchronous commands, scripts, analyses, generated files and authorized
+    remote operations; respect explicit user exceptions and record pending
+    work. Follow the phased execution, 12-scenario handling and completion
+    checklist in [coordination](.agents/workflows/SUBAGENT-COORDINATION.md).
+    Recover inverse-audit defects, empty declarations, unregistered files,
+    ignored options, missing translations and stale compatibility claims
+    rather than stopping at a list.
+11. Never confuse the end of a session with the end of the development
+    program; check every front after each round and continue with the next
+    technically executable static action until only genuine external blockers
+    remain.
+
 ## Permanent autonomous development policy
 
 - For every implementation change, including small edits, launch several
   read-only specialists before editing. Inspect `.agents/tracking/TODO.md`,
   `ROADMAP.md`, `.agents/tracking/PROGRESS.md`, applicable skills, compatibility
-  matrices/registers (`docs/FEATURE-PARITY.md`, `docs/INTEROPERABILITY.md`,
+  matrices/registers (`.agents/audits/feature-parity/FEATURE-PARITY.md`, `.agents/audits/interoperability/INTEROPERABILITY.md`,
   `docs/torrent/snark-compatibility.md`, `docs/packaging/COMPATIBILITY.md`),
   their owning references, current `git status`/`git diff` and relevant historical
   GitHub Actions results with read-only `gh`. Check consumers and new files.
 - Implement justified changes within scope. Treat each diagnostic as a
   root-cause investigation trigger. Never consider a correction finished
-  without reviewing equivalent paths and recording regressions. Use
-  [constraints](.agents/context/CONSTRAINTS.md) and [maintenance](.agents/workflows/MAINTENANCE.md).
+  without reviewing equivalent paths and recording regressions. Record each
+  static audit correction with a REG row and a pending VALIDATION case;
+  never present source review or historical CI as current runtime evidence.
+  Use [constraints](.agents/context/CONSTRAINTS.md) and [maintenance](.agents/workflows/MAINTENANCE.md).
 - Keep opt-in Unix builds, effective isolation, service installation and
   release support separate. Check [platform evidence](.agents/skills/openi2pd-packaging/references/package-matrix.md)
   before changing an advertised support level.
@@ -53,6 +130,14 @@ continue the authorized work. Follow [coordination](.agents/workflows/SUBAGENT-C
   Design for phones, tablets, resizing, accessible input and all four
   languages. English is the fallback for Spanish, Russian and Simplified
   Chinese. Preserve branding, licenses, technical names and stored formats.
+- Keep the defensive security register in
+  [`.agents/security/`](.agents/security/README.md) synchronized with trust
+  boundaries, process capability rows, IPC operation/descriptor contracts,
+  privacy rules, platform confinement and pending security validation.
+  Never describe the legacy core (network + persistent write + keys) as
+  isolated; mandatory sandbox installation failures must fail closed rather
+  than falling back to an unrestricted process. Keep effective role/core
+  status readable from the TUI/CLI and Android without exposing secrets.
 - Target native functional equivalence and bidirectional
   interoperability with the latest stable I2P Java release (currently pinned
   to `i2p-2.14.1`). Recheck [provenance](.agents/context/REFERENCES.md)
@@ -109,8 +194,8 @@ Follow [Git policy](.agents/workflows/GIT-POLICY.md) and [releases](.agents/work
 Keep human guides in `docs/` and operational records in `.agents/`.
 Follow [source documentation rules](.agents/workflows/MAINTENANCE.md#source-documentation-policy).
 Static corrections and their prepared regressions belong in
-[BUILD-REGRESSIONS](docs/BUILD-REGRESSIONS.md) and the pending matrix in
-[PENDING-VALIDATIONS](docs/ci/PENDING-VALIDATIONS.md); neither is dynamic
+[BUILD-REGRESSIONS](.agents/audits/build-regressions/BUILD-REGRESSIONS.md) and the pending matrix in
+[PENDING-VALIDATIONS](.agents/audits/ci/PENDING-VALIDATIONS.md); neither is dynamic
 evidence until an authorized manual run records the exact revision.
 
 ## Continuous Agent & Skills Maintenance

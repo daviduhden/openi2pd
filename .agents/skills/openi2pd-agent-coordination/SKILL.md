@@ -44,7 +44,7 @@ sections.
 - `.agents/tracking/TODO.md`, `ROADMAP.md`, `.agents/tracking/PROGRESS.md` and the applicable subsystem
   `SKILL.md` files for the active task.
 - Applicable compatibility matrices/registers, including
-  `docs/FEATURE-PARITY.md`, `docs/INTEROPERABILITY.md`,
+  `.agents/audits/feature-parity/FEATURE-PARITY.md`, `.agents/audits/interoperability/INTEROPERABILITY.md`,
   `docs/torrent/snark-compatibility.md`, `docs/packaging/COMPATIBILITY.md` and
   owning skill references, plus relevant historical GitHub Actions results
   inspected read-only with `gh` before modifying related code.
@@ -100,6 +100,33 @@ corresponding reference scenario row.
 
 - Treat `AGENTS.md` as the single normative authority; this skill and the
   reference hold operational procedures, templates and scenario handling.
+- Apply the permanent continuity rules from `AGENTS.md`: launch several
+  read-only investigation subagents first, maintain the centralized
+  `MASTER-TODO.md` inventory with `TASKS.md`/`WORKSTREAMS.md`/`DEPENDENCIES.md`,
+  recover unfinished compatible tasks before starting new phases, distribute
+  independent implementations to exclusive writers, keep implementation,
+  static review, prepared tests, validation and interoperability evidence
+  distinct, update decisions/skills/tracking, wait for every descendant and
+  integration result before finalizing, and advance queued independent
+  prompts only after the current prompt has fully terminated.
+- Normative execution summary: the coordinator MUST process one independent
+  prompt at a time and FIFO when queue control exists; MUST incorporate user
+  clarifications/amplifications/corrections immediately and honor explicit
+  cancellation/priority changes; MUST NOT anticipate, delegate or mix queued
+  prompts, abandon an active prompt for a pending one, or treat a timeout as
+  completion. It MUST run phased reconnaissance, implementation, integration,
+  independent review, correction and finalization; assign one writer per
+  shared file and centralize shared decisions; maintain the task registry
+  and context-compaction recovery; check background operations; preserve
+  valid failed/blocked work and retry with a changed strategy; and pass the
+  ten-step synchronization barrier and 17-item completion checklist before
+  the final response. See the 12-scenario table in the reference.
+- After context compaction recover the policy, inventory, Git state and
+  subagent results and continue from the last integrated point. Do not restart
+  the project or abandon earlier fronts because a new prompt arrived. A
+  blocked task must not halt independent static work; inverse audits recover
+  forgotten tasks, ignored options, empty declarations, unregistered files and
+  stale compatibility claims into the inventory.
 - Load `references/coordination-procedures.md` before planning. Use its
   registry, assignment, phase, barrier and completion records with the
   corresponding `AGENTS.md` sections.

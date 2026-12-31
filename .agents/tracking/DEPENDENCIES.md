@@ -1,0 +1,57 @@
+<!--
+See the LICENSE file at the top of the project tree for copyright
+and license details.
+
+openi2pd: cross-front dependencies and work ordering.
+-->
+
+# Dependency and work-ordering register
+
+This file complements [MASTER-TODO](MASTER-TODO.md), [TASKS](TASKS.md),
+[WORKSTREAMS](WORKSTREAMS.md), [BLOCKERS](BLOCKERS.md) and
+[PENDING-VALIDATIONS](PENDING-VALIDATIONS.md). An item listed as blocked
+does not stop independent static fronts; it remains in the queue until its
+explicit dependency is satisfied or the supervisor authorizes validation.
+
+## External and authorization blockers
+
+| Blocker | Affected work | Required evidence / next action |
+|---|---|---|
+| Managed CodeQL default setup remains configured on `daviduhden/openi2pd` | `REL-4501`, any push/tag/release/publication | Read-only `gh api repos/daviduhden/openi2pd/code-scanning/default-setup` check before any authorized push; keep local while configured. No workflow dispatch or publication in this prompt. |
+| `validation-supervisor` lacks protection rules and variables are pinned to an older revision | `VALIDATION-4501`, all `VALIDATION-*` cases | Supervisor must configure protected independent review and exact candidate SHA variables before any manual campaign; record exact run/SHA/artifact. |
+| No clean committed 4.3.0 candidate SHA, fresh manual CI campaign, tag or verified artifacts | `REL-4501`, release/package/runtime claims | Keep candidate documentation local and provisional; do not tag/publish; distinguish historical 4.2.0/earlier evidence. |
+| Daybreak Blue reports unavailable for `pgp_worker` and `review_grants_retained` | `SEC-4502`, provider/isolation review | Obtain through authorized authenticated channel; do not invent findings or infer verdict from unavailable reports. |
+| Windows AppContainer/LPAC backends absent for Network/Crypto/Admin roles | `HARDEN-4502`, `PORT-4504`, Windows optional apps | Implement reviewed backends only with platform validation; keep fail-closed typed refusal and manual Windows lane pending. |
+| Windows optional applications and providers have no current MSVC/MSYS2 compile/runtime evidence | `PORT-4504`, `MAIL-*`, `IRC-*`, `PGP-4501`, `OTR-4501` | Manual Windows build, ACL/reparse/Unicode/pipe/DLL closure and provider isolation campaign on exact published descendant. |
+| OpenBSD 7.7–8.0, FreeBSD Capsicum, macOS and Android API 29/current devices not available locally | Platform rows and `VALIDATION-*` | Prepare static checks and keep runtime results pending; never convert source review into platform validation. |
+| No GPGME/libotr/OpenSSL provider toolchains or real Java/SusiMail/IRC/OTR peers run locally | `PGP-4501`, `OTR-4501`, `JAVA-4501`, `INTEROP-*`, `TEST-*` | Keep synthetic fixtures prepared and use authorized manual CI/mixed harnesses; no local dynamic execution. |
+
+## Internal work dependencies
+
+| Dependency | Unlocks | Shared contract / files | Status |
+|---|---|---|---|
+| `CONT-4500`, `CONT-4506` continuity and inventory | Every front; coordinator recovery, tracking and skill synchronization | `AGENTS.md`, `.agents/tracking/*`, coordination skill/checker | IN_PROGRESS |
+| `BUILD-4501`, `PKG-4501` build/package graphs | Optional mail/IRC/OTR/OpenPGP packages, install components, CI lanes | `build/CMakeLists.txt`, `contrib/*`, `debian/*`, `docs/packaging/*`, packaging checkers | REVIEWING / TESTS_PREPARED |
+| `MEM-4501`..`MEM-4504`, `CONC-4501`..`CONC-4510`, `ARCH-4501`, `IPC-4501`/`4502` | Safe process boundaries, lifetime/cancellation contracts, supervisor and worker integration | `libi2pd/*`, `privsep/*`, `daemon/*`, platform sandbox adapters | IN_PROGRESS / REVIEWING |
+| `HARDEN-4502`, `PORT-4502`..`PORT-4505`, `SEC-4500`/`4507` | Platform-capable applications, optional Windows clients, secure packaging | `privsep/*`, `applications/*`, docs/security/platform capabilities | REVIEWING / TESTS_PREPARED |
+| `PROTO-4501`..`PROTO-4510`, `STORE-4501`, `PRIV-4502`/`4503` | Java-compatible transports/netDb/routing/client protocols; mixed interop | Java 2.14.1 reference, `libi2pd/*`, `libi2pd_client/*`, `tests/interop/*` | REVIEWING / TESTS_PREPARED |
+| `JAVA-4501`, `INTEROP-0439`/`0440`, `SNARK-4501` | Parity claims, bidirectional mixed-role evidence for router/client/torrent | `.agents/audits/feature-parity/FEATURE-PARITY.md`, `.agents/audits/interoperability/INTEROPERABILITY.md`, `.agents/audits/parity/data/*.tsv`, interop harnesses | IN_PROGRESS / REVIEWING |
+| `MAIL-4501` -> `MAIL-4502`/`MAIL-4503`/`PGP-4501` | Optional mail protocol/MIME/OpenPGP, Android mail and packaging profiles | `mail/*`, Android `Mail*`, `contrib/*`, `docs/user-guide/mail/*`, docs/compatibility/mail | REVIEWING / TESTS_PREPARED (IMAP folder integrated) |
+| `IRC-4501` -> `IRC-4502`/`IRC-4503`/`OTR-4501` | IRCv3/OTR desktop, Android IRC and independent OTR validation | `irc/*`, Android `Irc*`, `libi2pd_client/I2PTunnel.cpp`, docs/architecture/irc, docs/architecture/otr | REVIEWING / TESTS_PREPARED |
+| `TUI`/`FEAT-0444`..`0447` + `CLI-4501` + `I18N-4501` | Accessible keys, visible optional-client flows, localized CLI/TUI/Android strings | `tui/*`, `mail/main.cpp`, `irc/main.cpp`, `i18n/catalogs/*.cpp`, Android `res/*` | REVIEWING / PARTIAL |
+| `AND-4501`/`4502`/`4504`, `FEAT-0442`, `MAIL-4503`, `IRC-4503` | Android lifecycle, Material 3 Expressive, SAF, mail/IRC UI and offline/background limits | `android/app/src/**`, JNI/AIDL/SAF, four locales | REVIEWING / AWAITING_VALIDATION |
+| `FEAT-0441`/`0442`, `SNARK-4501`/`4502`, `DEF-*` torrent residuals | Native I2PSnark parity, SAF, DHT/PEX/tracker, comments/ratings, resume/recovery | `libi2pd_client/Torrents*`, Android SAF/broker, tests/interop/torrent | REVIEWING / PARTIAL |
+| `UP-4501`, `TOOLS-4501`, `DOC-*` | Upstream dispositions, tools/firewall inventory, human/agent documentation separation | `docs/upstream-sync.md`, `.agents/audits/upstream-sync.md`, `tools/*`, `docs/*`, skills | REVIEWING / TESTS_PREPARED |
+| `SEC-4502`, `VALIDATION-4501`, `REL-4501` | External evidence, manual campaign and release authorization | `BLOCKERS.md`, `PENDING-VALIDATIONS.md`, release policy/notes | BLOCKED externally |
+
+## Round scheduling rules
+
+Keep at least one independent implementation writer active on a neglected
+front while reviews run; never let one subsystem monopolize capacity. Use
+successive rounds after each integrated report. A review of a change is
+assigned to an agent distinct from its implementation writer. Shared files
+(`build/CMakeLists.txt`, tracking, Android manifest/resources, workflows,
+packaging manifests, public headers) have one writer at a time and the
+coordinator first fixes the interface. A dynamic validation pending state
+never blocks independent static implementation, documentation, test
+preparation or packaging work.
