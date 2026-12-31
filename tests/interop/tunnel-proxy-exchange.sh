@@ -573,7 +573,7 @@ run_direction() (
 			if [ "$1" = http-negative ]; then
 				rp_label=$client_side-http-proxy-reject-$rp_kind
 				case "$client_side:$rp_kind" in
-				native:clearnet) rp_expected='http-negative status=502' ;;
+				native:clearnet) rp_expected='http-negative status=503' ;;
 				java:clearnet) rp_expected='http-negative status=503' ;;
 				*) rp_expected='http-negative status=403' ;;
 				esac

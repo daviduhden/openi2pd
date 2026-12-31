@@ -410,7 +410,7 @@ The client's unused HTTP backend port must receive no connection.
 |---|---|---|---|---|
 | `127.0.0.1` | 403 | 403 | 2 | 2 then 4 |
 | `10.0.0.1` | 403 | 403 | 2 | 2 then 4 |
-| `192.0.2.1` | 502 | 503 | 8 | 2 then 4 |
+| `192.0.2.1` | 503 | 503 | 8 | 2 then 4 |
 
 Java 2.14.1 writes a second SOCKS5 refusal while handling the exception
 from the first. Both Java frames carry `0.0.0.0` and port zero as a domain

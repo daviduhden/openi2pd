@@ -143,6 +143,46 @@ static void CheckResponseClassification ()
 	assert (!headClose.ResponseKeepAliveEligible ());
 }
 
+static void CheckResponseSupercookieFilter ()
+{
+	using i2p::client::IsI2PSupercookieResponseHeader;
+	for (const char * header : { "Set-Cookie: sid=1; Domain=.i2p",
+			 "set-cookie: sid=1; domain=i2p; Path=/", "Set-Cookie: a=1;DOMAIN=\"b32.i2p\"",
+			 "Set-Cookie: a=1; domain=.b32.i2p.alt; Secure", "Set-Cookie: a=1; path=/; domain = .I2P",
+			 "Set-Cookie: a=1; Domain=.i2p.", "Set-Cookie: a=1; domain=b32.i2p.; Path=/",
+			 "Set-Cookie: a=1; Domain=.i2p..", "Set-Cookie: a=1; Domain=.i2p.alt." })
+		assert (IsI2PSupercookieResponseHeader (header));
+	for (const char * header : { "Set-Cookie: a=1", "Set-Cookie: a=1; Domain=example.i2p",
+			 "Set-Cookie: a=1; Domain=noti2p", "Set-Cookie: a=1; Domain=i2p.example.com",
+			 "X-Set-Cookie: a=1; Domain=.i2p", "Set-Cookie2: a=1; Domain=.i2p", "Set-Cookie" })
+		assert (!IsI2PSupercookieResponseHeader (header));
+
+	Parser clientResponse (Parser::Mode::ClientResponse);
+	assert (clientResponse.Feed ("HTTP/1.1 200 OK\r\n"
+								 "Set-Cookie: sid=1; Domain=.i2p; Path=/\r\n"
+								 "Set-Cookie: keep=1; Path=/\r\n"
+								 "Content-Length: 0\r\n\r\n")
+		== Result::Complete);
+	assert (clientResponse.Output ().find ("sid=1") == std::string::npos);
+	assert (clientResponse.Output ().find ("Set-Cookie: keep=1; Path=/\r\n") != std::string::npos);
+
+	Parser sequential (Parser::Mode::SequentialResponse);
+	assert (sequential.Feed ("HTTP/1.1 200 OK\r\n"
+							 "Set-Cookie: sid=1; Domain=b32.i2p\r\n"
+							 "Set-Cookie: keep=1\r\n"
+							 "Content-Length: 0\r\n\r\n")
+		== Result::Complete);
+	assert (sequential.Output ().find ("sid=1") == std::string::npos);
+	assert (sequential.Output ().find ("Set-Cookie: keep=1\r\n") != std::string::npos);
+
+	Parser serverResponse (Parser::Mode::ServerResponse);
+	assert (serverResponse.Feed ("HTTP/1.1 200 OK\r\n"
+								 "Set-Cookie: sid=1; Domain=.i2p\r\n"
+								 "Content-Length: 0\r\n\r\n")
+		== Result::Complete);
+	assert (serverResponse.Output ().find ("sid=1") == std::string::npos);
+}
+
 static void CheckChunkedTracker ()
 {
 	using Tracker = i2p::client::I2PHTTPChunkedTracker;
@@ -704,6 +744,7 @@ int main ()
 	CheckHTTPGzip ();
 	CheckRequestClassification ();
 	CheckResponseClassification ();
+	CheckResponseSupercookieFilter ();
 	CheckChunkedTracker ();
 	CheckSequentialSession ();
 	CheckCoalescedSession ();

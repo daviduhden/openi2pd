@@ -351,7 +351,7 @@ sub attempt_http_negative {
 sub probe_http_negative {
     my ( $proxy_port, $target_host, $target_port, $seconds, $side ) = @_;
     my $result = attempt_http_negative( $proxy_port, $target_host, $target_port, now() + $seconds );
-    my $expected = $target_host eq '192.0.2.1' ? ( $side eq 'java' ? 503 : 502 ) : 403;
+    my $expected = $target_host eq '192.0.2.1' ? 503 : 403;
     fail_probe( 'http-negative', 'status' ) unless $result eq "ok:$expected";
     return "http-negative status=$expected";
 }

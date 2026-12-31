@@ -187,7 +187,66 @@ void TestProxyStatusMapping ()
 	assert (HTTPProxyFailureStatus (HTTPProxyFailure::HeaderTooLarge) == 431);
 	assert (HTTPProxyFailureStatus (HTTPProxyFailure::Internal) == 500);
 	assert (HTTPProxyFailureStatus (HTTPProxyFailure::BadGateway) == 502);
+	assert (HTTPProxyFailureStatus (HTTPProxyFailure::ServiceUnavailable) == 503);
 	assert (HTTPProxyFailureStatus (HTTPProxyFailure::GatewayTimeout) == 504);
+	assert (i2p::proxy::HTTP_PROXY_STATUS_SERVICE_UNAVAILABLE == 503);
+}
+
+/* Clearnet routing, reserved proxy.i2p and error status classification. */
+void TestProxyRoutingPolicy ()
+{
+	using namespace i2p::proxy;
+
+	for (const char * host : { "example.com", "www.example.org", "127.0.0.1", "2001:db8::1", "example.com.",
+			 "example.com..." })
+		assert (IsRoutableClearnetHost (host));
+	for (const char * host : { "", "intranet", "intranet.", "router", "router.", ".", "..", "...", "i2p" })
+		assert (!IsRoutableClearnetHost (host));
+
+	assert (IsLocalProxyHost ("proxy.i2p"));
+	assert (IsLocalProxyHost ("PROXY.I2P"));
+	assert (IsLocalProxyHost ("proxy.i2p."));
+	assert (IsLocalProxyHost ("proxy.i2p.."));
+	for (const char * host : { "", ".", "..", "proxy.i2p.evil", "x.proxy.i2p", "proxy.i2p.alt", "proxy" })
+		assert (!IsLocalProxyHost (host));
+
+	const auto root = ClassifyLocalProxyRequest ("/");
+	assert (root.code == 200 && root.cacheable && root.body == "I2P HTTP proxy OK");
+	assert (ClassifyLocalProxyRequest ("/?from=ad").code == 200);
+	const auto add = ClassifyLocalProxyRequest ("/add?host=x.i2p");
+	assert (add.code == 409 && add.reason == "Bad" && !add.cacheable
+		&& add.body == "Add to addressbook failed - bad parameters");
+	const auto b32NoQuery = ClassifyLocalProxyRequest ("/b32");
+	assert (b32NoQuery.code == 409 && b32NoQuery.reason == "Bad" && !b32NoQuery.cacheable
+		&& b32NoQuery.body == "Add to addressbook failed - bad parameters");
+	for (const char * path : { "/b32?", "/b32?x=1", "/b32?host=x.i2p" })
+	{
+		const auto b32 = ClassifyLocalProxyRequest (path);
+		assert (b32.code == 400 && b32.reason == "Bad" && !b32.cacheable
+			&& b32.body == "B32 update failed - bad parameters");
+	}
+	for (const char * path : { "/themes/console/default/proxy.css", "/missing", "/proxy.i2p" })
+	{
+		const auto missing = ClassifyLocalProxyRequest (path);
+		assert (missing.code == 404 && !missing.cacheable && missing.body == "HTTP Proxy local file not found");
+	}
+
+	const std::string canonical = std::string (52, 'a') + ".b32.i2p";
+	assert (HTTPProxyHostNotFoundStatus ("example.i2p") == 502);
+	assert (HTTPProxyHostNotFoundStatus ("example.com") == 502);
+	assert (HTTPProxyHostNotFoundStatus (canonical) == 504);
+	assert (HTTPProxyHostNotFoundStatus (canonical + "..") == 504);
+	assert (HTTPProxyHostNotFoundStatus (std::string (52, 'A') + ".B32.I2P") == 504);
+	assert (HTTPProxyHostNotFoundStatus (std::string (52, 'a') + ".b32.i2p.alt") == 504);
+	// Java NamingService.isB32Host(): short .b32 names are ordinary (502).
+	assert (HTTPProxyHostNotFoundStatus ("short.b32.i2p") == 502);
+	assert (HTTPProxyHostNotFoundStatus (std::string (51, 'a') + ".b32.i2p") == 502);
+	assert (HTTPProxyHostNotFoundStatus (std::string (51, 'a') + ".b32.i2p.alt") == 502);
+	// A 52-character label reaches the lookup even with a bad alphabet (504).
+	assert (HTTPProxyHostNotFoundStatus (std::string (52, '0') + ".b32.i2p") == 504);
+	// 61..63 total characters for .b32.i2p are corrupt (400).
+	assert (HTTPProxyHostNotFoundStatus (std::string (53, 'a') + ".b32.i2p") == 400);
+	assert (HTTPProxyHostNotFoundStatus (std::string (55, 'a') + ".b32.i2p") == 400);
 }
 
 /* Only http:// (and https for CONNECT) may reach a destination. */
@@ -463,8 +522,14 @@ void TestOutproxyGroups ()
 	assert (split.For (false)->Select (get.host, get.port, route) && route.host == "web.i2p");
 	OutproxyGroups disabled ("common.i2p", false, { }, "");
 	assert (disabled.For (false)->Count () == 1 && disabled.For (true)->Count () == 0);
+	OutproxyGroups credentials ("a.i2p", false, "http://user:secret@outproxy.i2p:8080", { });
+	i2p::http::URL credentialRoute;
+	assert (credentials.For (false)->Select (get.host, get.port, credentialRoute));
+	assert (credentialRoute.host == "outproxy.i2p" && credentialRoute.port == 8080);
+	assert (credentialRoute.user == "user" && credentialRoute.pass == "secret");
 	for (const auto * bad : { "ftp://example.i2p", "http://example.org", "socks://example.I2P",
-			 "socks://example.i2p.alt", "a.i2p,,b.i2p", "a.i2p:0", "b.i2p?query", "socks://[::1]x:9050" })
+			 "socks://example.i2p.alt", "socks://user:secret@127.0.0.1:9050", "a.i2p,,b.i2p", "a.i2p:0",
+			 "b.i2p?query", "socks://[::1]x:9050" })
 	{
 		bool rejected = false;
 		try
@@ -810,6 +875,7 @@ int main ()
 	TestIncrementalParserAtHeaderLimit ();
 	TestOversizedHeaderRejected ();
 	TestProxyStatusMapping ();
+	TestProxyRoutingPolicy ();
 	TestRequestTargetSchemes ();
 	TestConnectAuthority ();
 	TestHopByHopStripMatrix ();

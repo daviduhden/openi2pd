@@ -112,6 +112,62 @@ inline bool HasConnectionUpgradeToken (std::string_view value) noexcept
 	return HasHTTPConnectionOptionToken (value, "upgrade");
 }
 
+/// True for a `Set-Cookie` response header whose Domain attribute targets
+/// the shared I2P public suffix (`i2p`, `b32.i2p`, `i2p.alt` or
+/// `b32.i2p.alt`, with or without a leading dot and optional quotes).
+///
+/// I2P Java strips these "supercookie" headers from responses so a
+/// destination cannot set a cookie that is returned to every other I2P
+/// site on the same proxy host. Attribute names and values are matched
+/// ASCII case-insensitively and only exact public suffixes match, so an
+/// ordinary `Domain=example.i2p` cookie is preserved.
+inline bool IsI2PSupercookieResponseHeader (std::string_view line) noexcept
+{
+	while (!line.empty () && (line.back () == '\r' || line.back () == '\n')) line.remove_suffix (1);
+	const auto colon = line.find (':');
+	if (colon == std::string_view::npos || colon == 0) return false;
+	const auto name = line.substr (0, colon);
+	constexpr std::string_view COOKIE_NAME = "set-cookie";
+	if (name.size () != COOKIE_NAME.size ()) return false;
+	for (size_t i = 0; i < COOKIE_NAME.size (); ++i)
+		if (LowerHTTPHeaderChar (name[i]) != COOKIE_NAME[i]) return false;
+	auto trim = [] (std::string_view value) noexcept
+	{
+		while (!value.empty () && (value.front () == ' ' || value.front () == '\t')) value.remove_prefix (1);
+		while (!value.empty () && (value.back () == ' ' || value.back () == '\t')) value.remove_suffix (1);
+		return value;
+	};
+	auto equals = [] (std::string_view left, std::string_view right) noexcept
+	{
+		if (left.size () != right.size ()) return false;
+		for (size_t i = 0; i < left.size (); ++i)
+			if (LowerHTTPHeaderChar (left[i]) != LowerHTTPHeaderChar (right[i])) return false;
+		return true;
+	};
+	std::string_view value = line.substr (colon + 1);
+	while (!value.empty ())
+	{
+		const auto semicolon = value.find (';');
+		auto attribute
+			= trim (value.substr (0, semicolon == std::string_view::npos ? value.size () : semicolon));
+		const auto equal = attribute.find ('=');
+		if (equal != std::string_view::npos && equals (trim (attribute.substr (0, equal)), "domain"))
+		{
+			auto domain = trim (attribute.substr (equal + 1));
+			if (domain.size () >= 2 && domain.front () == '"' && domain.back () == '"')
+				domain = trim (domain.substr (1, domain.size () - 2));
+			if (!domain.empty () && domain.front () == '.') domain.remove_prefix (1);
+			while (!domain.empty () && domain.back () == '.') domain.remove_suffix (1);
+			if (equals (domain, "i2p") || equals (domain, "b32.i2p") || equals (domain, "i2p.alt")
+				|| equals (domain, "b32.i2p.alt"))
+				return true;
+		}
+		if (semicolon == std::string_view::npos) break;
+		value.remove_prefix (semicolon + 1);
+	}
+	return false;
+}
+
 inline bool IsHTTPResponseBodylessStatus (int status) noexcept
 {
 	return (status >= 100 && status < 200) || status == 204 || status == 304;
@@ -329,7 +385,9 @@ private:
 /// second `Connection` line is synthesised; - a ClientResponse
 /// transformation removes hop-by-hop and proxy-only headers but never
 /// rewrites `Transfer-Encoding` or any other framing header, so the
-/// body is still interpreted exactly as the peer sent it.
+/// body is still interpreted exactly as the peer sent it; - a response
+/// `Set-Cookie` scoped to the shared `i2p`/`b32.i2p` public suffix is
+/// removed so a destination cannot set a supercookie for other sites.
 ///
 /// @post On Result::Complete the Output() view stays valid until this
 ///       object is destroyed, so an asynchronous write may borrow it.
@@ -834,6 +892,11 @@ private:
 
 	void TransformLine ()
 	{
+		// A destination must not set a supercookie scoped to every I2P site.
+		if ((m_Mode == Mode::ServerResponse || m_Mode == Mode::ClientResponse
+				|| m_Mode == Mode::SequentialResponse)
+			&& IsI2PSupercookieResponseHeader (m_Line))
+			return;
 		if (m_Mode == Mode::ServerResponse)
 		{
 			if (StartsWith (m_Line, "Connection:")) return;

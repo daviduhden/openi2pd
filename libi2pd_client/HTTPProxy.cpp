@@ -11,9 +11,10 @@
  * and optional local Basic or Digest authentication answers 407 before
  * any address-book or outproxy side effect. Every generated page
  * escapes the client-supplied host and path, only HTTP(S) request
- * targets are admitted, hop-by-hop headers never cross the proxy in
- * either direction and the upstream/response phases are bounded by
- * cancellable timers.
+ * targets are admitted, `proxy.i2p` is answered by a fixed local reply
+ * without a lookup, single-label clearnet names are refused before any
+ * resolver, hop-by-hop headers never cross the proxy in either direction
+ * and the upstream/response phases are bounded by cancellable timers.
  *
  */
 
@@ -481,6 +482,58 @@ namespace proxy
 		return false;
 	}
 
+	bool IsRoutableClearnetHost (std::string_view host) noexcept
+	{
+		// Normalize every trailing dot so `intranet.` cannot become a dotted
+		// name and `..` collapses to empty.
+		while (!host.empty () && host.back () == '.') host.remove_suffix (1);
+		if (host.empty ()) return false;
+		// Java I2PTunnelHTTPClient only forwards a clearnet host that contains
+		// a dot or is a bracketed IPv6 literal; ClassifyRequestTarget already
+		// removed IPv6 brackets, leaving a colon in that case.
+		return host.find ('.') != std::string_view::npos || host.find (':') != std::string_view::npos;
+	}
+
+	int HTTPProxyHostNotFoundStatus (std::string_view host) noexcept
+	{
+		auto hasSuffix = [] (std::string_view value, std::string_view suffix) noexcept
+		{
+			if (value.size () < suffix.size ()) return false;
+			value.remove_prefix (value.size () - suffix.size ());
+			for (std::size_t i = 0; i < suffix.size (); ++i)
+			{
+				const char ch = value[i];
+				const char expected = suffix[i];
+				if (ch >= 'A' && ch <= 'Z' && ch - 'A' == expected - 'a') continue;
+				if (ch != expected) return false;
+			}
+			return true;
+		};
+		std::string_view view = host;
+		while (!view.empty () && view.back () == '.') view.remove_suffix (1);
+		const std::size_t totalLength = view.size ();
+		std::string_view suffix;
+		if (hasSuffix (view, ".b32.i2p.alt"))
+			suffix = ".b32.i2p.alt";
+		else if (hasSuffix (view, ".b32.i2p"))
+			suffix = ".b32.i2p";
+		else
+			return HTTP_PROXY_STATUS_BAD_GATEWAY;
+		const std::size_t labelLength = totalLength - suffix.size ();
+		// Match Java NamingService.isB32Host() thresholds: a short .b32 host
+		// is not a b32 host at all and takes the ordinary 502 path, while
+		// 61..63 total characters for .b32.i2p are corrupt b32 addresses.
+		if (suffix == ".b32.i2p.alt" && totalLength < 64) return HTTP_PROXY_STATUS_BAD_GATEWAY;
+		if (suffix == ".b32.i2p" && totalLength < 60) return HTTP_PROXY_STATUS_BAD_GATEWAY;
+		if (suffix == ".b32.i2p" && totalLength >= 61 && totalLength <= 63)
+			return HTTP_PROXY_STATUS_BAD_REQUEST;
+		if (labelLength != 52) return HTTP_PROXY_STATUS_BAD_REQUEST;
+		// A 52-character label at the exact b32 threshold reaches the Java
+		// naming lookup even when its Base32 alphabet is malformed; a lookup
+		// miss there answers nols (504), not a corrupt-address page.
+		return HTTP_PROXY_STATUS_GATEWAY_TIMEOUT;
+	}
+
 	/*
 	 * Local proxy authentication.
 	 *
@@ -762,6 +815,35 @@ namespace proxy
 			return true;
 		}
 	} // namespace
+
+	bool IsLocalProxyHost (std::string_view host) noexcept
+	{
+		while (!host.empty () && host.back () == '.') host.remove_suffix (1);
+		return EqualsIgnoreCase (host, "proxy.i2p");
+	}
+
+	ProxyLocalResponse ClassifyLocalProxyRequest (std::string_view path)
+	{
+		bool hasQuery = false;
+		if (const auto query = path.find ('?'); query != std::string_view::npos)
+		{
+			hasQuery = true;
+			path = path.substr (0, query);
+		}
+		if (path == "/")
+			return { 200, "OK", "text/plain", "I2P HTTP proxy OK", true };
+		if (path == "/add")
+			return { 409, "Bad", "text/plain", "Add to addressbook failed - bad parameters", false };
+		if (path == "/b32")
+		{
+			// Java serves `/b32` without a query through ERR_ADD (409) and
+			// only uses ERR_B32 (400) when a query is present but invalid.
+			if (!hasQuery)
+				return { 409, "Bad", "text/plain", "Add to addressbook failed - bad parameters", false };
+			return { 400, "Bad", "text/plain", "B32 update failed - bad parameters", false };
+		}
+		return { 404, "Not Found", "text/plain", "HTTP Proxy local file not found", false };
+	}
 
 	std::string EscapeHTML (std::string_view value)
 	{
@@ -1822,6 +1904,8 @@ namespace proxy
 			std::string_view title, std::string_view html, int code = HTTP_PROXY_STATUS_INTERNAL_ERROR);
 		void HostNotFound (std::string_view host);
 		void SendProxyError (std::string_view content, int code = HTTP_PROXY_STATUS_INTERNAL_ERROR);
+		/* Bounded fixed reply for the reserved `proxy.i2p` local server. */
+		void SendLocalProxyReply (std::string_view path, bool isHead);
 		void SendRedirect (const std::string & address);
 		/* Local proxy authentication; also strips every Proxy-* header. */
 		bool AuthorizeClient ();
@@ -2075,22 +2159,26 @@ namespace proxy
 
 	void HTTPReqHandler::HostNotFound (std::string_view host)
 	{
+		const int status = HTTPProxyHostNotFoundStatus (host);
 		const std::string escapedHost = EscapeHTML (host);
 		std::stringstream ss;
 		ss << "<h1>" << EscapeHTML (tr ("Proxy error: Host not found")) << "</h1>\r\n"
-		   << "<p>" << EscapeHTML (tr ("Remote host not found in router's addressbook")) << "</p>\r\n"
-		   << "<p>" << EscapeHTML (tr ("You may try to find this host on jump services below")) << ":</p>\r\n"
-		   << "<ul>\r\n";
-		for (const auto & jump : jumporder)
+		   << "<p>" << EscapeHTML (tr ("Remote host not found in router's addressbook")) << "</p>\r\n";
+		if (status == HTTP_PROXY_STATUS_BAD_GATEWAY)
 		{
-			auto js = jumpservices.find (jump);
-			if (js != jumpservices.end ())
-				ss << "  <li><a href=\"" << js->second << escapedHost << "\">" << js->first << "</a></li>\r\n";
+			ss << "<p>" << EscapeHTML (tr ("You may try to find this host on jump services below")) << ":</p>\r\n";
+			ss << "<ul>\r\n";
+			for (const auto & jump : jumporder)
+			{
+				auto js = jumpservices.find (jump);
+				if (js != jumpservices.end ())
+					ss << "  <li><a href=\"" << js->second << escapedHost << "\">" << js->first << "</a></li>\r\n";
+			}
+			ss << "</ul>\r\n";
 		}
-		ss << "</ul>\r\n";
-		// 502: the proxy is a gateway and could not resolve a valid
-		// destination.
-		SendProxyError (ss.str (), HTTP_PROXY_STATUS_BAD_GATEWAY);
+		// Ordinary names answer 502 (dnfh); a canonical base32 destination
+		// answers 504 (nols) and a malformed b32 label 400 (b32).
+		SendProxyError (ss.str (), status);
 	}
 
 	void HTTPReqHandler::SendProxyError (std::string_view content, int code)
@@ -2102,6 +2190,9 @@ namespace proxy
 		}
 		i2p::http::HTTPRes res;
 		res.code = static_cast<uint16_t> (code);
+		// HTTPCodeToStatus maps 503 to "Not Implemented" in HTTP.cpp; use
+		// the correct reason phrase for the proxy's no-outproxy page.
+		if (code == HTTP_PROXY_STATUS_SERVICE_UNAVAILABLE) res.status = "Service Unavailable";
 		res.add_header ("Content-Type", "text/html; charset=UTF-8");
 		res.add_header ("Connection", "close");
 		std::stringstream ss;
@@ -2109,6 +2200,32 @@ namespace proxy
 		   << pageHead << "<body>" << content << "</body>\r\n"
 		   << "</html>\r\n";
 		res.body = ss.str ();
+		m_Response = res.to_string ();
+		boost::asio::async_write (*m_sock, boost::asio::buffer (m_Response), boost::asio::transfer_all (),
+			std::bind (&HTTPReqHandler::SentHTTPFailed, shared_from_this (), std::placeholders::_1));
+	}
+
+	void HTTPReqHandler::SendLocalProxyReply (std::string_view path, bool isHead)
+	{
+		if (!m_sock)
+		{
+			Terminate ();
+			return;
+		}
+		const ProxyLocalResponse reply = ClassifyLocalProxyRequest (path);
+		i2p::http::HTTPRes res;
+		res.code = static_cast<uint16_t> (reply.code);
+		res.status.assign (reply.reason);
+		res.add_header ("Content-Type", std::string (reply.contentType));
+		res.add_header ("Connection", "close");
+		if (reply.cacheable) res.add_header ("Cache-Control", "max-age=86400");
+		if (isHead)
+		{
+			res.add_header ("Content-Length", std::to_string (reply.body.size ()));
+			res.body.clear ();
+		}
+		else
+			res.body.assign (reply.body);
 		m_Response = res.to_string ();
 		boost::asio::async_write (*m_sock, boost::asio::buffer (m_Response), boost::asio::transfer_all (),
 			std::bind (&HTTPReqHandler::SentHTTPFailed, shared_from_this (), std::placeholders::_1));
@@ -2583,6 +2700,21 @@ namespace proxy
 				GenericProxyError (tr ("Invalid request"), tr ("Invalid request URI"), HTTP_PROXY_STATUS_BAD_REQUEST);
 			return true;
 		}
+		// `proxy.i2p` is a reserved local server, never a destination: answer
+		// it before any address-book lookup, helper extraction, outproxy
+		// selection or browser-reuse state. CONNECT is not a local HTTP
+		// request and is refused instead of opening a tunnel to the name.
+		if (IsLocalProxyHost (requestTarget.host))
+		{
+			if (requestTarget.useConnect || m_ConnectOnly)
+			{
+				GenericProxyError (tr ("Unsupported request"),
+					tr ("Only http:// requests and HTTPS CONNECT tunnels are supported"), HTTP_PROXY_STATUS_FORBIDDEN);
+				return true;
+			}
+			SendLocalProxyReply (requestTarget.path, m_ClientRequest.method == "HEAD");
+			return true;
+		}
 		if (m_Sequence
 			&& (!m_BrowserReuse || requestTarget.host != m_Sequence->host || requestTarget.port != m_Sequence->port
 				|| m_ClientRequest.method != "GET"))
@@ -2766,11 +2898,22 @@ namespace proxy
 			}
 		}
 		/* Never send loopback or private clearnet targets to an outproxy. */
-		if (!i2p::client::IsI2PHost (dest_host) && IsBlockedClearnetTarget (dest_host))
+		if (!i2p::client::IsI2PHost (dest_host))
 		{
-			GenericProxyError (tr ("Blocked target"), tr ("Loopback and private clearnet targets are not allowed"),
-				HTTP_PROXY_STATUS_FORBIDDEN);
-			return true;
+			if (IsBlockedClearnetTarget (dest_host))
+			{
+				GenericProxyError (tr ("Blocked target"), tr ("Loopback and private clearnet targets are not allowed"),
+					HTTP_PROXY_STATUS_FORBIDDEN);
+				return true;
+			}
+			// Java rejects a bare clearnet label (NODOTS, NOI2P) without
+			// asking any resolver. Require a dotted name or IPv6 literal.
+			if (!IsRoutableClearnetHost (dest_host))
+			{
+				LogPrint (eLogWarning, "HTTPProxy: Rejected a single-label clearnet target");
+				GenericProxyError (tr ("Invalid request"), tr ("Invalid request URI"), HTTP_PROXY_STATUS_FORBIDDEN);
+				return true;
+			}
 		}
 		/* Resolve the host only through the I2P network. */
 		if (i2p::client::IsI2PHost (dest_host))
@@ -2829,7 +2972,7 @@ namespace proxy
 			{
 				LogPrint (eLogWarning, "HTTPProxy: No available outproxy");
 				GenericProxyError (
-					tr ("Outproxy failure"), tr ("Bad outproxy settings"), HTTP_PROXY_STATUS_BAD_GATEWAY);
+					tr ("Outproxy failure"), tr ("Bad outproxy settings"), HTTP_PROXY_STATUS_SERVICE_UNAVAILABLE);
 			}
 			return true;
 		}
@@ -2922,6 +3065,8 @@ namespace proxy
 					m_ClientRequest.AddHeader ("Proxy-Authorization", auth);
 				}
 				CleanseString (auth);
+				CleanseString (m_ProxyURL.user);
+				CleanseString (m_ProxyURL.pass);
 				m_send_buf = m_ClientRequest.to_string ();
 				m_recv_buf.erase (0, m_req_len);
 				m_send_buf.append (m_recv_buf);
