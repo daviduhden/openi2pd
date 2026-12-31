@@ -109,8 +109,10 @@ namespace client
 	/// Compare client version strings with Java VersionComparator
 	/// ordering: '.', '_' and '-' separate components, non-digits
 	/// inside a component are skipped, digitless components are
-	/// ignored and missing components read as zero. Returns -1, 0 or
-	/// 1. Inputs longer than 255 bytes are truncated to that bound.
+	/// ignored, and a string that ends first sorts before one with
+	/// trailing characters. Numeric overflow sorts negative fail-closed
+	/// (selecting the legacy format). Returns -1, 0 or 1. Inputs longer
+	/// than 255 bytes are truncated to that bound.
 	int CompareI2CPClientVersion (std::string_view lhs, std::string_view rhs);
 	/// Java sends RequestLeaseSet (21) below client version 0.9.7 and
 	/// RequestVariableLeaseSet (37) at or above it. An absent or empty

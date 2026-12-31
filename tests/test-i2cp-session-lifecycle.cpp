@@ -2150,10 +2150,17 @@ void TestClientVersionComparatorAndState ()
 	using namespace i2p::client;
 	using namespace i2p::data;
 	assert (CompareI2CPClientVersion ("0.9.7", "0.9.7") == 0);
-	assert (CompareI2CPClientVersion ("0.9.7-rc", "0.9.7") == 0);
-	assert (CompareI2CPClientVersion ("0.9.7_rc", "0.9.7") == 0);
+	// Java VersionComparator compares string lengths before parsing the next
+	// component, so a trailing separator/digit or suffix makes a string sort
+	// after its prefix even when the extra component is empty or zero.
+	assert (CompareI2CPClientVersion ("0.9.7-rc", "0.9.7") > 0);
+	assert (CompareI2CPClientVersion ("0.9.7_rc", "0.9.7") > 0);
+	assert (CompareI2CPClientVersion ("0.9.7", "0.9.7-rc") < 0);
 	assert (CompareI2CPClientVersion ("0_9-7", "0.9.7") == 0);
-	assert (CompareI2CPClientVersion ("0.9.7.0", "0.9.7") == 0);
+	assert (CompareI2CPClientVersion ("0.9.7.0", "0.9.7") > 0);
+	assert (CompareI2CPClientVersion ("0.9.7", "0.9.7.0") < 0);
+	assert (CompareI2CPClientVersion ("", "0") < 0);
+	assert (CompareI2CPClientVersion ("0", "") > 0);
 	assert (CompareI2CPClientVersion ("0.9.6", "0.9.7") < 0);
 	assert (CompareI2CPClientVersion ("0.9", "0.9.7") < 0);
 	assert (CompareI2CPClientVersion ("0.9.70", "0.9.7") > 0);
@@ -2161,8 +2168,10 @@ void TestClientVersionComparatorAndState ()
 	assert (CompareI2CPClientVersion ("1.x2", "1.2") == 0);
 	assert (CompareI2CPClientVersion ("1.rc-2", "1.2") == 0);
 	assert (CompareI2CPClientVersion ("1.rc-2", "1.1") > 0);
-	assert (CompareI2CPClientVersion ("999999999999999999999999999999", "1") > 0);
-	assert (CompareI2CPClientVersion ("1", "999999999999999999999999999999") < 0);
+	assert (CompareI2CPClientVersion ("999999999999999999999999999999", "1") < 0);
+	assert (CompareI2CPClientVersion ("1", "999999999999999999999999999999") > 0);
+	assert (!I2CPClientSupportsVariableLeaseSet (
+		std::optional<std::string_view> (std::string_view ("999999999999999999999999999999"))));
 	assert (!I2CPClientSupportsVariableLeaseSet (std::nullopt));
 	assert (!I2CPClientSupportsVariableLeaseSet (std::optional<std::string_view> ()));
 	assert (!I2CPClientSupportsVariableLeaseSet (std::optional<std::string_view> (std::string_view { })));

@@ -68,41 +68,54 @@ namespace client
 	{
 		lhs = lhs.substr (0, std::min (lhs.size (), I2CP_MAX_CLIENT_VERSION_LENGTH));
 		rhs = rhs.substr (0, std::min (rhs.size (), I2CP_MAX_CLIENT_VERSION_LENGTH));
-		auto nextComponent = [] (std::string_view text, size_t & pos, uint64_t & value)
+		if (lhs == rhs) return 0;
+		auto nextSeparator = [] (std::string_view text, size_t start)
 		{
-			while (pos < text.size ())
-			{
-				const size_t start = pos;
-				while (pos < text.size () && text[pos] != '.' && text[pos] != '_' && text[pos] != '-') ++pos;
-				const size_t end = pos;
-				if (pos < text.size ()) ++pos; // separator
-				bool hasDigit = false;
-				uint64_t parsed = 0;
-				for (size_t i = start; i < end; ++i)
-				{
-					const unsigned char ch = static_cast<unsigned char> (text[i]);
-					if (ch < '0' || ch > '9') continue;
-					hasDigit = true;
-					const uint64_t digit = static_cast<uint64_t> (ch - '0');
-					if (parsed > (std::numeric_limits<uint64_t>::max () - digit) / 10)
-						parsed = std::numeric_limits<uint64_t>::max ();
-					else
-						parsed = parsed * 10 + digit;
-				}
-				if (!hasDigit) continue;
-				value = parsed;
-				return true;
-			}
-			value = 0;
-			return false;
+			while (start < text.size () && text[start] != '.' && text[start] != '_' && text[start] != '-') ++start;
+			return start;
 		};
-		size_t lpos = 0, rpos = 0;
+		auto parseComponent = [] (std::string_view text, size_t start, size_t end) -> int64_t
+		{
+			bool parsedAny = false;
+			int64_t value = 0;
+			for (size_t i = start; i < end; ++i)
+			{
+				const unsigned char ch = static_cast<unsigned char> (text[i]);
+				if (ch < '0' || ch > '9') continue;
+				parsedAny = true;
+				const int64_t digit = ch - '0';
+				if (value > (std::numeric_limits<int64_t>::max () - digit) / 10)
+					// Java's signed accumulation stops once it becomes negative.
+					// Treat overflow as negative so the legacy format is chosen
+					// fail-closed instead of enabling a newer format.
+					return std::numeric_limits<int64_t>::min ();
+				value = value * 10 + digit;
+			}
+			return parsedAny ? value : int64_t { -1 };
+		};
+		size_t il = 0, ir = 0;
 		while (true)
 		{
-			uint64_t lv = 0, rv = 0;
-			const bool lhas = nextComponent (lhs, lpos, lv);
-			const bool rhas = nextComponent (rhs, rpos, rv);
-			if (!lhas && !rhas) return 0;
+			if (il >= lhs.size ())
+			{
+				if (ir >= rhs.size ()) return 0;
+				return -1;
+			}
+			if (ir >= rhs.size ()) return 1;
+			int64_t lv = -1;
+			while (lv == -1 && il < lhs.size ())
+			{
+				const auto next = nextSeparator (lhs, il);
+				lv = parseComponent (lhs, il, next);
+				il = next + 1;
+			}
+			int64_t rv = -1;
+			while (rv == -1 && ir < rhs.size ())
+			{
+				const auto next = nextSeparator (rhs, ir);
+				rv = parseComponent (rhs, ir, next);
+				ir = next + 1;
+			}
 			if (lv < rv) return -1;
 			if (lv > rv) return 1;
 		}
