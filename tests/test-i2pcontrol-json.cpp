@@ -35,6 +35,7 @@ void Check (bool condition, const std::string & what)
 
 namespace json = i2p::client::json;
 using i2p::client::BandwidthLimitResult;
+using i2p::client::ControlHostValidation;
 using i2p::client::I2P_CONTROL_ERROR_API_UNSPECIFIED;
 using i2p::client::I2P_CONTROL_ERROR_API_UNSUPPORTED;
 using i2p::client::I2P_CONTROL_ERROR_EXPIRED_TOKEN;
@@ -49,8 +50,10 @@ using i2p::client::I2P_CONTROL_ERROR_RATE_LIMITED;
 using i2p::client::I2P_CONTROL_ERROR_UNKNOWN_TOKEN;
 using i2p::client::I2P_CONTROL_MAX_BANDWIDTH_LIMIT;
 using i2p::client::I2P_CONTROL_SUPPORTED_API;
+using i2p::client::IsAllowedControlHost;
 using i2p::client::ParseBandwidthLimit;
 using i2p::client::ParseUnsignedDecimal;
+using i2p::client::ValidateControlRequestHost;
 
 // The reply is only accepted when it is real JSON.
 bool Parses (const std::string & document, boost::property_tree::ptree * result = nullptr)
@@ -86,14 +89,7 @@ void CheckBandwidth (std::string_view operand, BandwidthLimitResult expected, co
 // Builds the same error object the dispatcher emits.
 std::string BuildError (const std::string & id, int code, std::string_view message)
 {
-	std::string out = "{\"id\":";
-	out += id;
-	out += ",\"error\":{\"code\":";
-	out += std::to_string (code);
-	out += ",\"message\":";
-	out += json::Quote (message);
-	out += "},\"jsonrpc\":\"2.0\"}";
-	return out;
+	return json::MakeErrorResponse (id, code, message);
 }
 }
 
@@ -106,6 +102,17 @@ int main ()
 		args.put ("Stat", "bw.sendRate");
 		args.put ("Period", 60000);
 		Check (i2p::client::ControlRate (args, history) == 0.0, "Empty rate");
+		args.put ("Token", "authenticated-token");
+		Check (i2p::client::ControlRate (args, history) == 0.0, "Extra Token operand ignored");
+		args.erase ("Token");
+		{
+			boost::property_tree::ptree missingPeriod;
+			missingPeriod.put ("Stat", "bw.sendRate");
+			Check (!i2p::client::ControlRate (missingPeriod, history), "Missing Period rejected");
+			boost::property_tree::ptree missingStat;
+			missingStat.put ("Period", 60000);
+			Check (!i2p::client::ControlRate (missingStat, history), "Missing Stat rejected");
+		}
 		for (int tick = 0; tick <= 60; ++tick)
 		{
 			history.ObserveTunnel (tick % 2 ? 2000 : 3000);
@@ -181,6 +188,68 @@ int main ()
 		Check (!json::IsCompleteJsonDocument (R"({"id":"a\"})"), "unterminated escaped JSON string");
 		Check (!json::IsCompleteJsonDocument (R"(not-json)"), "non-JSON text is not complete");
 		Check (json::IsCompleteJsonDocument (R"({"id":"a\"}b"})"), "escaped quote inside complete object");
+
+		std::string formatted;
+		Check (json::FormatControlRequestId (json::ParseRequestId (R"({"id":true})"), formatted) && formatted == "true",
+			"boolean true id is echoed");
+		Check (json::FormatControlRequestId (json::ParseRequestId (R"({"id":false})"), formatted)
+				&& formatted == "false",
+			"boolean false id is echoed");
+		Check (json::FormatControlRequestId (json::ParseRequestId (R"({"id":null})"), formatted)
+				&& formatted == "null",
+			"null id is echoed");
+		Check (json::FormatControlRequestId (json::ParseRequestId (R"({"id":1.5})"), formatted) && formatted == "1.5",
+			"float id is echoed");
+		Check (json::FormatControlRequestId (json::ParseRequestId (R"({"id":1e3})"), formatted) && formatted == "1e3",
+			"exponent id is echoed");
+		Check (json::FormatControlRequestId (json::ParseRequestId (R"({"id":"a\"b"})"), formatted)
+				&& formatted == "\"a\\\"b\"",
+			"string id remains escaped");
+		Check (!json::FormatControlRequestId (json::ParseRequestId (R"({"id":[1]})"), formatted),
+			"array id rejected");
+		Check (!json::FormatControlRequestId (json::ParseRequestId (R"({"id":{"a":1}})"), formatted),
+			"object id rejected");
+		Check (!json::FormatControlRequestId (json::ParseRequestId (R"({"method":"Echo"})"), formatted),
+			"missing id rejected");
+		Check (!json::FormatControlRequestId (json::ParseRequestId (R"({"id":})"), formatted),
+			"malformed id rejected");
+
+		auto envelope = json::ParseRequestEnvelope (R"({"id":1,"method":"Echo","params":{"Echo":"x"}})");
+		Check (envelope.id.kind == json::JSONIdKind::Integer, "envelope keeps integer id");
+		Check (envelope.params == json::JSONParamsKind::Object, "named params object classified");
+		envelope = json::ParseRequestEnvelope (R"({"id":1,"method":"Echo","params":[]})");
+		Check (envelope.params == json::JSONParamsKind::Array, "positional params array classified");
+		envelope = json::ParseRequestEnvelope (R"({"id":1,"method":"Echo","params":"x"})");
+		Check (envelope.params == json::JSONParamsKind::Scalar, "scalar params classified");
+		envelope = json::ParseRequestEnvelope (R"({"id":1,"method":"Echo","params":1})");
+		Check (envelope.params == json::JSONParamsKind::Scalar, "numeric params classified");
+		envelope = json::ParseRequestEnvelope (R"({"id":1,"method":"Echo","params":null})");
+		Check (envelope.params == json::JSONParamsKind::Scalar, "null params classified");
+		envelope = json::ParseRequestEnvelope (R"({"id":1,"method":"Echo"})");
+		Check (envelope.params == json::JSONParamsKind::Missing, "missing params classified");
+		envelope = json::ParseRequestEnvelope (R"({"id":1,"method":"Echo","params":{},"params":{}})");
+		Check (envelope.params == json::JSONParamsKind::Duplicate, "duplicate params classified");
+		envelope = json::ParseRequestEnvelope (R"({"id":1,"method":"Echo","params":{}})");
+		Check (envelope.id.kind == json::JSONIdKind::Integer, "params scan preserves id");
+
+		envelope = json::ParseRequestEnvelope (
+			R"({"id":1,"method":"I2PControl","params":{"Token":"t","i2pcontrol.password":null}})");
+		Check (envelope.params == json::JSONParamsKind::Object, "I2PControl params object");
+		Check (json::HasNullControlParameter (envelope, "i2pcontrol.password"),
+			"literal null password recorded as query");
+		envelope = json::ParseRequestEnvelope (
+			R"({"id":1,"method":"I2PControl","params":{"Token":"t","i2pcontrol.password":"null"}})");
+		Check (!json::HasNullControlParameter (envelope, "i2pcontrol.password"),
+			"string null password is not a literal null query");
+		envelope = json::ParseRequestEnvelope (
+			R"({"id":1,"method":"I2PControl","params":{"i2pcontrol.password":{"x":null}}})");
+		Check (!json::HasNullControlParameter (envelope, "i2pcontrol.password"),
+			"nested null does not make password member null");
+		envelope = json::ParseRequestEnvelope (
+			R"({"id":1,"method":"I2PControl","params":{"Token":null,"i2pcontrol.password":"new"}})");
+		Check (json::HasNullControlParameter (envelope, "Token"), "null token recorded separately");
+		Check (!json::HasNullControlParameter (envelope, "i2pcontrol.password"),
+			"string password remains an update candidate");
 	}
 
 	// --- string escaping
@@ -241,8 +310,18 @@ int main ()
 			Check (Parses (BuildError ("1", code, "quote \" inside"), &parsed), "error object is valid JSON");
 			Check (parsed.get<int> ("error.code") == code, "error object carries the code");
 			Check (parsed.get<std::string> ("error.message") == "quote \" inside", "error message round-trips");
+			Check (parsed.get<int> ("API") == static_cast<int> (I2P_CONTROL_SUPPORTED_API),
+				"error object carries API version");
 			Check (!parsed.get_child_optional ("result"), "error object has no result");
 		}
+		const std::string resultDocument = json::MakeResultResponse ("7", "\"Result\":\"ok\"");
+		boost::property_tree::ptree resultTree;
+		Check (Parses (resultDocument, &resultTree), "result object is valid JSON");
+		Check (resultTree.get<int> ("id") == 7, "result id preserved");
+		Check (resultTree.get<std::string> ("result.Result") == "ok", "result member preserved");
+		Check (resultTree.get<std::string> ("jsonrpc") == "2.0", "result jsonrpc version");
+		Check (resultTree.get<int> ("API") == static_cast<int> (I2P_CONTROL_SUPPORTED_API),
+			"result object carries API version");
 	}
 
 	{
@@ -258,6 +337,52 @@ int main ()
 		Check (!ParseControlContentLength (framed + "Transfer-Encoding: chunked\r\n"), "conflicting framing");
 		Check (!ParseControlContentLength (framed + "Content-Length : 1\r\n"), "space before colon");
 		Check (!ParseControlContentLength (framed + "\t1\r\n"), "folded field");
+	}
+
+	// --- Host header DNS-rebinding guard
+	// ------------------------------------
+	{
+		Check (IsAllowedControlHost ("localhost"), "localhost Host allowed");
+		Check (IsAllowedControlHost ("LOCALHOST:7650"), "case-insensitive localhost with port allowed");
+		Check (IsAllowedControlHost ("127.0.0.1:7650"), "IPv4 loopback Host allowed");
+		Check (IsAllowedControlHost ("[::1]:7650"), "bracketed IPv6 Host allowed");
+		Check (IsAllowedControlHost ("[::1]"), "bracketed IPv6 without port allowed");
+		Check (!IsAllowedControlHost (""), "empty Host rejected");
+		Check (!IsAllowedControlHost (" "), "blank Host rejected");
+		Check (!IsAllowedControlHost ("evil.example:7650"), "arbitrary DNS Host rejected");
+		Check (!IsAllowedControlHost ("localhost:0"), "zero Host port rejected");
+		Check (!IsAllowedControlHost ("localhost:65536"), "overflow Host port rejected");
+		Check (!IsAllowedControlHost ("localhost:"), "empty Host port rejected");
+		Check (!IsAllowedControlHost ("localhost:abc"), "non-numeric Host port rejected");
+		Check (!IsAllowedControlHost ("::1"), "unbracketed IPv6 Host rejected");
+		Check (!IsAllowedControlHost ("[127.0.0.1]"), "bracketed IPv4 Host rejected");
+		Check (!IsAllowedControlHost ("local host"), "space inside Host rejected");
+		Check (!IsAllowedControlHost ("[::1]evil"), "trailing bracketed Host bytes rejected");
+
+		const auto post = [](std::string_view headers) {
+			return ValidateControlRequestHost (std::string ("POST / HTTP/1.1\r\n") + std::string (headers));
+		};
+		Check (post ("Host: localhost:7650\r\nContent-Length: 0\r\n\r\n") == ControlHostValidation::Allowed,
+			"loopback Host accepted");
+		Check (post ("Content-Length: 0\r\n\r\n") == ControlHostValidation::Missing, "HTTP/1.0 Host may be absent");
+		Check (post ("Host: rebind.example:7650\r\nContent-Length: 0\r\n\r\n") == ControlHostValidation::Rejected,
+			"DNS rebinding Host rejected");
+		Check (post ("Host: localhost\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n")
+				== ControlHostValidation::Rejected,
+			"duplicate Host rejected");
+		Check (post ("Host:\r\nContent-Length: 0\r\n\r\n") == ControlHostValidation::Rejected, "empty Host rejected");
+		Check (post ("Host: localhost\r\nContent-Length: 0") == ControlHostValidation::Rejected,
+			"incomplete header head rejected");
+		Check (ValidateControlRequestHost ("POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n")
+				== ControlHostValidation::Allowed,
+			"trimmed header head accepted");
+		Check (ValidateControlRequestHost ("POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n")
+				== ControlHostValidation::Allowed,
+			"full header head with blank terminator accepted");
+		Check (ValidateControlRequestHost ("POST / HTTP/1.1\r\n\r\n") == ControlHostValidation::Missing,
+			"complete header head without Host accepted");
+		Check (ValidateControlRequestHost ("\r\nHost: localhost\r\n\r\n") == ControlHostValidation::Rejected,
+			"leading blank line rejected");
 	}
 
 	// --- API / token operand parsing

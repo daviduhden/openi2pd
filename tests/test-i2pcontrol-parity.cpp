@@ -11,6 +11,7 @@
  *
  */
 
+#include <array>
 #include <cstdint>
 #include <iostream>
 #include <sstream>
@@ -71,10 +72,14 @@ void PutLiteral (boost::property_tree::ptree & tree, std::string_view key, std::
 
 using i2p::client::AppendRouterInfoNetDbStat;
 using i2p::client::CanRequestControlRestart;
+using i2p::client::ControlApiVersionResult;
 using i2p::client::ControlNetworkSettingEffect;
 using i2p::client::ControlNetworkSettingType;
+using i2p::client::ControlUnsupportedApiMessage;
+using i2p::client::ControlUnsupportedNegativeApiMessage;
 using i2p::client::FindControlNetworkSettingSpec;
 using i2p::client::I2P_CONTROL_MAX_SHARE_PERCENTAGE;
+using i2p::client::I2P_CONTROL_METHODS;
 using i2p::client::I2P_CONTROL_NETDB_FAST_PEERS;
 using i2p::client::I2P_CONTROL_NETDB_HIGH_CAPACITY_PEERS;
 using i2p::client::I2P_CONTROL_NETDB_IS_RESEEDING;
@@ -96,6 +101,8 @@ using i2p::client::ParseShareRatio;
 using i2p::client::RouterInfoNetDbStats;
 using i2p::client::ShareRatioResult;
 using i2p::client::StageNetworkSettingWrites;
+using i2p::client::ValidateControlApiVersion;
+using i2p::client::ValidateControlRequiredParameters;
 using i2p::tui::AdminResultCode;
 
 void CheckShare (std::string_view operand, ShareRatioResult expected, const std::string & what)
@@ -312,6 +319,31 @@ int main ()
 			"Valid runtime combo stages");
 		Check (plan.hasBandwidthLimit && plan.bandwidthLimit == 512, "Bandwidth staged value");
 		Check (plan.hasShareRatio && plan.shareRatio == 40, "Share staged value");
+
+		boost::property_tree::ptree conflictingBandwidth;
+		PutLiteral (conflictingBandwidth, "i2p.router.net.bw.in", "256");
+		PutLiteral (conflictingBandwidth, "i2p.router.net.bw.out", "512");
+		NetworkSettingPlan conflictPlan;
+		Check (StageNetworkSettingWrites (conflictingBandwidth, current, conflictPlan)
+				== NetworkSettingValidation::InvalidBandwidth,
+			"Conflicting in/out bandwidth rejected");
+		Check (!conflictPlan.hasBandwidthLimit, "Conflicting bandwidth stages no change");
+
+		boost::property_tree::ptree conflictingShare;
+		PutLiteral (conflictingShare, "i2p.router.net.bw.share", "40");
+		PutLiteral (conflictingShare, "i2p.router.net.bw.share", "80");
+		NetworkSettingPlan sharePlan;
+		Check (StageNetworkSettingWrites (conflictingShare, current, sharePlan) == NetworkSettingValidation::InvalidShare,
+			"Conflicting share operands rejected");
+		Check (!sharePlan.hasShareRatio, "Conflicting share stages no change");
+
+		boost::property_tree::ptree tokenOnly;
+		PutLiteral (tokenOnly, "Token", "authenticated-token");
+		PutLiteral (tokenOnly, "i2p.router.net.bw.in", "256");
+		NetworkSettingPlan tokenPlan;
+		Check (StageNetworkSettingWrites (tokenOnly, current, tokenPlan) == NetworkSettingValidation::Ok,
+			"Token is not treated as a setting operand");
+		Check (tokenPlan.hasBandwidthLimit && tokenPlan.bandwidthLimit == 256, "Setting behind Token still stages");
 	}
 
 	// --- Async share dispatch classification ---------------------------
@@ -411,6 +443,83 @@ int main ()
 			"Default password local listener without peer credentials refused");
 		Check (i2p::client::I2PControlAllowsDefaultPassword (true, false, false, false),
 			"Non-default password outside loopback allowed");
+	}
+
+	// --- Method registration catalog -----------------------------------
+	{
+		Check (I2P_CONTROL_METHODS.size () == 9, "Exact registered method count");
+		bool hasAuthenticate = false, hasEcho = false, hasGetRate = false, hasRouterInfo = false;
+		bool hasRouterManager = false, hasNetworkSetting = false, hasControl = false;
+		bool hasClientServices = false, hasLocalDestination = false, hasAdvancedSettings = false;
+		for (size_t i = 0; i < I2P_CONTROL_METHODS.size (); ++i)
+		{
+			const auto method = I2P_CONTROL_METHODS[i];
+			Check (!method.empty (), "Registered method name is non-empty");
+			if (method == "Authenticate") hasAuthenticate = true;
+			if (method == "Echo") hasEcho = true;
+			if (method == "GetRate") hasGetRate = true;
+			if (method == "RouterInfo") hasRouterInfo = true;
+			if (method == "RouterManager") hasRouterManager = true;
+			if (method == "NetworkSetting") hasNetworkSetting = true;
+			if (method == "I2PControl") hasControl = true;
+			if (method == "ClientServicesInfo") hasClientServices = true;
+			if (method == "LocalDestinationInfo") hasLocalDestination = true;
+			if (method == "AdvancedSettings") hasAdvancedSettings = true;
+			for (size_t j = i + 1; j < I2P_CONTROL_METHODS.size (); ++j)
+				Check (method != I2P_CONTROL_METHODS[j], "Duplicate registered method name");
+		}
+		Check (hasAuthenticate && hasEcho && hasGetRate && hasRouterInfo && hasRouterManager && hasNetworkSetting
+				&& hasControl && hasClientServices && hasLocalDestination,
+			"Java handlers and native extensions are registered");
+		Check (!hasAdvancedSettings, "Generic AdvancedSettings remains absent");
+	}
+
+	// --- Authenticate required parameters and API version --------------
+	{
+		boost::property_tree::ptree neither;
+		auto problem = ValidateControlRequiredParameters (neither, std::array<std::string_view, 2> { "Password", "API" });
+		Check (problem && *problem == "Missing parameter(s): Password,API",
+			"Missing Password,API follows Java message");
+		boost::property_tree::ptree onlyApi;
+		PutLiteral (onlyApi, "API", "1");
+		problem = ValidateControlRequiredParameters (onlyApi, std::array<std::string_view, 2> { "Password", "API" });
+		Check (problem && *problem == "Missing parameter(s): Password", "Missing Password reported alone");
+		boost::property_tree::ptree onlyPassword;
+		PutLiteral (onlyPassword, "Password", "secret");
+		problem = ValidateControlRequiredParameters (onlyPassword, std::array<std::string_view, 2> { "Password", "API" });
+		Check (problem && *problem == "Missing parameter(s): API", "Missing API reported alone");
+		boost::property_tree::ptree duplicate;
+		PutLiteral (duplicate, "Password", "secret");
+		PutLiteral (duplicate, "API", "1");
+		PutLiteral (duplicate, "API", "1");
+		problem = ValidateControlRequiredParameters (duplicate, std::array<std::string_view, 2> { "Password", "API" });
+		Check (problem && *problem == "Duplicate parameter(s): API", "Duplicate API rejected");
+		boost::property_tree::ptree complete;
+		PutLiteral (complete, "Password", "secret");
+		PutLiteral (complete, "API", "1");
+		Check (!ValidateControlRequiredParameters (complete, std::array<std::string_view, 2> { "Password", "API" }),
+			"Complete Authenticate parameters accepted");
+
+		unsigned api = 99;
+		Check (ValidateControlApiVersion ("1", api) == ControlApiVersionResult::Ok && api == 1,
+			"API 1 accepted");
+		Check (ValidateControlApiVersion ("2", api) == ControlApiVersionResult::Unsupported && api == 2,
+			"Unsupported API number classified");
+		Check (ValidateControlApiVersion ("0", api) == ControlApiVersionResult::Unsupported, "API 0 unsupported");
+		Check (ValidateControlApiVersion ("-1", api) == ControlApiVersionResult::Unsupported,
+			"Negative numeric API unsupported");
+		Check (ValidateControlApiVersion ("abc", api) == ControlApiVersionResult::Unspecified,
+			"Non-numeric API unspecified");
+		Check (ValidateControlApiVersion ("", api) == ControlApiVersionResult::Unspecified,
+			"Empty API unspecified");
+		Check (ValidateControlApiVersion ("1.0", api) == ControlApiVersionResult::Unspecified,
+			"Non-integer API unspecified");
+		Check (ControlUnsupportedApiMessage (2)
+				== "The provided API version '2' is not supported. The supported versions are, 1.",
+			"Unsupported API message matches Java shape");
+		Check (ControlUnsupportedNegativeApiMessage ("-1")
+				== "The provided API version '-1' is not supported. The supported versions are, 1.",
+			"Negative API message preserves operand");
 	}
 
 	if (failures)

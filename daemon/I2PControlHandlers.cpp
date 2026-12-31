@@ -291,6 +291,7 @@ namespace client
 		bool first = true;
 		for (auto it = params.begin (); it != params.end (); it++)
 		{
+			if (it->first == "Token") continue;
 			LogPrint (eLogDebug, "I2PControl: RouterInfo request");
 			auto it1 = m_RouterInfoHandlers.find (it->first);
 			if (it1 != m_RouterInfoHandlers.end ())
@@ -521,6 +522,7 @@ namespace client
 		NetworkSettingState state;
 		for (auto it = params.begin (); it != params.end (); it++)
 		{
+			if (it->first == "Token") continue;
 			LogPrint (eLogDebug, "I2PControl: NetworkSetting request");
 			const auto handler = m_NetworkSettingHandlers.find (it->first);
 			if (it->second.data () == "null")
@@ -585,6 +587,7 @@ namespace client
 		bool first = true;
 		for (auto it = params.begin (); it != params.end (); it++)
 		{
+			if (it->first == "Token") continue;
 			LogPrint (eLogDebug, "I2PControl: ClientServicesInfo request");
 			auto it1 = m_ClientServicesInfoHandlers.find (it->first);
 			if (it1 != m_ClientServicesInfoHandlers.end ())

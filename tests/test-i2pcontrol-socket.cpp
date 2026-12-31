@@ -277,6 +277,24 @@ int main ()
 			Check (false, "connected Unix socket pair");
 	}
 
+	// The local socket shares the HTTP Host guard with the TCP listener.
+	{
+		using i2p::client::ControlHostValidation;
+		using i2p::client::ValidateControlRequestHost;
+		Check (ValidateControlRequestHost ("POST / HTTP/1.1\r\nHost: localhost:7650\r\nContent-Length: 0\r\n\r\n")
+				== ControlHostValidation::Allowed,
+			"local control accepts loopback Host");
+		Check (ValidateControlRequestHost ("POST / HTTP/1.1\r\nHost: [::1]:7650\r\nContent-Length: 0\r\n\r\n")
+				== ControlHostValidation::Allowed,
+			"local control accepts bracketed IPv6 Host");
+		Check (ValidateControlRequestHost ("POST / HTTP/1.1\r\nContent-Length: 0\r\n\r\n")
+				== ControlHostValidation::Missing,
+			"local control accepts missing Host");
+		Check (ValidateControlRequestHost ("POST / HTTP/1.1\r\nHost: rebind.example\r\nContent-Length: 0\r\n\r\n")
+				== ControlHostValidation::Rejected,
+			"local control rejects DNS rebinding Host");
+	}
+
 	// A different UID cannot be simulated without changing credentials.
 	if (geteuid () != 0) std::cout << "skip: different-UID peer rejection needs root" << std::endl;
 

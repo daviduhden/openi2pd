@@ -28,8 +28,11 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 #include <boost/algorithm/string/predicate.hpp>
+#include <boost/asio/ip/address.hpp>
 #include <boost/property_tree/ptree.hpp>
+#include <boost/system/error_code.hpp>
 #include "SupervisedRestart.h"
 #include "TrafficHistory.h"
 #include "TuiServerCommon.h"
@@ -86,8 +89,37 @@ namespace client
 	constexpr int I2P_CONTROL_ERROR_API_UNSUPPORTED = -32006;
 	constexpr int I2P_CONTROL_ERROR_RATE_LIMITED = -32007;
 
-	// The only API version this service implements, matching Java 2.14.0.
+	// The only API version this service implements, matching Java 2.14.1.
 	constexpr unsigned I2P_CONTROL_SUPPORTED_API = 1;
+
+	// Java-shaped error messages for the documented I2PControl codes.
+	inline constexpr std::string_view I2P_CONTROL_MESSAGE_INVALID_PASSWORD = "Invalid password provided.";
+	inline constexpr std::string_view I2P_CONTROL_MESSAGE_NO_TOKEN = "No authentication token presented.";
+	inline constexpr std::string_view I2P_CONTROL_MESSAGE_UNKNOWN_TOKEN = "Authentication token doesn't exist.";
+	inline constexpr std::string_view I2P_CONTROL_MESSAGE_EXPIRED_TOKEN
+		= "Provided authentication token was expired and will be removed.";
+	inline constexpr std::string_view I2P_CONTROL_MESSAGE_API_UNSPECIFIED
+		= "The version of the I2PControl API wasn't specified, but is required to be specified.";
+	inline constexpr std::string_view I2P_CONTROL_MESSAGE_API_UNSUPPORTED
+		= "The version of the I2PControl API specified is not supported by I2PControl.";
+
+	// Registered top-level JSON-RPC methods. Java AdvancedSettings and the
+	// update actions stay deliberately absent because they would expose a
+	// generic configuration writer or updater outside the closed native
+	// administration boundary.
+	inline constexpr std::string_view I2P_CONTROL_METHOD_AUTHENTICATE = "Authenticate";
+	inline constexpr std::string_view I2P_CONTROL_METHOD_ECHO = "Echo";
+	inline constexpr std::string_view I2P_CONTROL_METHOD_GET_RATE = "GetRate";
+	inline constexpr std::string_view I2P_CONTROL_METHOD_I2PCONTROL = "I2PControl";
+	inline constexpr std::string_view I2P_CONTROL_METHOD_ROUTER_INFO = "RouterInfo";
+	inline constexpr std::string_view I2P_CONTROL_METHOD_ROUTER_MANAGER = "RouterManager";
+	inline constexpr std::string_view I2P_CONTROL_METHOD_NETWORK_SETTING = "NetworkSetting";
+	inline constexpr std::string_view I2P_CONTROL_METHOD_CLIENT_SERVICES_INFO = "ClientServicesInfo";
+	inline constexpr std::string_view I2P_CONTROL_METHOD_LOCAL_DESTINATION_INFO = "LocalDestinationInfo";
+	inline constexpr std::array<std::string_view, 9> I2P_CONTROL_METHODS { I2P_CONTROL_METHOD_AUTHENTICATE,
+		I2P_CONTROL_METHOD_ECHO, I2P_CONTROL_METHOD_GET_RATE, I2P_CONTROL_METHOD_I2PCONTROL,
+		I2P_CONTROL_METHOD_ROUTER_INFO, I2P_CONTROL_METHOD_ROUTER_MANAGER, I2P_CONTROL_METHOD_NETWORK_SETTING,
+		I2P_CONTROL_METHOD_CLIENT_SERVICES_INFO, I2P_CONTROL_METHOD_LOCAL_DESTINATION_INFO };
 
 	// Java RouterInfo NetDb extensions and bounded snapshot scan.
 	inline constexpr std::string_view I2P_CONTROL_NETDB_FAST_PEERS = "i2p.router.netdb.fastpeers";
@@ -127,6 +159,30 @@ namespace client
 			JSONIdKind kind = JSONIdKind::Missing;
 			// Decoded string value, or the verbatim literal for the other kinds.
 			std::string value;
+		};
+
+		// JSON-RPC request params type. Java JSONRPC2Helper accepts named
+		// parameters only, so an absent or non-object params member is an
+		// invalid-params error before token or operand checks.
+		enum class JSONParamsKind : uint8_t
+		{
+			Missing = 0,
+			Object,
+			Array,
+			Scalar,
+			Duplicate,
+			Invalid
+		};
+
+		struct JSONRequestEnvelope
+		{
+			JSONRequestId id;
+			JSONParamsKind params = JSONParamsKind::Missing;
+			// Top-level params members whose raw value is the JSON literal
+			// null. property_tree represents both null and the string "null"
+			// as "null", so callers that distinguish a query from an operand
+			// consult this list instead of the tree text.
+			std::vector<std::string> nullParams;
 		};
 
 		/*
@@ -250,6 +306,35 @@ namespace client
 			std::string result;
 			if (!AppendQuoted (result, value)) return "null";
 			return result;
+		}
+
+		/// Build the Java-compatible JSON-RPC error envelope, including the
+		/// top-level API version that JSONRPC2Servlet appends to every reply.
+		inline std::string MakeErrorResponse (std::string_view idText, int code, std::string_view message)
+		{
+			std::ostringstream out;
+			out << "{\"id\":";
+			if (idText.empty ())
+				out << "null";
+			else
+				out << idText;
+			out << ",\"error\":{\"code\":" << code << ",\"message\":" << Quote (message)
+				<< "},\"jsonrpc\":\"2.0\",\"API\":" << I2P_CONTROL_SUPPORTED_API << "}\n";
+			return out.str ();
+		}
+
+		/// Build a successful JSON-RPC envelope with the same API member.
+		inline std::string MakeResultResponse (std::string_view idText, std::string_view results)
+		{
+			std::ostringstream out;
+			out << "{\"id\":";
+			if (idText.empty ())
+				out << "null";
+			else
+				out << idText;
+			out << ",\"result\":{" << results << "},\"jsonrpc\":\"2.0\",\"API\":" << I2P_CONTROL_SUPPORTED_API
+				<< "}\n";
+			return out.str ();
 		}
 
 		namespace detail
@@ -414,16 +499,64 @@ namespace client
 				}
 				return false;
 			}
+
+			// Scans a params object (index at '{') and records the names whose
+			// value is the JSON literal null. Consumes the closing brace.
+			inline bool ScanNullParams (std::string_view document, size_t & index, std::vector<std::string> & nulls)
+			{
+				if (index >= document.size () || document[index] != '{') return false;
+				++index;
+				bool afterComma = false;
+				for (;;)
+				{
+					SkipWhitespace (document, index);
+					if (index >= document.size ()) return false;
+					if (document[index] == '}')
+					{
+						if (afterComma) return false;
+						++index;
+						return true;
+					}
+					std::string name;
+					if (!ParseString (document, index, name)) return false;
+					SkipWhitespace (document, index);
+					if (index >= document.size () || document[index] != ':') return false;
+					++index;
+					SkipWhitespace (document, index);
+					if (index >= document.size ()) return false;
+					if (document[index] == 'n')
+					{
+						if (index + 4 > document.size () || document.substr (index, 4) != "null") return false;
+						nulls.push_back (std::move (name));
+					}
+					if (!SkipValue (document, index)) return false;
+					SkipWhitespace (document, index);
+					if (index >= document.size ()) return false;
+					if (document[index] == ',')
+					{
+						++index;
+						afterComma = true;
+						continue;
+					}
+					if (document[index] == '}')
+					{
+						++index;
+						return true;
+					}
+					return false;
+				}
+			}
 		}
 
 		/*
-		 * Locates the top-level "id" member of a bounded JSON-RPC request.
-		 * The request body has already been accepted by the property_tree
-		 * parser; this scan only recovers the member's JSON type.
+		 * Locates the top-level "id" and "params" members of a bounded
+		 * JSON-RPC request. The request body has already been accepted by the
+		 * property_tree parser; this scan only recovers the members' JSON
+		 * types without trusting the lossy tree representation.
 		 */
-		inline JSONRequestId ParseRequestId (std::string_view document)
+		inline JSONRequestEnvelope ParseRequestEnvelope (std::string_view document)
 		{
-			JSONRequestId result;
+			JSONRequestEnvelope result;
 			size_t index = 0;
 			detail::SkipWhitespace (document, index);
 			if (index >= document.size () || document[index] != '{') return result;
@@ -432,21 +565,25 @@ namespace client
 			for (;;)
 			{
 				detail::SkipWhitespace (document, index);
-				if (index >= document.size ()) return { JSONIdKind::Invalid, { } };
+				if (index >= document.size ())
+					return { JSONRequestId { JSONIdKind::Invalid, { } }, JSONParamsKind::Invalid };
 				if (document[index] == '}')
 				{
 					// A trailing comma is not valid JSON.
-					if (afterComma) return { JSONIdKind::Invalid, { } };
+					if (afterComma) return { JSONRequestId { JSONIdKind::Invalid, { } }, JSONParamsKind::Invalid };
 					++index;
 					return result;
 				}
 				std::string name;
-				if (!detail::ParseString (document, index, name)) return { JSONIdKind::Invalid, { } };
+				if (!detail::ParseString (document, index, name))
+					return { JSONRequestId { JSONIdKind::Invalid, { } }, JSONParamsKind::Invalid };
 				detail::SkipWhitespace (document, index);
-				if (index >= document.size () || document[index] != ':') return { JSONIdKind::Invalid, { } };
+				if (index >= document.size () || document[index] != ':')
+					return { JSONRequestId { JSONIdKind::Invalid, { } }, JSONParamsKind::Invalid };
 				++index;
 				detail::SkipWhitespace (document, index);
-				if (index >= document.size ()) return { JSONIdKind::Invalid, { } };
+				if (index >= document.size ())
+					return { JSONRequestId { JSONIdKind::Invalid, { } }, JSONParamsKind::Invalid };
 
 				JSONIdKind kind = JSONIdKind::Invalid;
 				std::string value;
@@ -454,12 +591,19 @@ namespace client
 				if (first == '"')
 				{
 					kind = JSONIdKind::String;
-					if (!detail::ParseString (document, index, value)) return { JSONIdKind::Invalid, { } };
+					if (!detail::ParseString (document, index, value))
+						return { JSONRequestId { JSONIdKind::Invalid, { } }, JSONParamsKind::Invalid };
 				}
 				else if (first == '{' || first == '[')
 				{
 					kind = JSONIdKind::Structured;
-					if (!detail::SkipValue (document, index)) return { JSONIdKind::Invalid, { } };
+					if (first == '{' && name == "params" && result.params == JSONParamsKind::Missing)
+					{
+						if (!detail::ScanNullParams (document, index, result.nullParams))
+							return { JSONRequestId { JSONIdKind::Invalid, { } }, JSONParamsKind::Invalid };
+					}
+					else if (!detail::SkipValue (document, index))
+						return { JSONRequestId { JSONIdKind::Invalid, { } }, JSONParamsKind::Invalid };
 				}
 				else if (first == 't' || first == 'f' || first == 'n')
 				{
@@ -471,7 +615,7 @@ namespace client
 					else if (value == "null")
 						kind = JSONIdKind::Null;
 					else
-						return { JSONIdKind::Invalid, { } };
+						return { JSONRequestId { JSONIdKind::Invalid, { } }, JSONParamsKind::Invalid };
 				}
 				else if (first == '-' || (first >= '0' && first <= '9'))
 				{
@@ -486,21 +630,32 @@ namespace client
 							break;
 						++index;
 					}
-					if (index == start) return { JSONIdKind::Invalid, { } };
+					if (index == start)
+						return { JSONRequestId { JSONIdKind::Invalid, { } }, JSONParamsKind::Invalid };
 					value.assign (document.substr (start, index - start));
 					kind = integral ? JSONIdKind::Integer : JSONIdKind::Float;
 				}
 				else
-					return { JSONIdKind::Invalid, { } };
+					return { JSONRequestId { JSONIdKind::Invalid, { } }, JSONParamsKind::Invalid };
 
 				if (name == "id")
 				{
-					result.kind = kind;
-					result.value = std::move (value);
+					result.id.kind = kind;
+					result.id.value = std::move (value);
+				}
+				else if (name == "params")
+				{
+					if (result.params != JSONParamsKind::Missing)
+						result.params = JSONParamsKind::Duplicate;
+					else if (kind == JSONIdKind::Structured)
+						result.params = first == '{' ? JSONParamsKind::Object : JSONParamsKind::Array;
+					else
+						result.params = JSONParamsKind::Scalar;
 				}
 
 				detail::SkipWhitespace (document, index);
-				if (index >= document.size ()) return { JSONIdKind::Invalid, { } };
+				if (index >= document.size ())
+					return { JSONRequestId { JSONIdKind::Invalid, { } }, JSONParamsKind::Invalid };
 				if (document[index] == ',')
 				{
 					++index;
@@ -512,8 +667,39 @@ namespace client
 					++index;
 					return result;
 				}
-				return { JSONIdKind::Invalid, { } };
+				return { JSONRequestId { JSONIdKind::Invalid, { } }, JSONParamsKind::Invalid };
 			}
+		}
+
+		/// Locates only the top-level "id" member; existing callers keep the
+		/// original contract while the dispatcher uses the full envelope.
+		inline JSONRequestId ParseRequestId (std::string_view document)
+		{
+			return ParseRequestEnvelope (document).id;
+		}
+
+		/// Serialize a valid JSON-RPC request id for response echoing. Java
+		/// preserves integer, float, boolean, null and string ids; structured
+		/// and malformed ids are refused.
+		inline bool FormatControlRequestId (const JSONRequestId & id, std::string & output)
+		{
+			output.clear ();
+			switch (id.kind)
+			{
+			case JSONIdKind::Integer:
+			case JSONIdKind::Float:
+			case JSONIdKind::Boolean:
+			case JSONIdKind::Null: output = id.value; return !output.empty ();
+			case JSONIdKind::String: return AppendQuoted (output, id.value);
+			default: return false;
+			}
+		}
+
+		inline bool HasNullControlParameter (const JSONRequestEnvelope & envelope, std::string_view name)
+		{
+			for (const auto & item : envelope.nullParams)
+				if (item == name) return true;
+			return false;
 		}
 
 		/// True once a complete top-level JSON object or array is present.
@@ -674,6 +860,151 @@ namespace client
 		return false;
 	}
 
+	enum class ControlApiVersionResult : uint8_t
+	{
+		Ok = 0,
+		Unspecified,
+		Unsupported
+	};
+
+	/// Validate a JSON-RPC Authenticate API operand. A negative decimal is
+	/// still a JSON number (unsupported), while a non-numeric spelling is
+	/// the Java unspecified-version error.
+	inline ControlApiVersionResult ValidateControlApiVersion (std::string_view value, unsigned & api)
+	{
+		api = 0;
+		if (ParseUnsignedDecimal (value, api))
+			return api == I2P_CONTROL_SUPPORTED_API ? ControlApiVersionResult::Ok : ControlApiVersionResult::Unsupported;
+		if (value.size () > 1 && value.size () <= 11 && value.front () == '-')
+		{
+			bool digits = true;
+			for (size_t i = 1; i < value.size (); ++i)
+				if (value[i] < '0' || value[i] > '9') digits = false;
+			if (digits) return ControlApiVersionResult::Unsupported;
+		}
+		return ControlApiVersionResult::Unspecified;
+	}
+
+	inline std::string ControlUnsupportedApiMessage (unsigned api)
+	{
+		return "The provided API version '" + std::to_string (api) + "' is not supported. The supported versions are, 1.";
+	}
+
+	inline std::string ControlUnsupportedNegativeApiMessage (std::string_view value)
+	{
+		return "The provided API version '" + std::string (value) + "' is not supported. The supported versions are, 1.";
+	}
+
+	/// Java JSONRPC2Helper requires the named parameter object and reports
+	/// missing required names in declaration order.
+	template <size_t N>
+	inline std::optional<std::string> ValidateControlRequiredParameters (
+		const boost::property_tree::ptree & params, const std::array<std::string_view, N> & required)
+	{
+		std::string missing;
+		std::string duplicate;
+		for (const auto name : required)
+		{
+			const auto count = params.count (std::string (name));
+			if (count == 0)
+			{
+				if (!missing.empty ()) missing += ",";
+				missing.append (name);
+			}
+			else if (count > 1)
+			{
+				if (!duplicate.empty ()) duplicate += ",";
+				duplicate.append (name);
+			}
+		}
+		if (!missing.empty ()) return std::string ("Missing parameter(s): ") + missing;
+		if (!duplicate.empty ()) return std::string ("Duplicate parameter(s): ") + duplicate;
+		return std::nullopt;
+	}
+
+	/// Java HostCheckHandler DNS-rebinding guard: a missing Host is allowed
+	/// for HTTP/1.0, while a present Host must name localhost or an IP
+	/// literal (port optional). Arbitrary DNS names are refused.
+	inline bool IsAllowedControlHost (std::string_view host)
+	{
+		if (host.empty () || host.find_first_of (" \t\r\n") != std::string_view::npos) return false;
+		auto hostname = host;
+		bool bracketed = false;
+		if (hostname.front () == '[')
+		{
+			bracketed = true;
+			const auto close = hostname.find (']');
+			if (close == std::string_view::npos || close <= 1) return false;
+			const auto rest = hostname.substr (close + 1);
+			if (!rest.empty ())
+			{
+				if (rest.size () < 2 || rest.front () != ':') return false;
+				uint16_t port = 0;
+				if (!ParseControlPort (rest.substr (1), port)) return false;
+			}
+			hostname = hostname.substr (1, close - 1);
+		}
+		else
+		{
+			const auto colon = hostname.find (':');
+			if (colon != std::string_view::npos)
+			{
+				if (hostname.find (':', colon + 1) != std::string_view::npos) return false;
+				uint16_t port = 0;
+				if (!ParseControlPort (hostname.substr (colon + 1), port)) return false;
+				hostname = hostname.substr (0, colon);
+			}
+		}
+		if (hostname.empty ()) return false;
+		if (boost::iequals (hostname, "localhost", std::locale::classic ())) return !bracketed;
+		if (hostname.find ('%') != std::string_view::npos) return false;
+		boost::system::error_code ec;
+		const auto address = boost::asio::ip::make_address (std::string (hostname), ec);
+		if (ec) return false;
+		return bracketed ? address.is_v6 () : (address.is_v4 () || address.is_v6 ());
+	}
+
+	enum class ControlHostValidation : uint8_t
+	{
+		Allowed = 0,
+		Missing,
+		Rejected
+	};
+
+	/// Inspect the validated HTTP request head for one bounded Host field.
+	inline ControlHostValidation ValidateControlRequestHost (std::string_view head)
+	{
+		bool requestLine = true;
+		bool found = false;
+		while (!head.empty ())
+		{
+			const auto end = head.find ("\r\n");
+			if (end == std::string_view::npos) return ControlHostValidation::Rejected;
+			const auto line = head.substr (0, end);
+			head.remove_prefix (end + 2);
+			if (requestLine)
+			{
+				if (line.empty ()) return ControlHostValidation::Rejected;
+				requestLine = false;
+				continue;
+			}
+			// A complete HTTP head may retain its blank-line terminator.
+			if (line.empty ()) return found ? ControlHostValidation::Allowed : ControlHostValidation::Missing;
+			const auto colon = line.find (':');
+			if (colon == std::string_view::npos || !colon) return ControlHostValidation::Rejected;
+			if (!boost::iequals (line.substr (0, colon), "Host", std::locale::classic ())) continue;
+			if (found) return ControlHostValidation::Rejected;
+			auto value = line.substr (colon + 1);
+			const auto first = value.find_first_not_of (" \t");
+			if (first == std::string_view::npos) return ControlHostValidation::Rejected;
+			const auto last = value.find_last_not_of (" \t");
+			value = value.substr (first, last - first + 1);
+			if (!IsAllowedControlHost (value)) return ControlHostValidation::Rejected;
+			found = true;
+		}
+		return found ? ControlHostValidation::Allowed : ControlHostValidation::Missing;
+	}
+
 	/// Java I2PControl RouterInfoHandler.NETWORK_STATUS ordinals. The
 	/// native RouterStatus enum has different numeric values, so the
 	/// JSON handler must translate instead of exporting its own ordinal.
@@ -773,6 +1104,11 @@ namespace client
 			switch (ParseBandwidthLimit (value, limit))
 			{
 			case BandwidthLimitResult::Ok:
+				// Native RouterContext has one aggregate bandwidth limit.
+				// Reject ambiguous conflicting in/out operands instead of
+				// silently applying whichever member is visited last.
+				if (plan.hasBandwidthLimit && plan.bandwidthLimit != limit)
+					return NetworkSettingValidation::InvalidBandwidth;
 				plan.hasBandwidthLimit = true;
 				plan.bandwidthLimit = limit;
 				return NetworkSettingValidation::Ok;
@@ -788,6 +1124,7 @@ namespace client
 			switch (ParseShareRatio (value, share))
 			{
 			case ShareRatioResult::Ok:
+				if (plan.hasShareRatio && plan.shareRatio != share) return NetworkSettingValidation::InvalidShare;
 				plan.hasShareRatio = true;
 				plan.shareRatio = share;
 				return NetworkSettingValidation::Ok;
@@ -823,6 +1160,7 @@ namespace client
 		NetworkSettingPlan staged;
 		for (const auto & entry : params)
 		{
+			if (entry.first == "Token") continue;
 			const auto result = ValidateNetworkSettingOperand (entry.first, entry.second.data (), current, staged);
 			if (result != NetworkSettingValidation::Ok) return result;
 		}

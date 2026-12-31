@@ -16,6 +16,7 @@
  */
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -250,15 +251,20 @@ namespace client
 		}
 
 		// handlers
-		m_MethodHandlers["Authenticate"] = &I2PControlService::AuthenticateHandler;
-		m_MethodHandlers["Echo"] = &I2PControlService::EchoHandler;
-		m_MethodHandlers["I2PControl"] = &I2PControlService::I2PControlHandler;
-		m_MethodHandlers["RouterInfo"] = &I2PControlHandlers::RouterInfoHandler;
-		m_MethodHandlers["GetRate"] = &I2PControlHandlers::GetRateHandler;
-		m_MethodHandlers["RouterManager"] = &I2PControlService::RouterManagerHandler;
-		m_MethodHandlers["NetworkSetting"] = &I2PControlHandlers::NetworkSettingHandler;
-		m_MethodHandlers["ClientServicesInfo"] = &I2PControlHandlers::ClientServicesInfoHandler;
-		m_MethodHandlers["LocalDestinationInfo"] = &I2PControlHandlers::LocalDestinationInfoHandler;
+		m_MethodHandlers[std::string (I2P_CONTROL_METHOD_AUTHENTICATE)]
+			= &I2PControlService::AuthenticateHandler;
+		m_MethodHandlers[std::string (I2P_CONTROL_METHOD_ECHO)] = &I2PControlService::EchoHandler;
+		m_MethodHandlers[std::string (I2P_CONTROL_METHOD_I2PCONTROL)] = &I2PControlService::I2PControlHandler;
+		m_MethodHandlers[std::string (I2P_CONTROL_METHOD_ROUTER_INFO)] = &I2PControlHandlers::RouterInfoHandler;
+		m_MethodHandlers[std::string (I2P_CONTROL_METHOD_GET_RATE)] = &I2PControlHandlers::GetRateHandler;
+		m_MethodHandlers[std::string (I2P_CONTROL_METHOD_ROUTER_MANAGER)]
+			= &I2PControlService::RouterManagerHandler;
+		m_MethodHandlers[std::string (I2P_CONTROL_METHOD_NETWORK_SETTING)]
+			= &I2PControlHandlers::NetworkSettingHandler;
+		m_MethodHandlers[std::string (I2P_CONTROL_METHOD_CLIENT_SERVICES_INFO)]
+			= &I2PControlHandlers::ClientServicesInfoHandler;
+		m_MethodHandlers[std::string (I2P_CONTROL_METHOD_LOCAL_DESTINATION_INFO)]
+			= &I2PControlHandlers::LocalDestinationInfoHandler;
 
 		// I2PControl
 		m_I2PControlHandlers["i2pcontrol.password"] = &I2PControlService::PasswordHandler;
@@ -626,6 +632,11 @@ namespace client
 			const auto head = std::string_view (*request).substr (0, separator + 2);
 			const auto contentLength = ParseControlContentLength (head);
 			if (!contentLength) throw std::runtime_error ("Invalid HTTP framing");
+			if (ValidateControlRequestHost (head) == ControlHostValidation::Rejected)
+			{
+				LogPrint (eLogWarning, "I2PControl: Rejected HTTP Host header");
+				return;
+			}
 			const size_t bodyOffset = separator + 4;
 			const size_t received = request->size () - bodyOffset;
 			if (received > *contentLength) throw std::runtime_error ("Contradictory Content-Length");
@@ -683,25 +694,16 @@ namespace client
 				boost::property_tree::read_json (stream, pt);
 			}
 
-			const auto requestId = json::ParseRequestId (body);
-			switch (requestId.kind)
-			{
-			case json::JSONIdKind::Integer: idText = requestId.value; break;
-			case json::JSONIdKind::String:
-			{
-				// A string id is a caller-supplied value: it is escaped and
-				// never concatenated verbatim.
-				std::string quoted;
-				if (json::AppendQuoted (quoted, requestId.value)) idText = std::move (quoted);
-				break;
-			}
-			default: break;
-			}
+			const auto envelope = json::ParseRequestEnvelope (body);
+			const auto & requestId = envelope.id;
+			// Scalar JSON-RPC ids keep their JSON type; a string id is
+			// escaped and never concatenated verbatim, and structured or
+			// malformed ids are rejected below.
+			(void)json::FormatControlRequestId (requestId, idText);
 			auto makeError = [&idText] (int code, std::string_view message)
 			{
 				std::ostringstream out;
-				out << "{\"id\":" << (idText.empty () ? "null" : idText) << ",\"error\":{\"code\":" << code
-					<< ",\"message\":" << json::Quote (message) << "},\"jsonrpc\":\"2.0\"}\n";
+				out << json::MakeErrorResponse (idText, code, message);
 				return out;
 			};
 			if (idText.empty ())
@@ -730,10 +732,18 @@ namespace client
 				return;
 			}
 
+			if (envelope.params != json::JSONParamsKind::Object)
+			{
+				LogPrint (eLogWarning, "I2PControl: Invalid or missing parameter object");
+				responseStarted = true;
+				auto errorResponse = makeError (I2P_CONTROL_ERROR_INVALID_PARAMS, "Invalid params");
+				SendResponse (socket, errorResponse, isHtml, deadline, connection);
+				return;
+			}
 			const auto params = pt.get_child_optional ("params");
 			boost::property_tree::ptree emptyParams;
 			const auto & requestParams = params ? *params : emptyParams;
-			if (*method != "Authenticate")
+			if (*method != std::string (I2P_CONTROL_METHOD_AUTHENTICATE))
 			{
 				switch (CheckToken (requestParams.get<std::string> ("Token", "")))
 				{
@@ -743,7 +753,7 @@ namespace client
 					responseStarted = true;
 					{
 						auto errorResponse
-							= makeError (I2P_CONTROL_ERROR_NO_TOKEN, "No authentication token presented");
+							= makeError (I2P_CONTROL_ERROR_NO_TOKEN, I2P_CONTROL_MESSAGE_NO_TOKEN);
 						SendResponse (socket, errorResponse, isHtml, deadline, connection);
 					}
 					return;
@@ -752,7 +762,7 @@ namespace client
 					responseStarted = true;
 					{
 						auto errorResponse
-							= makeError (I2P_CONTROL_ERROR_UNKNOWN_TOKEN, "Authentication token does not exist");
+							= makeError (I2P_CONTROL_ERROR_UNKNOWN_TOKEN, I2P_CONTROL_MESSAGE_UNKNOWN_TOKEN);
 						SendResponse (socket, errorResponse, isHtml, deadline, connection);
 					}
 					return;
@@ -761,16 +771,30 @@ namespace client
 					responseStarted = true;
 					{
 						auto errorResponse
-							= makeError (I2P_CONTROL_ERROR_EXPIRED_TOKEN, "Authentication token has expired");
+							= makeError (I2P_CONTROL_ERROR_EXPIRED_TOKEN, I2P_CONTROL_MESSAGE_EXPIRED_TOKEN);
 						SendResponse (socket, errorResponse, isHtml, deadline, connection);
 					}
 					return;
 				}
 			}
 
+			// property_tree represents both JSON null and the string "null"
+			// as "null". Strip only a raw literal null password member so it
+			// stays a no-change query while the literal string "null" is
+			// handled as an ordinary password operand.
+			boost::property_tree::ptree sanitizedParams;
+			const boost::property_tree::ptree * dispatchParams = &requestParams;
+			if (*method == std::string (I2P_CONTROL_METHOD_I2PCONTROL)
+				&& json::HasNullControlParameter (envelope, "i2pcontrol.password"))
+			{
+				for (const auto & entry : requestParams)
+					if (entry.first != "i2pcontrol.password") sanitizedParams.push_back (entry);
+				dispatchParams = &sanitizedParams;
+			}
+
 			std::ostringstream results;
-			(this->*(it->second)) (requestParams, results);
-			response << "{\"id\":" << idText << ",\"result\":{" << results.str () << "},\"jsonrpc\":\"2.0\"}\n";
+			(this->*(it->second)) (*dispatchParams, results);
+			response << json::MakeResultResponse (idText, results.str ());
 			responseStarted = true;
 			SendResponse (socket, response, isHtml, deadline, connection);
 		}
@@ -783,8 +807,7 @@ namespace client
 			}
 			LogPrint (eLogError, "I2PControl: Request failed");
 			std::ostringstream response;
-			response << "{\"id\":" << (idText.empty () ? "null" : idText) << ",\"error\":{\"code\":" << ex.GetCode ()
-					 << ",\"message\":" << json::Quote (ex.what ()) << "},\"jsonrpc\":\"2.0\"}\n";
+			response << json::MakeErrorResponse (idText, ex.GetCode (), ex.what ());
 			SendResponse (socket, response, isHtml, deadline, connection);
 		}
 		catch (std::exception &)
@@ -797,9 +820,7 @@ namespace client
 			}
 			LogPrint (eLogError, "I2PControl: Request processing failed");
 			std::ostringstream response;
-			response << "{\"id\":null,\"error\":";
-			response << "{\"code\":-32700,\"message\":\"Malformed request\"},";
-			response << "\"jsonrpc\":\"2.0\"}\n";
+			response << json::MakeErrorResponse ("", I2P_CONTROL_ERROR_PARSE, "Malformed request");
 			SendResponse (socket, response, isHtml, deadline, connection);
 		}
 		catch (...)
@@ -849,14 +870,11 @@ namespace client
 	void I2PControlService::AuthenticateHandler (
 		const boost::property_tree::ptree & params, std::ostringstream & results)
 	{
-		// The API version is required by Java 2.14.0: a missing or unknown
-		// value is a protocol error, not a silently successful handshake.
-		const auto apiValue = params.get_optional<std::string> ("API");
-		if (!apiValue)
-			throw I2PControlError (I2P_CONTROL_ERROR_API_UNSPECIFIED, "I2PControl API version not specified");
-		unsigned api = 0;
-		if (!ParseUnsignedDecimal (*apiValue, api) || api != I2P_CONTROL_SUPPORTED_API)
-			throw I2PControlError (I2P_CONTROL_ERROR_API_UNSUPPORTED, "I2PControl API version not supported");
+		// Java validates the required named parameters before touching the
+		// credential, verifies the password, and only then validates API.
+		const std::array<std::string_view, 2> required { "Password", "API" };
+		if (const auto problem = ValidateControlRequiredParameters (params, required))
+			throw I2PControlError (I2P_CONTROL_ERROR_INVALID_PARAMS, *problem);
 		// The password is never logged or formatted anywhere in this handler.
 		std::string password = params.get<std::string> ("Password", "");
 		auto wipePassword = i2p::modern::ScopeExit (
@@ -865,7 +883,6 @@ namespace client
 				if (!password.empty ()) OPENSSL_cleanse (password.data (), password.size ());
 				password.clear ();
 			});
-		LogPrint (eLogDebug, "I2PControl: Authenticate API=", api);
 		const auto now = i2p::util::GetSecondsSinceEpoch ();
 		PurgeExpiredTokens (now);
 		if (!m_AuthenticationWindowStart || now >= m_AuthenticationWindowStart + 60)
@@ -887,8 +904,22 @@ namespace client
 		if (!m_CredentialState.credential.Verify (password))
 		{
 			LogPrint (eLogError, "I2PControl: Authenticate - Invalid password");
-			throw I2PControlError (I2P_CONTROL_ERROR_INVALID_PASSWORD, "Invalid password");
+			throw I2PControlError (I2P_CONTROL_ERROR_INVALID_PASSWORD, I2P_CONTROL_MESSAGE_INVALID_PASSWORD);
 		}
+		const auto apiText = params.get<std::string> ("API", "");
+		unsigned api = 0;
+		switch (ValidateControlApiVersion (apiText, api))
+		{
+		case ControlApiVersionResult::Ok: break;
+		case ControlApiVersionResult::Unsupported:
+			throw I2PControlError (I2P_CONTROL_ERROR_API_UNSUPPORTED,
+				api ? ControlUnsupportedApiMessage (api) : ControlUnsupportedNegativeApiMessage (apiText));
+		case ControlApiVersionResult::Unspecified:
+		default:
+			throw I2PControlError (
+				I2P_CONTROL_ERROR_API_UNSPECIFIED, I2P_CONTROL_MESSAGE_API_UNSPECIFIED);
+		}
+		LogPrint (eLogDebug, "I2PControl: Authenticate API=", api);
 		uint8_t tokenBytes[32];
 		if (RAND_bytes (tokenBytes, sizeof (tokenBytes)) != 1)
 		{
@@ -939,6 +970,9 @@ namespace client
 
 	void I2PControlService::EchoHandler (const boost::property_tree::ptree & params, std::ostringstream & results)
 	{
+		const std::array<std::string_view, 1> required { "Echo" };
+		if (const auto problem = ValidateControlRequiredParameters (params, required))
+			throw I2PControlError (I2P_CONTROL_ERROR_INVALID_PARAMS, *problem);
 		// The echo value is caller-supplied and may carry a token: it is
 		// returned but never logged.
 		auto echo = params.get<std::string> ("Echo", "");
@@ -951,25 +985,29 @@ namespace client
 	void I2PControlService::I2PControlHandler (const boost::property_tree::ptree & params, std::ostringstream & results)
 	{
 		bool first = true;
-		bool handled = false;
 		bool settingsSaved = false;
 		for (auto & it : params)
 		{
+			if (it.first == "Token") continue;
 			LogPrint (eLogDebug, "I2PControl: I2PControl request");
 			auto it1 = m_I2PControlHandlers.find (it.first);
 			if (it1 != m_I2PControlHandlers.end ())
 			{
+				// Literal JSON null was stripped by the dispatcher as a
+				// no-change query; any remaining value, including the string
+				// "null", is a password update candidate. Java omits the key
+				// unless setPasswd actually changed the credential.
 				const bool saved = (this->*(it1->second)) (it.second.data ());
+				if (!saved) continue;
 				if (!first) results << ",";
 				first = false;
 				InsertParam (results, it.first, "");
-				handled = true;
-				settingsSaved = settingsSaved || saved;
+				settingsSaved = true;
 			}
 			else
 				LogPrint (eLogError, "I2PControl: I2PControl unknown request");
 		}
-		if (handled) AppendI2PControlSettingsSaved (results, first, settingsSaved);
+		AppendI2PControlSettingsSaved (results, first, settingsSaved);
 	}
 
 	bool I2PControlService::PasswordHandler (const std::string & value)
@@ -1013,6 +1051,7 @@ namespace client
 		bool first = true;
 		for (auto it = params.begin (); it != params.end (); it++)
 		{
+			if (it->first == "Token") continue;
 			LogPrint (eLogDebug, "I2PControl: RouterManager request");
 			auto it1 = m_RouterManagerHandlers.find (it->first);
 			if (it1 != m_RouterManagerHandlers.end ())
