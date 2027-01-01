@@ -326,7 +326,7 @@ sub check_windows_core_resources {
     launcher_error('Windows company name')
       unless $version =~ /^\h*VALUE\h+"CompanyName",\h*"OpenI2Pd"$/mx;
     launcher_error('Windows file description')
-      unless $version =~ /^\h*VALUE\h+"FileDescription",\h*"OpenI2Pd I2P router"$/mx;
+      unless $version =~ /^\h*VALUE\h+"FileDescription",\h*"OpenI2Pd\x20I2P\x20router"$/mx;
     return;
 }
 
@@ -411,7 +411,7 @@ sub check_windows_installer_identity {
     launcher_error('installer product name')
       unless $setup =~ /^\#define\h+I2Pd_AppName\h+"OpenI2Pd"$/mx;
     launcher_error('installer publisher')
-      unless $setup =~ /^\#define\h+I2Pd_Publisher\h+"OpenI2Pd contributors"$/mx;
+      unless $setup =~ /^\#define\h+I2Pd_Publisher\h+"OpenI2Pd\x20contributors"$/mx;
     for my $key ( sort keys %identity ) {
         launcher_error("installer $key")
           unless ( $settings->{$key} // '' ) eq $identity{$key};

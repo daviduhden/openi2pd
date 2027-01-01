@@ -4240,9 +4240,9 @@ sub validate_appstream_metadata {
     if ( defined $desktop ) {
         for my $required (
             [ qr/^Type=Application\s*$/mx, 'Type=Application' ],
-            [ qr/^Name=OpenI2Pd TUI\s*$/mx, 'Name=OpenI2Pd TUI' ],
+            [ qr/^Name=OpenI2Pd\x20TUI\s*$/mx, 'Name=OpenI2Pd TUI' ],
             [
-                qr/^Comment=Monitor and control the running OpenI2Pd router in a terminal\s*$/mx,
+                qr/^Comment=Monitor\x20and\x20control\x20the\x20running\x20OpenI2Pd\x20router\x20in\x20a\x20terminal\s*$/mx,
                 'Comment=Monitor and control the running OpenI2Pd router in a terminal'
             ],
             [ qr/^Exec=i2pd-tui\s*$/mx, 'Exec=i2pd-tui' ],

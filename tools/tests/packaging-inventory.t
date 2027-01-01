@@ -1505,7 +1505,7 @@ like(
     sub {
         my ($tree) = @_;
         my $text = read_file("$tree/contrib/openi2pd.desktop");
-        $text =~ s/^Name=OpenI2Pd TUI$/Name=openi2pd TUI/mx;
+        $text =~ s/^Name=OpenI2Pd\x20TUI$/Name=openi2pd TUI/mx;
         write_file( $tree, 'contrib/openi2pd.desktop', $text );
     }
 );
@@ -1520,7 +1520,7 @@ like(
     sub {
         my ($tree) = @_;
         my $text = read_file("$tree/contrib/openi2pd.metainfo.xml");
-        $text =~ s{<name>OpenI2Pd TUI</name>}{<name>openi2pd TUI</name>}x;
+        $text =~ s{<name>OpenI2Pd\x20TUI</name>}{<name>openi2pd TUI</name>}x;
         write_file( $tree, 'contrib/openi2pd.metainfo.xml', $text );
     }
 );
@@ -1568,7 +1568,7 @@ like(
     sub {
         my ($tree) = @_;
         my $text = read_file("$tree/man/i2pd.1");
-        $text =~ s/^\.Os OpenI2Pd 1[.]2[.]3$/.Os openi2pd 1.2.3/mx;
+        $text =~ s/^\.Os\x20OpenI2Pd\x201[.]2[.]3$/.Os openi2pd 1.2.3/mx;
         write_file( $tree, 'man/i2pd.1', $text );
     }
 );
@@ -1585,7 +1585,7 @@ like(
     sub {
         my ($tree) = @_;
         my $text = read_file("$tree/contrib/nix/nixos-module.nix");
-        $text =~ s/description = "OpenI2Pd I2P router";/description = "openi2pd I2P router";/mx;
+        $text =~ s/description\x20=\x20"OpenI2Pd\x20I2P\x20router";/description = "openi2pd I2P router";/mx;
         write_file( $tree, 'contrib/nix/nixos-module.nix', $text );
     }
 );
