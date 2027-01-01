@@ -465,6 +465,7 @@ implementation requires revalidation.
 | VALIDATION-4534 | Final review/fix sweep for mail, Streaming/Datagram, TUI, I2PControl, docs/skills and inverse-audit boundaries (MAIL-4504, PROTO-4512, FEAT-0448, IPC-4505, DOC-4505, AUD-4501, REG-0512) | current dirty descendant of `ccf8b97d2` (unpublished) | validation.yml, agent-maintenance.yml, focused Linux/OpenBSD/Windows test lanes; no workflow dispatch | Linux, OpenBSD, Windows, installed documentation | P2 | Run focused `test-mail*`, datagram/streaming/NTCP2, TUI workspace/editor/navigation/console/terminal/pty and I2PControl JSON/parity/socket/credential tests plus docs/navigation/link, skills, workstream, knowledge and static contract checks; verify final cleansing/display, UTF-16/MTU, TUI history/refresh/close-details, I2PControl Host/ID/params/null/Token behavior and explicit Windows/ReactOS/FreeDOS/package boundaries remain truthful pending CI. | AWAITING_SUPERVISOR_APPROVAL |
 | VALIDATION-4535 | Final integration scan fixes for HTTP interop negatives, I2PTunnel compression fixtures and RouterInfo legacy NTCP2 IPv4 fallback (SEC-4507, PROTO-4513, PROTO-4511, REG-0513) | current dirty descendant of `ccf8b97d2` (unpublished) | validation.yml, build-linux.yml, Linux/OpenSSL mixed tunnel-proxy harness; no workflow dispatch | Linux, OpenSSL 3/4, mixed Java peers | P2 | Run `interop-static`, `snark-interop-static`, the mixed tunnel/proxy harness, `test-i2ptunnel-targets` and `test-routerinfo-java213-parsing`; verify native and Java HTTP clearnet negative status 503, authenticated HTTP proxy compression refusal/no counters with separate unauthenticated compression fixture, and legacy NTCP2 no-host/no-port/no-caps IPv4 fallback in `AddressMatchesTransport`/`ComputeAddressTransports` while host-less `caps=6` stays non-v4. | AWAITING_SUPERVISOR_APPROVAL |
 | VALIDATION-4536 | Late 4.3.0 sanitizer/fixture/harness/compile fixes and exact-SHA release validation (REG-0514) | validated final commit `089cd1795af0a3ed90bff25fcda3a1b0bda32d08`; published stable/latest `v4.3.0` | validation.yml, build-linux.yml, build-linux-openssl3.yml, build-linux-openssl4.yml, build-openbsd.yml, build-windows.yml, build-android.yml, packaging.yml, debian-derivatives.yml, arch-artix.yml, rpm-distribution.yml, homebrew-formula.yml, apparmor-reproducibility.yml, crypto-tsan.yml, agent-maintenance.yml, security.yml, packaging-metadata.yml, release-preparation.yml | Linux GCC/Clang, OpenSSL 3/4, OpenBSD, Windows, Android API 29/current, packaging containers | P0 | All 18 required workflows succeeded on the frozen SHA; sanitizer/fuzz/static, reduced/full/OpenSSL 3/4, Snark `JJ/JN/NJ/NN`, Android JVM/Lint/API 29 UI/production signing, Windows MSVC/MSYS2/manual/install and restricted-token live worker, Debian/Fedora/Arch/Artix/AppArmor/reproducibility, packaging/service, release preparation (upgrade/recovery/30-minute soak), security and agent-knowledge checks passed. Source archive `bd49a6ab6289d3bd563976fc7b5216290132bba692a315dfc6c4d5ec6837d38a` was independently reproduced; all 104 public assets were downloaded and both manifests verified 102 entries; tag object `f10597a4aa577bb576b607ceaa308306e1ce0616`. Optional Fedora VM/Atomic, Arch clean-chroot, Ubuntu upgrade-lifecycle and Debian piuparts jobs skipped; manual visual/PE-resource/installer/device-only Android and optional Windows-client checks remain pending. | VALIDATED (automated matrix; manual residual checks pending) |
+| VALIDATION-4537 | Post-publication 4.3.0 metadata, recipe/formula and Homebrew tap validation | post-release commit `4aed8768cbf81c0885303bfe98f0daf7a8383727`; tap commit `961eda9e565704097937ad268c14cd5a29733c4d` | packaging-metadata.yml, homebrew-formula.yml, arch-artix.yml, rpm-distribution.yml, homebrew-openi2pd formula.yml | Linux x86_64/arm64, Arch/Artix containers, Fedora 44/45/Rawhide | P1 | Packaging metadata check `53098103552`, Homebrew formula `53098398827`, Arch/Artix `53098420079` and Fedora RPM `53098443070` succeeded on the post-release commit; the synchronized tap validated in run `53114167482` on both architectures. Tag `v4.3.0` remained on `089cd1795`; optional VM/clean-chroot and manual residual checks remain pending. | VALIDATED |
 
 ### Published 4.3.0 exact-SHA evidence (2027-01-01)
 
@@ -493,8 +494,11 @@ implementation requires revalidation.
   v2 and v3 signatures verified after protected-environment approval.
 - Post-publication metadata update run `53097192859` used the verified
   source digest and updated Arch/Artix recipes, Homebrew formula and RPM
-  source manifest without moving the tag; post-release validation/tap
-  synchronization is recorded separately.
+  source manifest without moving the tag. Post-release commit
+  `4aed8768cbf81c0885303bfe98f0daf7a8383727` passed packaging-metadata `53098103552`, Homebrew
+  `53098398827`, Arch/Artix `53098420079` and Fedora RPM `53098443070`
+  validation; the Homebrew tap was synchronized at `961eda9e565704097937ad268c14cd5a29733c4d` and
+  validated in run `53114167482`.
 - Residual pending checks: manual visual/AppStream/rendering, Windows
   PE-resource/installer and optional mail/IRC runtime, device-only Android
   storage migration/shortcuts/themes/accessibility, real Windows
@@ -502,7 +506,27 @@ implementation requires revalidation.
   Fedora VM/Atomic, Arch clean-chroot, Ubuntu lifecycle and Debian piuparts
   lanes.
 
-### Existing CI evidence for the current series (not a pass)
+### Post-publication metadata and tap validation (2027-01-01)
+
+- Post-release main commit: `4aed8768cbf81c0885303bfe98f0daf7a8383727` (documentation and packaging
+  metadata only; tag `v4.3.0` remains on `089cd1795af0a3ed90bff25fcda3a1b0bda32d08`).
+- `packaging-metadata.yml` check mode: run `53098103552`, success.
+- `homebrew-formula.yml`: run `53098398827`, success on Linux x86_64 and
+  arm64 against the published 4.3.0 source archive.
+- `arch-artix.yml`: run `53098420079`, success on all ten Arch/Artix
+  container rows; the opt-in clean-chroot job was skipped.
+- `rpm-distribution.yml`: run `53098443070`, success on Fedora 44, 45 and
+  Rawhide builds, Mock rebuild and SELinux policy compilation; Cloud and
+  bootc VM jobs were skipped.
+- Homebrew tap commit `961eda9e565704097937ad268c14cd5a29733c4d`; its manual `formula.yml` run
+  `53114167482` passed on both Linux architectures.
+- These results validate the post-release metadata without replacing any
+  published asset; residual manual checks remain unchanged.
+
+### Historical pre-4.3.0 CI evidence (superseded)
+
+The snapshot below predates the final 4.3.0 campaign; see the published
+evidence above for current status.
 
 Run `52887020976` on `ccf8b97d2`: supervisor and install-component jobs
 were successful; OpenSSL 3.x/4.x Java interop failed only on
@@ -516,11 +540,11 @@ campaign result; all static fixes remain pending authorized exact-SHA CI.
 
 ## Earlier campaigns
 
-The entries below are **Awaiting supervisor approval**. No development
-agent may dispatch, rerun or cancel these workflows. Static inspection
-and source-contract checks are not dynamic validation. Record the exact
-run ID, job, commit SHA, platform and artifact digest when the supervisor
-approves and executes a lane.
+The planning entries below predate the final 4.3.0 campaign and retain
+their historical **Awaiting supervisor approval** status for those older
+scopes. Static inspection and source-contract checks are not dynamic
+validation. Record the exact run ID, job, commit SHA, platform and artifact
+digest when the supervisor approves and executes a lane.
 
 | ID | Component | SHA | Workflow | Platform | Priority | Reason | Status |
 |---|---|---|---|---|---|---|---|

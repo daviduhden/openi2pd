@@ -45,6 +45,12 @@ Documents project documentation.
   the verified 4.3.0 source archive. Manual visual/PE/installer/device and
   optional Windows-client checks remain pending as recorded in the release
   checklist; no further tag movement is allowed.
+- Pushed post-release metadata/documentation commit `4aed8768cbf81c0885303bfe98f0daf7a8383727` to
+  `main` without moving `v4.3.0`. Post-publication validation passed on that
+  commit: packaging-metadata `53098103552`, Homebrew `53098398827`,
+  Arch/Artix `53098420079` and Fedora RPM `53098443070`. Synchronized the
+  Homebrew tap at `961eda9e565704097937ad268c14cd5a29733c4d`; its formula validation run `53114167482`
+  passed on both Linux architectures.
 
 ## December 31, 2026 committed-series reconciliation and current dirty snapshot
 

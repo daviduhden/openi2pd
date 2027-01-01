@@ -39,7 +39,9 @@ Intentional policy differences are recorded in
   address-book or blinding state changes, a deliberate divergence from
   state-changing helper behavior; missing-outproxy 503, failed-b32
   502/504/400 thresholds, single-label clearnet refusal and supercookie
-  filtering remain pending current-source mixed validation.
+  filtering are implemented in the 4.3.0 release. The tightened mixed proxy
+  probe passed in run `53074756065`, while per-policy standalone checks remain
+  pending.
 - SAM UDP-forward and BOB hostname resolution are bounded and fail closed;
   `.i2p`/`.i2p.alt` names are refused before DNS.
 - Torrent comment deduplication ignores timestamps, wire ages saturate at the
@@ -49,7 +51,7 @@ Intentional policy differences are recorded in
 ## Pending areas
 
 The following areas have static or prepared coverage only and require a
-recorded run on the current source with Java `2.14.1`:
+recorded run on the exact source revision with Java `2.14.1`:
 
 - SAM 3.3 session and subsession `ADD`/`REMOVE`, `FORWARD`/`ACCEPT`/`RAW`
   and stream role swaps.
@@ -62,9 +64,9 @@ recorded run on the current source with Java `2.14.1`:
 - I2CP HostLookup and BlindingInfo option/authentication variants.
 - Datagram2 and Datagram3 minimum, options, offline signature and
   first-contact cases.
-- Current-source proxy refusal detail, `proxy.i2p` local fixed replies,
-  b32 status thresholds, supercookie stripping and mixed native/Java key
-  or configuration migration (Java tunnel section field/option alias
+- `proxy.i2p` local fixed replies, b32 status thresholds and supercookie
+  stripping beyond the tightened mixed proxy probe, plus mixed native/Java
+  key or configuration migration (Java tunnel section field/option alias
   normalization is static parser support only).
 
 The detailed status table and reporting rules are in

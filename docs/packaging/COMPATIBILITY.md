@@ -44,7 +44,10 @@ derivatives, Arch/Artix, Fedora RPM, AppArmor/reproducibility and service
 lanes; optional VM/clean-chroot/piuparts jobs were skipped, and booted-host
 enforcement or upgrade checks remain manual. The post-publication metadata
 workflow updated Arch/Artix, Homebrew and RPM source references to the
-verified 4.3.0 archive.
+verified 4.3.0 archive. On post-release commit `4aed8768c`, packaging-metadata
+`53098103552`, Homebrew `53098398827`, Arch/Artix `53098420079` and Fedora
+RPM `53098443070` validation passed; the Homebrew tap was synchronized at
+`961eda9e` and validated in `53114167482`.
 
 The manual Debian stable matrix includes the default packages, both
 clients, both clients with OTR and a separate OpenPGP mail configuration.
@@ -108,9 +111,9 @@ leave service operation or upgrades open on that platform.
 
 | Distribution | Version | Architecture | Package | Init | Security | Build | Installation | Service | Upgrade |
 |---|---|---|---|---|---|---|---|---|---|
-| Fedora | 44 | x86_64 | RPM (Implemented) | systemd (Implemented) | SELinux targeted (Compile validated; enforcing Pending CI) | Build validated | Pending CI | Pending CI | Pending CI |
-| Fedora | 45 | x86_64 | RPM (Implemented) | systemd (Implemented) | SELinux targeted (Compile validated; enforcing Pending CI) | Build validated | Pending CI | Pending CI | Pending CI |
-| Fedora | Rawhide | x86_64 | RPM (Implemented) | systemd (Implemented) | SELinux targeted (Compile validated; enforcing Pending CI) | Build validated | Pending CI | Pending CI | Pending CI |
+| Fedora | 44 | x86_64 | RPM (Implemented) | systemd (Implemented) | SELinux targeted (Compile validated; enforcing Pending CI) | Build validated (4.3.0; 089cd1795, 4aed8768c) | Pending CI | Pending CI | Pending CI |
+| Fedora | 45 | x86_64 | RPM (Implemented) | systemd (Implemented) | SELinux targeted (Compile validated; enforcing Pending CI) | Build validated (4.3.0; 089cd1795, 4aed8768c) | Pending CI | Pending CI | Pending CI |
+| Fedora | Rawhide | x86_64 | RPM (Implemented) | systemd (Implemented) | SELinux targeted (Compile validated; enforcing Pending CI) | Build validated (4.3.0; 089cd1795, 4aed8768c) | Pending CI | Pending CI | Pending CI |
 | Fedora Atomic Silverblue/Kinoite/Sway/Budgie | current release | x86_64 | RPM layered/bootc (Implemented) | systemd (Implemented) | SELinux targeted (Reviewed statically) | Pending CI | Pending CI | Pending CI | Blocked (layered rollback requires a multi-deployment test) |
 | Fedora CoreOS/Universal Blue/Secureblue-style images | current release | x86_64 | RPM/bootc image (Implemented) | systemd (Implemented) | SELinux targeted (Reviewed statically) | Pending CI | Pending CI | Pending CI | Blocked (missing multi-deployment rollback coverage) |
 | Debian | 13 Trixie (stable) | amd64 | DEB (Implemented) | systemd + SysV fallback (Implemented) | AppArmor (Parse validated; enforcing Pending CI) | Build validated | Install validated | Pending CI | Install validated (upgrade lifecycle) |
@@ -122,17 +125,17 @@ leave service operation or upgrades open on that platform.
 | Ubuntu | 24.04 Noble LTS | amd64 | DEB (Implemented) | systemd + SysV fallback (Implemented) | AppArmor (Parse validated; enforcing Pending CI) | Build validated | Install validated | Pending CI | Pending CI (opt-in lifecycle skipped) |
 | Ubuntu | 26.04 Resolute LTS | amd64 | DEB (Implemented) | systemd + SysV fallback (Implemented) | AppArmor (Parse validated; enforcing Pending CI) | Build validated | Install validated | Pending CI | Pending CI |
 | Ubuntu | 26.10 Stonking | amd64 | DEB (Implemented) | systemd + SysV fallback (Implemented) | AppArmor (Parse validated; enforcing Pending CI) | Build validated | Install validated | Pending CI | Pending CI |
-| Arch Linux | rolling | x86_64 | Pacman (Implemented) | systemd (Implemented) | Pending research (no maintained MAC policy package) | Build validated (083c2f235; strict container checks) | Install validated (083c2f235; strict container checks) | Pending CI | Install validated (pacman revision upgrade; 083c2f235) |
-| Artix Linux | rolling (OpenRC) | x86_64 | Pacman (Implemented) | OpenRC (Implemented) | Pending research | Build validated (083c2f235; strict container checks) | Install validated (083c2f235; strict container checks) | Pending CI | Install validated (pacman revision upgrade; 083c2f235) |
-| Artix Linux | rolling (runit) | x86_64 | Pacman (Implemented) | runit (Implemented) | Pending research | Build validated (083c2f235; strict container checks) | Install validated (083c2f235; strict container checks) | Pending CI | Install validated (pacman revision upgrade; 083c2f235) |
-| Artix Linux | rolling (s6) | x86_64 | Pacman (Implemented) | s6 (Implemented) | Pending research | Build validated (083c2f235; strict container checks) | Install validated (083c2f235; strict container checks) | Pending CI | Install validated (pacman revision upgrade; 083c2f235) |
-| Artix Linux | rolling (dinit) | x86_64 | Pacman (Implemented) | dinit (Implemented) | Pending research | Build validated (083c2f235; strict container checks) | Install validated (083c2f235; strict container checks) | Pending CI | Install validated (pacman revision upgrade; 083c2f235) |
-| Homebrew | Linux (Linuxbrew) | x86_64, arm64 | Homebrew formula (Implemented) | brew services user unit (Implemented) | Pending research (no packaged MAC policy) | Build validated (4.2.0 source via formula; 52f4c4fcd) | Install validated (4.2.0 source via formula; 52f4c4fcd) | Pending CI | Pending CI |
+| Arch Linux | rolling | x86_64 | Pacman (Implemented) | systemd (Implemented) | Pending research (no maintained MAC policy package) | Build validated (4.3.0; strict container checks) | Install validated (4.3.0; strict container checks) | Pending CI | Install validated (4.3.0 pacman revision upgrade) |
+| Artix Linux | rolling (OpenRC) | x86_64 | Pacman (Implemented) | OpenRC (Implemented) | Pending research | Build validated (4.3.0; strict container checks) | Install validated (4.3.0; strict container checks) | Pending CI | Install validated (4.3.0 pacman revision upgrade) |
+| Artix Linux | rolling (runit) | x86_64 | Pacman (Implemented) | runit (Implemented) | Pending research | Build validated (4.3.0; strict container checks) | Install validated (4.3.0; strict container checks) | Pending CI | Install validated (4.3.0 pacman revision upgrade) |
+| Artix Linux | rolling (s6) | x86_64 | Pacman (Implemented) | s6 (Implemented) | Pending research | Build validated (4.3.0; strict container checks) | Install validated (4.3.0; strict container checks) | Pending CI | Install validated (4.3.0 pacman revision upgrade) |
+| Artix Linux | rolling (dinit) | x86_64 | Pacman (Implemented) | dinit (Implemented) | Pending research | Build validated (4.3.0; strict container checks) | Install validated (4.3.0; strict container checks) | Pending CI | Install validated (4.3.0 pacman revision upgrade) |
+| Homebrew | Linux (Linuxbrew) | x86_64, arm64 | Homebrew formula (Implemented) | brew services user unit (Implemented) | Pending research (no packaged MAC policy) | Build validated (4.3.0 source via formula; 4aed8768c) | Install validated (4.3.0 source via formula; 4aed8768c) | Pending CI | Pending CI |
 | Gentoo Linux | rolling | amd64 | Portage overlay ebuild (Implemented; statically reviewed) | OpenRC default; systemd via USE (Implemented; statically reviewed) | Pending research (no packaged MAC policy) | Pending CI | Pending CI | Pending CI | Pending CI |
 | Nix / NixOS | nixpkgs/unstable | x86_64 (template) | Nix expression/NixOS module (Implemented; statically reviewed) | systemd i2pd.service via module (Implemented; statically reviewed) | Implemented / static (hardening and restart contract; source review only) | Pending CI | Pending CI | Pending CI | Pending CI |
 | GNU Guix | rolling | x86_64 (template) | Guix package/service template (Implemented; statically reviewed) | GNU Shepherd (Implemented; statically reviewed) | Pending research (process-group stop caveat) | Pending CI | Pending CI | Pending CI | Pending CI |
 | Windows | 10/11 | x86_64 | ZIP + Inno Setup installer (Implemented; statically reviewed) | Manual/Windows service; installer does not register or start it (Pending research) | Named Pipe, tokens, Job Objects (Implemented; statically reviewed; runtime Pending CI) | Pending CI | Pending CI | Pending CI | Pending CI |
-| Static musl / container | 4.2.0 source | x86_64 (static), amd64 container | static DEB/RPM + OCI image (Implemented) | systemd (Implemented) | Pending research (AppArmor/SELinux omitted in static packages) | Build validated | Pending CI | Pending CI | Pending CI |
+| Static musl / container | 4.3.0 source | x86_64 (static), amd64 container | static DEB/RPM + OCI image (Implemented) | systemd (Implemented) | Pending research (AppArmor/SELinux omitted in static packages) | Build validated | Pending CI | Pending CI | Pending CI |
 | OpenBSD | 8.0 (port template) | amd64 | pkg/PLIST template (Implemented) | rc.d (Implemented) | pledge/unveil (Implemented) | Pending CI | Pending CI | Pending CI | Pending CI |
 | FreeBSD | experimental | amd64, arm64 pending | No release package | rc.d template only | Capsicum storage workers, source only | Pending native build | Pending | Pending | Blocked |
 | NetBSD | experimental | amd64, arm64 pending | No release package | rc.d template only | Isolated workers unavailable | Pending native build | Pending | Pending | Blocked |
@@ -148,8 +151,8 @@ leave service operation or upgrades open on that platform.
   check the [AppArmor profile](APPARMOR.md) with the selected service.
 - On [Arch](ARCH.md) and [Artix](ARTIX.md), check the [package split](PACMAN.md)
   before replacing an upstream package. Use only one Artix init variant.
-- [Linux Homebrew](HOMEBREW.md) uses a user service. The [4.2.0 archive
-  build](https://github.com/daviduhden/openi2pd/actions/runs/52099468814)
+- [Linux Homebrew](HOMEBREW.md) uses a user service. The [4.3.0 archive
+  build](https://github.com/daviduhden/openi2pd/actions/runs/53098398827)
   covered both Linux architectures without starting the service.
 - [Windows](WINDOWS.md) and [OpenBSD](../security/openbsd-validation.md)
   have release archives. Confirm the selected installation method and

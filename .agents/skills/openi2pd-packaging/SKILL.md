@@ -174,8 +174,9 @@ Ask for exact paths and package names. Do not let them run `dpkg-buildpackage`,
   support. `debian/` serves Debian, Devuan and Ubuntu revision `4.3.0-1`.
   Arch/Artix stable recipes, the Linux Homebrew formula and
   `contrib/rpm/source.sha256` were updated to the verified published 4.3.0
-  archive digest by metadata run `53097192859`; review the post-release
-  commit and validate recipes/formula before tap synchronization.
+  archive digest by metadata run `53097192859`; post-release commit
+  `4aed8768c` passed packaging-metadata, Homebrew, Arch/Artix and Fedora
+  validation, and the tap was synchronized at `961eda9e565704097937ad268c14cd5a29733c4d` with run `53114167482`.
   Devuan uses SysVinit/`/etc/default/i2pd`, lacks the `systemd` package and
   uses the adapted DEP-8 `systemd | sysvinit-core` dependency; its runit
   paths are `update-service --add /etc/sv/i2pd`/`/etc/service`/`/etc/runit/runsvdir/default`,

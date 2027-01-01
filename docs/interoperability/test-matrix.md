@@ -22,9 +22,11 @@ openi2pd: interoperability test matrix.
 | Independent OTRv3 client and native IRC | Query, direct and fragmented messages, SMP secret success/failure/abort/timeout, identity change, nickname change, reconnect | Compare public fingerprints out of band; require no plaintext under required/verified policies and validate poll-generated frames. Never use same-library loopback as the only pairing. |
 | Independent OpenPGP/PGP/MIME client and native mail | Detached signature, encryption, combined sign/encrypt, malformed envelopes and missing keys | Verify signed bytes and decrypted content against the pinned engine; outer security leaves remain non-exportable attachments and provider failure never falls back to plaintext. |
 
-All rows above are static scenario specifications until an authorized manual
-run records an exact revision and artifact. The mail/IRC/OTR/PGP/MIME rows
-have prepared native synthetic fixtures only; no mixed live exchange is claimed.
+Rows without a recorded exact-revision manual run remain static scenario
+specifications. The Java/native router and tightened HTTP/SOCKS/tunnel-proxy
+rows were exercised on the 4.3.0 commit `089cd1795` in run `53074756065` with
+OpenSSL 3 and 4; the mail/IRC/OTR/PGP/MIME rows have prepared native synthetic
+fixtures only and claim no mixed live exchange.
 
 The [mixed router harness](https://github.com/daviduhden/openi2pd/blob/main/tests/interop/mixed-router-exchange.sh)
 and [tunnel and proxy harness](https://github.com/daviduhden/openi2pd/blob/main/tests/interop/tunnel-proxy-exchange.sh)

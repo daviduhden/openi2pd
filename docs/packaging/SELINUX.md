@@ -18,11 +18,12 @@ the router core, its optional privilege-separation workers and the interactive
 `i2pd-tui` client during Fedora enforcing-mode operation.
 
 The policy, package integration and documentation compiled successfully
-in manual run `51612645099` on `79cf34a95` (SELinux policy compilation job
-success, alongside Fedora 44/45/Rawhide RPMs and Mock). Fedora
-enforcing-mode VM validation was skipped because the opt-in VM lane was not
-selected; `semodule` load, AVC-free operation, service lifecycle and
-custom-port/path tests remain **Pending CI**. Do not infer an AVC-free or
+in the 4.3.0 Fedora run `53075895259` on `089cd1795` and historically in
+`51612645099` on `79cf34a95` (SELinux policy compilation success alongside
+Fedora 44/45/Rawhide RPMs and Mock). Fedora enforcing-mode VM validation was
+skipped because the opt-in VM lanes were not selected; `semodule` load,
+AVC-free operation, service lifecycle and custom-port/path tests remain
+**Pending CI**. Do not infer an AVC-free or
 fully enforced policy from compilation success. Historical run
 `51415543068` reported a `portcon` module compile error; that compile
 defect is resolved by the passing compilation. The
@@ -317,10 +318,10 @@ unconfined as a workaround.
 
 ## Validation status and limitations
 
-Manual run `51612645099` on `79cf34a95` compiled the policy module
-successfully in the Fedora compile job (`51415543068` was the earlier
-`portcon` failure); the Fedora 44/45/Rawhide RPM/rpmlint/Mock jobs also
-passed. The `openi2pd_core_state_writes` lock/TUI-socket authority remains
+The 4.3.0 Fedora run `53075895259` on `089cd1795` and historical run
+`51612645099` on `79cf34a95` compiled the policy module successfully in the
+Fedora compile job (`51415543068` was the earlier `portcon` failure); the
+Fedora 44/45/Rawhide RPM/rpmlint/Mock jobs also passed. The `openi2pd_core_state_writes` lock/TUI-socket authority remains
 statically corrected but awaits enforcing validation. No Fedora
 enforcing-mode VM test, `semodule` load check, AVC audit,
 custom-port/custom-path test, worker role transition test, TUI socket test,

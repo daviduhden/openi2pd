@@ -417,9 +417,18 @@ matched all 102 listed files.
 
 The [metadata update](https://github.com/daviduhden/openi2pd/actions/runs/53097192859)
 used the verified source archive digest and updated the Arch/Artix
-recipes, Homebrew formula and RPM `source.sha256` manifest. Review and
-validation of the post-publication metadata commit, formula/recipe checks
-and Homebrew tap synchronization are recorded after they run.
+recipes, Homebrew formula and RPM `source.sha256` manifest. The resulting
+post-release commit `4aed8768cbf81c0885303bfe98f0daf7a8383727` was pushed to `main` without moving
+`v4.3.0`; packaging-metadata check
+([53098103552](https://github.com/daviduhden/openi2pd/actions/runs/53098103552)),
+Homebrew formula validation
+([53098398827](https://github.com/daviduhden/openi2pd/actions/runs/53098398827)),
+Arch/Artix packaging validation
+([53098420079](https://github.com/daviduhden/openi2pd/actions/runs/53098420079))
+and Fedora RPM validation
+([53098443070](https://github.com/daviduhden/openi2pd/actions/runs/53098443070))
+all passed on that commit. The Homebrew tap was synchronized at commit
+`961eda9e565704097937ad268c14cd5a29733c4d` and its formula validation run `53114167482` passed.
 
 ## Full changelog
 

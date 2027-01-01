@@ -33,7 +33,7 @@ Static distribution metadata for relevant releases is:
 |---|---|---|---|---|---|
 | 24.04 Noble LTS | 13.2 | 13.14.1 | 3.28.3 | 1.83 | Meets the declared compiler/CMake/Boost.JSON/URL floors; used by the manual packaging runner and `debian-derivatives.yml`. |
 | 26.04 Resolute LTS | 15.2 | 13.31 | 4.2.3 | 1.90 | Toolchain floors appear satisfied; `debian-derivatives.yml` now has a dedicated 26.04 matrix row with a verified image digest. |
-| 26.10 Stonking | 15.2 | 14.5 | 4.3.4 | not recorded | debhelper 14.5 is present; container package build/install checks passed in run `51612707008` on `79cf34a95`, while exact Boost version and compat-13 behavior should be re-verified on a fresh image. |
+| 26.10 Stonking | 15.2 | 14.5 | 4.3.4 | not recorded | debhelper 14.5 is present; the 4.3.0 Debian-derivatives run `53075190207` on `089cd1795` passed the container build/install checks (historical run `51612707008` on `79cf34a95`), while exact Boost version and compat-13 behavior should be re-verified on a fresh image. |
 
 These versions are static research recorded in
 [`debian/README.source`](https://github.com/daviduhden/openi2pd/blob/main/debian/README.source) and must be confirmed in
@@ -45,7 +45,8 @@ research records that Ubuntu keeps `debhelper`, CMake, `libssl-dev`,
 instead of GCC) are in `universe`. Builds therefore need the standard
 Ubuntu `universe` component enabled; no PPA, external apt source, vendored
 dependency or pinned version is added. Package availability and builds
-passed in the Ubuntu 24.04, 26.04 and 26.10 containers in run
+passed in the Ubuntu 24.04, 26.04 and 26.10 containers in the 4.3.0
+Debian-derivatives run `53075190207` on `089cd1795` and historically in run
 `51612707008` on `79cf34a95`; re-verify with `apt-cache policy` in a clean
 target container when repository snapshots change.
 
@@ -151,10 +152,11 @@ not upload packages, add a personal archive or instruct users to run
 `add-apt-repository` for an unmaintained channel. Local installation must
 verify checksums and package provenance.
 
-Historical Ubuntu 24.04/26.04/26.10 build/install/reinstall/remove/purge
-and package-payload checks passed in run `51612707008` on `79cf34a95`;
-autopkgtest, `.ddeb` retention and the Ubuntu packaging job passed there
-and in `51612650351` for that revision. Those results do not validate the
-current packaging changes. Ubuntu upgrades, AppArmor enforcement and
-service startup still require separate testing. See the
+The 4.3.0 Debian-derivatives run `53075190207` on `089cd1795` passed the
+Ubuntu 24.04/26.04/26.10 build/install/reinstall/remove/purge checks;
+historical run `51612707008` on `79cf34a95` recorded the earlier results.
+The 4.3.0 packaging run `53075788053` on `089cd1795` passed the Debian/Ubuntu
+package job, while the opt-in Ubuntu upgrade lifecycle was skipped. Ubuntu
+upgrades, AppArmor enforcement and service startup still require separate
+testing. See the
 [compatibility matrix](COMPATIBILITY.md) for the per-release status.

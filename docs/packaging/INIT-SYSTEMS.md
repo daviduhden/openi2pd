@@ -65,12 +65,12 @@ Keep them out of the service definitions.
 
 | Distribution or packaging | Init system and selection | Installed definition/layout | Notes and pending evidence |
 |---|---|---|---|
-| Debian (common `debian/`) | systemd default; SysV compatibility script also packaged | Package builds with `I2PD_SERVICE_MANAGER=none`; debhelper installs `i2pd.service` (with standard `dh_installsystemd` snippets), `/etc/init.d/i2pd` and `/etc/default/i2pd`, plus direct sysusers/tmpfiles policy | Run `52054832981` passed container checks and the Debian stable revision upgrade for `4.2.0-1`. Live systemd/SysV service start remains pending. Only one manager should own the service. |
-| Devuan | SysVinit default; systemd unit inert | Same common package: `/etc/init.d/i2pd` and `/etc/default/i2pd`; no `systemd` package required at runtime | SysV `start`/`stop`/`restart`/`reload` require root because `/run/i2pd` is created on root start. Devuan runit uses `update-service --add /etc/sv/i2pd` (or `/etc/service`/`/etc/runit/runsvdir/default`), not `/var/service`; Devuan packages can select OpenRC/runit/dinit with matching `I2PD_SERVICE_DIR` values. OpenRC can run an LSB script through compatibility, but enable one definition only. Run `51612707008` passed Devuan container install/autopkgtest/smoke checks; booted SysV service start remains pending. |
-| Ubuntu | systemd default | Same common Debian package and systemd/SysV paths | 24.04, 26.04 and 26.10 passed container build/install/remove/purge in `51612707008`; no PPA or Ubuntu-specific service change; live service start/upgrade lifecycle remain pending. |
-| Fedora 44/45/Rawhide | systemd | `I2PD_SERVICE_MANAGER=systemd`; `i2pd.service`, `/usr/lib/sysusers.d/i2pd.conf` and `/usr/lib/tmpfiles.d/i2pd.conf` in the `i2pd` package | Declarative account/directory policy, no `/var` payload, no automatic enable/start on install; SELinux policy is the separate `i2pd-selinux` package. Run `51612645099` passed RPM builds, Mock and SELinux policy compile; VM install/service/enforcing remain pending; see [Fedora RPM packages](FEDORA.md). |
+| Debian (common `debian/`) | systemd default; SysV compatibility script also packaged | Package builds with `I2PD_SERVICE_MANAGER=none`; debhelper installs `i2pd.service` (with standard `dh_installsystemd` snippets), `/etc/init.d/i2pd` and `/etc/default/i2pd`, plus direct sysusers/tmpfiles policy | The 4.3.0 packaging run `53075788053` passed container/package checks and the Debian-derivatives run `53075190207` passed the Debian stable revision upgrade on `089cd1795`; historical run `52054832981` recorded `4.2.0-1`. Live systemd/SysV service start remains pending. Only one manager should own the service. |
+| Devuan | SysVinit default; systemd unit inert | Same common package: `/etc/init.d/i2pd` and `/etc/default/i2pd`; no `systemd` package required at runtime | SysV `start`/`stop`/`restart`/`reload` require root because `/run/i2pd` is created on root start. Devuan runit uses `update-service --add /etc/sv/i2pd` (or `/etc/service`/`/etc/runit/runsvdir/default`), not `/var/service`; Devuan packages can select OpenRC/runit/dinit with matching `I2PD_SERVICE_DIR` values. OpenRC can run an LSB script through compatibility, but enable one definition only. The 4.3.0 Debian-derivatives run `53075190207` on `089cd1795` passed Devuan container install/autopkgtest/smoke checks (historical run `51612707008`); booted SysV service start remains pending. |
+| Ubuntu | systemd default | Same common Debian package and systemd/SysV paths | Ubuntu 24.04, 26.04 and 26.10 passed container build/install/remove/purge in the 4.3.0 run `53075190207` on `089cd1795` (historical `51612707008`); no PPA or Ubuntu-specific service change; live service start/upgrade lifecycle remain pending. |
+| Fedora 44/45/Rawhide | systemd | `I2PD_SERVICE_MANAGER=systemd`; `i2pd.service`, `/usr/lib/sysusers.d/i2pd.conf` and `/usr/lib/tmpfiles.d/i2pd.conf` in the `i2pd` package | Declarative account/directory policy, no `/var` payload, no automatic enable/start on install; SELinux policy is the separate `i2pd-selinux` package. The 4.3.0 Fedora run `53075895259` on `089cd1795` passed RPM builds, Mock and SELinux policy compile (historical `51612645099`); VM install/service/enforcing remain pending; see [Fedora RPM packages](FEDORA.md). |
 | Fedora Atomic / bootc | systemd | Same RPM set baked into the image or layered with `rpm-ostree` | Unit stays inactive unless the image/administrator enables it; `/etc/i2pd` is mutable configuration and `/var/lib/i2pd` persists. Bootc/rpm-ostree VM validation remains pending; see [Fedora Atomic and bootc](FEDORA-ATOMIC.md). |
-| Arch Linux | systemd | Native Arch package installs the systemd unit and declarative snippets; CMake `-DI2PD_SERVICE_MANAGER=systemd` | Package must not auto-enable/start the service. Historical run `51612639313` on `79cf34a95` passed makepkg/pacman install/reinstall/upgrade/remove and static unit checks; its namcap step only logged output, and current strict recipe/helper changes await fresh CI; live systemd start and clean-chroot remain pending; see [Arch Linux packages](ARCH.md). |
+| Arch Linux | systemd | Native Arch package installs the systemd unit and declarative snippets; CMake `-DI2PD_SERVICE_MANAGER=systemd` | Package must not auto-enable/start the service. The 4.3.0 Arch/Artix run `53075127925` on `089cd1795` passed makepkg/pacman install/reinstall/upgrade/remove and static unit checks with the strict helper; historical run `51612639313` on `79cf34a95` did not enforce namcap errors. Live systemd start and clean-chroot remain pending; see [Arch Linux packages](ARCH.md). |
 | Artix Linux (OpenRC) | OpenRC | CMake `-DI2PD_SERVICE_MANAGER=openrc` installs `/etc/init.d/i2pd` and `/etc/conf.d/i2pd`; the in-tree Artix base recipe uses `none` and `openi2pd-openrc` installs the adapted files | OpenRC stops with `SIGTERM` by default and accepts `stopsig="SIGINT"` for the graceful drain; both map to a 660 s `retry` budget and the script unsets `stopsig`. Package creates the account/directories or uses a compatible policy; no automatic start. |
 | Artix Linux (runit) | runit | CMake `-DI2PD_SERVICE_MANAGER=runit -DI2PD_SERVICE_DIR=/etc/runit/sv` installs `/etc/runit/sv/i2pd/`; `openi2pd-runit` installs the same tree | Link into the active runsvdir (`/run/runit/service/i2pd` or `/etc/runit/runsvdir/default/i2pd`). The service has no `down-signal`/timeout; `SIGINT` manual drain is documented in [Service management](../service-management.md#runit). |
 | Artix Linux (s6/s6-rc) | s6-rc source tree under `/etc/s6/sv` | CMake `-DI2PD_SERVICE_MANAGER=s6-rc -DI2PD_SERVICE_DIR=/etc/s6/sv -DI2PD_S6RC_BASE_DEPENDENCY=OFF` installs `/etc/s6/sv/i2pd/`; `openi2pd-s6` installs that source tree | Use Artix `s6-base` tooling or `s6-rc-compile` with local source directories; do not point `s6-svscan` at the source tree. Plain `s6` is the generic `/etc/s6/service/i2pd` layout, not the Artix source directory. |
@@ -111,13 +111,18 @@ limitations. No dinit-check or live dinit start/stop has been validated.
 start a service or inspect a live process. Manual run `51612650351` on
 `79cf34a95` passed the service-install matrix for all selectable managers
 including dinit and rejected the unselected Upstart sample. Run
-`51612639313` passed Arch/Artix package install/reinstall/upgrade/remove and
-static init-asset checks for OpenRC, runit, s6/s6-rc and dinit; run
-`51612707008` passed Debian/Devuan/Ubuntu container package lifecycle and
-Debian stable upgrade lifecycle; run `51612645099` passed Fedora RPM/Mock/
-SELinux policy compile and `51614061005` passed Homebrew validation of the
-formula pinned to 4.1.0. The [4.2.0 release record](../releases/4.2.0.md#release-evidence)
-links the newer package and service checks. Remaining checks include
+`51612639313` passed historical Arch/Artix package install/reinstall/upgrade/
+remove and static init-asset checks for OpenRC, runit, s6/s6-rc and dinit;
+historical runs `51612707008` and `51612645099` covered Debian/Devuan/Ubuntu
+and Fedora RPM/Mock/SELinux compilation. On the 4.3.0 commit `089cd1795`,
+Arch/Artix run `53075127925`, Debian-derivatives run `53075190207`, Fedora run
+`53075895259`, packaging/service run `53075788053` and Homebrew run
+`53075064470` passed the automated lanes; post-publication metadata
+validation passed on `4aed8768c` in packaging-metadata `53098103552`,
+Homebrew `53098398827`, Arch/Artix `53098420079` and Fedora
+`53098443070`. The
+[4.3.0 release record](../releases/4.3.0.md#release-evidence) links the final
+evidence. Remaining checks include
 
 - live `systemctl`, `rc-service`, `sv`, `s6-svc`/`s6-rc`, `dinitctl`, `herd`,
   `service`/`update-rc.d`, `rcctl`, Gentoo `openrc`/systemd, NixOS

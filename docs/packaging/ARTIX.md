@@ -201,7 +201,13 @@ step only logged output without enforcing `E:` diagnostics or the package
 set, so it does not validate the stricter helper or corrected recipes on
 this revision. [Run 52054829482](https://github.com/daviduhden/openi2pd/actions/runs/52054829482)
 passed the eight Artix container rows with the stricter checks on
-`083c2f235`. The `perl-packaging-inventory` and
+`083c2f235`. The 4.3.0
+[run 53075127925](https://github.com/daviduhden/openi2pd/actions/runs/53075127925)
+passed the strict Artix container checks on `089cd1795`;
+post-publication recipe validation
+[run 53098420079](https://github.com/daviduhden/openi2pd/actions/runs/53098420079)
+passed on `4aed8768c`.
+The `perl-packaging-inventory` and
 `update-packaging-metadata.pl --check` contracts validate Artix metadata,
 versioned `depends`/`provides`, TUI `hicolor-icon-theme` and `.SRCINFO`
 pairing, and the packaging service-contract job shell-checks every

@@ -140,8 +140,10 @@ AppArmor is optional (`Suggests: apparmor`): on a host without AppArmor or a
 running AppArmor service the profile files are present but unenforced; do
 not add a hard dependency solely for the profile. Package loading is
 syntactically checked and statically contracted in manual CI
-(`apparmor_parser -Q -T`); run `51612724948` on `79cf34a95` passed those
-checks, but enforcing-mode validation on a booted host is still pending.
+(`apparmor_parser -Q -T`); the 4.3.0 AppArmor/reproducibility run
+`53075101219` on `089cd1795` passed those checks, as did historical run
+`51612724948` on `79cf34a95`, but enforcing-mode validation on a booted host
+is still pending.
 
 The container sample `docker-i2pd` uses the `/usr/local/bin/i2pd` and
 `/entrypoint.sh` paths and `/home/i2pd/data` storage of
@@ -199,10 +201,11 @@ that runs `contrib/ci/apparmor-validation.sh` inside Ubuntu 24.04:
 `apparmor_parser -Q -T` parses all three profiles in memory-only mode,
 checks the anchored `mixr` rule, brace balance, ancestor/TUI/container
 rules, no-network/no-permissive/no-complain contracts and records
-`enforcement=not-tested-in-container`. Manual run `51612724948` on
-`79cf34a95` passed the AppArmor profile parse and static-contract job, and
-`packaging.yml` run `51612650351` passed the service/package checks
-including profile parsing. Parser acceptance is syntax and
+`enforcement=not-tested-in-container`. The 4.3.0 AppArmor/reproducibility
+run `53075101219` on `089cd1795` passed the AppArmor profile parse and
+static-contract job; historical run `51612724948` on `79cf34a95` recorded the
+earlier pass, and the 4.3.0 packaging run `53075788053` passed service/package
+checks including profile parsing. Parser acceptance is syntax and
 abstraction-resolution evidence only; it does not prove enforcement or
 absence of AVC denials during tunnels/torrents/TUI sessions. No
 enforcing-kernel validation, TUI profile enforcement, worker re-exec

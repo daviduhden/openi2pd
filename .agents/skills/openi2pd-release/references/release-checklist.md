@@ -43,8 +43,10 @@ runs only in manually dispatched GitHub Actions.
   unstaged by the Windows release helper; ReactOS/FreeDOS remain excluded
   from release artifacts. Arch/Artix stable recipes, the Linux Homebrew
   formula and `contrib/rpm/source.sha256` were updated to the verified 4.3.0
-  archive by metadata run `53097192859`; review that post-release commit and
-  validate recipes/formula before tap synchronization. CodeQL default setup
+  archive by metadata run `53097192859`; post-release commit `4aed8768c`
+  passed packaging-metadata `53098103552`, Homebrew `53098398827`, Arch/Artix
+  `53098420079` and Fedora `53098443070` validation, and the tap was
+  synchronized at `961eda9e565704097937ad268c14cd5a29733c4d` with run `53114167482`. CodeQL default setup
   is `state=not-configured`; future dispatch still needs per-prompt
   authorization and exact-SHA evidence. Record blocks instead of bypassing
   protections.

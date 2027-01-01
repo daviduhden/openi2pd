@@ -11,10 +11,12 @@ This matrix uses the required platform-capability vocabulary:
   `EXPERIMENTAL_UNTESTED`, `REMOTE_BACKEND_REQUIRED`, `BLOCKED_BY_PLATFORM`,
   `BLOCKED_BY_SECURITY`, `NOT_APPLICABLE`.
 
-Windows entries describe the checked-in source state, not a new CI run.
-`STATICALLY_REVIEWED` for Windows mail/IRC/providers means the code and
-contracts are present but manual Windows compilation and runtime validation
-remain required. ReactOS and FreeDOS are never marked as validated platforms.
+Windows entries describe the checked-in source state conservatively. The
+4.3.0 automated Windows jobs passed router, TUI, worker, manual and install
+checks on `089cd1795`; `STATICALLY_REVIEWED` for Windows mail/IRC/providers
+means the code and contracts are present but manual Windows compilation and
+runtime validation remain required, and installer/PE-resource/AppContainer
+runtime checks remain manual. ReactOS and FreeDOS are never marked as validated platforms.
 The same values are exposed descriptively by
 `applications/PlatformCapabilities.*`. The inventory is not an enforcement
 gate by itself: runtime callers still rely on direct Win32 failure handling,

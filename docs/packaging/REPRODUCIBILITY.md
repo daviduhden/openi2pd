@@ -58,15 +58,20 @@ variables from `dist/source-reproducibility.txt`; the source archive is
 verified by decompressing to a temporary file before `git get-tar-commit-id`
 (avoiding a gzip SIGPIPE hazard under `pipefail`). These validation archives
 are separate from the tracked `contrib/rpm/source.sha256`, which pins the
-published v4.2.0 release asset during 4.3.0 preparation; update it only
-after the published 4.3.0 archive is verified. Never update the tracked
-checksum to match a generated tree archive. The stable and git spec `%prep` guard fails clearly
+published 4.3.0 release asset
+(`bd49a6ab6289d3bd563976fc7b5216290132bba692a315dfc6c4d5ec6837d38a`)
+after post-publication metadata review. Never update the tracked checksum to
+match a generated tree archive. The stable and git spec `%prep` guard fails clearly
 when an archive lacks the current SELinux packaging files.
 
 The published 4.1.0 source archive and its recorded checksum in the
 [4.1.0 readiness register](../release/4.1.0-readiness.md) are historical
-release evidence. They do not establish byte-identical binaries for new
-packaging or for a different compiler/toolchain.
+release evidence. The 4.3.0 release-preparation run `53074643554` on
+`089cd1795` independently reproduced source archive SHA-256
+`bd49a6ab6289d3bd563976fc7b5216290132bba692a315dfc6c4d5ec6837d38a`, and the
+AppArmor/reproducibility run `53075101219` passed its comparison lane. They
+do not establish byte-identical binaries for new packaging or a different
+compiler/toolchain.
 
 ## Per-format reproducibility considerations
 
@@ -144,8 +149,8 @@ Arch/Artix packages.
 The formula declares `deny_network_access!`, uses CMake/Ninja and Homebrew
 dependency prefixes (`zlib-ng-compat` for the zlib compatibility API), and
 does not download source dependencies during the build. The validation
-workflow builds the formula's published v4.2.0 release source archive, not
-the current-tree source revision. That supports an **offline source build**
+workflow builds the formula's published v4.3.0 release source archive, not
+a newer `main` commit. That supports an **offline source build**
 once Homebrew's own bottles/dependencies are installed, but it is not binary
 reproducibility:
 Homebrew prefixes (`/home/linuxbrew/.linuxbrew` or custom), Cellar version

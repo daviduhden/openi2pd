@@ -30,10 +30,10 @@ The current distribution metadata used for this static review is:
 
 | Devuan release | Debian base | Notes |
 |---|---|---|
-| Excalibur 6 (stable; 6.1 point release in January 2026) | Debian 13 Trixie | SysVinit default; merged `/usr` is compulsory. Static metadata reviewed: debhelper 13.24.2 (includes `dh-sequence-installsysusers`), `init-system-helpers` 1.68, `adduser` 3.152, `systemd-standalone-sysusers` 257, `opensysusers` 0.7.3, `dh-apparmor` 4.1, OpenRC 0.56 and runit 2.2.0 are available in the Devuan suite. This is the supported target; historical container rows passed in run `51612707008` on `79cf34a95`, while current metadata/fixture corrections remain pending. |
+| Excalibur 6 (stable; 6.1 point release in January 2026) | Debian 13 Trixie | SysVinit default; merged `/usr` is compulsory. Static metadata reviewed: debhelper 13.24.2 (includes `dh-sequence-installsysusers`), `init-system-helpers` 1.68, `adduser` 3.152, `systemd-standalone-sysusers` 257, `opensysusers` 0.7.3, `dh-apparmor` 4.1, OpenRC 0.56 and runit 2.2.0 are available in the Devuan suite. This is the supported target; the 4.3.0 Debian-derivatives run `53075190207` on `089cd1795` passed the stable container row (historical run `51612707008` on `79cf34a95`). |
 | Daedalus 5 (oldstable/LTS) | Debian 12 Bookworm | `g++-12`, no `clang-17`; Boost 1.74 and no `libboost-json-dev`/`libboost-url-dev`. The project's C++23 GCC 13 floor and Boost 1.81 JSON/URL floor mean **Daedalus is not buildable with the declared dependencies**; a newer toolchain/Boost backport path is required and unverified. |
-| Freia (testing) | Debian Forky | Rolling test base; historical container install checks passed in run `51612707008` on `79cf34a95`; current metadata/fixture corrections await fresh CI. |
-| Ceres (unstable) | Debian Sid | Rolling development base; historical container install checks passed in run `51612707008` on `79cf34a95`; current metadata/fixture corrections await fresh CI. |
+| Freia (testing) | Debian Forky | Rolling test base; the 4.3.0 Debian-derivatives run `53075190207` on `089cd1795` passed the container checks (historical run `51612707008` on `79cf34a95`). |
+| Ceres (unstable) | Debian Sid | Rolling development base; the 4.3.0 Debian-derivatives run `53075190207` on `089cd1795` passed the container checks (historical run `51612707008` on `79cf34a95`). |
 
 These version mappings and repository properties are static research;
 confirm them in the actual target image before relying on a build or install.
@@ -126,11 +126,12 @@ router; it fails explicitly if the Devuan image cannot provide
 `autopkgtest`. Before package operations it replaces any image-provided
 `/usr/sbin/policy-rc.d` with an executable script returning 101 and asserts
 that result, removing any implicit `invoke-rc.d` service start path.
-Historical run `51612707008` on `79cf34a95` passed the Devuan
-stable/testing/unstable derivative containers as well as Debian and Ubuntu
-rows; the current metadata/fixture corrections await fresh CI, and service
-start and AppArmor enforcing remain **Pending CI tests** in the
-[compatibility matrix](COMPATIBILITY.md).
+The 4.3.0
+[run 53075190207](https://github.com/daviduhden/openi2pd/actions/runs/53075190207)
+on `089cd1795` passed the Devuan stable/testing/unstable derivative containers
+as well as Debian and Ubuntu rows (historical run `51612707008` on
+`79cf34a95`); service start and AppArmor enforcing remain **Pending CI tests**
+in the [compatibility matrix](COMPATIBILITY.md).
 
 ## Optional OpenRC and runit
 
@@ -177,8 +178,8 @@ AppArmor enforcing run is available as evidence.
 - Devuan repository publication does not exist; install only locally built
   or independently verified packages.
 - Devuan package install/reinstall/smoke/remove/purge and script syntax
-  passed historically in run `51612707008` on `79cf34a95`; the current
-  metadata/fixture corrections await fresh manual CI, and SysVinit
+  passed in the 4.3.0 run `53075190207` on `089cd1795`
+  (historical run `51612707008` on `79cf34a95`); SysVinit
   start/stop/reload and `update-rc.d` enable/disable and
   `pkexec`/non-root SysV tmpfs `/run/i2pd` behavior remain **Pending CI
   tests** on a booted Devuan host.

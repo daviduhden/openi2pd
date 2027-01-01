@@ -10,15 +10,17 @@ Documents project documentation.
 
 # OpenBSD dynamic validation checklist
 
-**Status: reusable checklist with historical 4.1.0 CI evidence.** The manual
-OpenBSD 8.0 workflow passed on the published 4.1.0 release commit
-`ebc9f39c1506e5052de67c0719190cdfd6dcc0fa` (run `51190985222`): Clang and
+**Status: reusable checklist with automated release CI evidence.** The manual
+OpenBSD 8.0 workflow passed on the published 4.3.0 release commit
+`089cd1795af0a3ed90bff25fcda3a1b0bda32d08` (run `53074699610`), including the
+300-second slow-host maintenance-fixture budget; the historical 4.1.0 run
+`51190985222` on `ebc9f39c1506e5052de67c0719190cdfd6dcc0fa` recorded Clang and
 LibreSSL build, full CTest, unprivileged credential checks, privileged drop
-check, POSIX Make front end and staged install/port checks succeeded. The
-commands below remain a reusable operator checklist, not a claim that every
-optional runtime scenario or hardware environment was executed; record the
-OpenBSD release, package revision, probe output and logs with every run.
-Results from 4.1.0 do not validate the current tree.
+check, POSIX Make front end and staged install/port checks. The commands below
+remain a reusable operator checklist, not a claim that every optional runtime
+scenario or hardware environment was executed; record the OpenBSD release,
+package revision, probe output and logs with every run. Results from another
+revision do not validate a different tree.
 
 The checklist targets the packaged service (`net/i2pd`) using
 `contrib/openbsd/i2pd.rc` and `i2pd.login`, as `_i2pd`, with

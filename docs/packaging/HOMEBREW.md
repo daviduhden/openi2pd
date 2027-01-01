@@ -17,9 +17,10 @@ the standard `/home/linuxbrew/.linuxbrew` prefix and x86_64/arm64 Linux hosts.
 
 Check the version in the tap with `brew info daviduhden/openi2pd/openi2pd`
 before upgrading. The [4.3.0 release](../releases/4.3.0.md) and the tap
-update are separate steps. The project formula now targets the verified
-4.3.0 source archive after the post-publication metadata update; validate the
-updated formula before synchronizing the tap. No prebuilt bottles are published.
+update are separate steps. The project formula and the synchronized tap
+target the verified 4.3.0 source archive; post-publication formula
+validation passed on both Linux architectures. No prebuilt bottles are
+published.
 The Linux formula builds from source. See the [packaging overview](README.md),
 [compatibility matrix](COMPATIBILITY.md),
 [reproducibility notes](REPRODUCIBILITY.md) and
@@ -293,14 +294,22 @@ you no longer need the router identity. Do not delete the router keys or
 
 ## Validation status
 
-[Run 52054832762](https://github.com/daviduhden/openi2pd/actions/runs/52054832762)
-on `083c2f235` used the 4.1.0 source archive.
-[Run 52099468814](https://github.com/daviduhden/openi2pd/actions/runs/52099468814)
+[Run 53098398827](https://github.com/daviduhden/openi2pd/actions/runs/53098398827)
+on post-release commit `4aed8768c` built the published 4.3.0 archive and
+passed Linux x86_64 and ARM64 style, strict audit, source build, version,
+linkage and formula tests. The
+[official tap](https://github.com/daviduhden/homebrew-openi2pd/commit/961eda9e565704097937ad268c14cd5a29733c4d)
+uses the same formula; its independent formula validation run
+`53114167482` passed on both architectures.
+
+Historical runs: [52054832762](https://github.com/daviduhden/openi2pd/actions/runs/52054832762)
+on `083c2f235` used the 4.1.0 source archive;
+[52099468814](https://github.com/daviduhden/openi2pd/actions/runs/52099468814)
 on `52f4c4fcd` built the published 4.2.0 archive and passed the Linux
 x86_64 and ARM64 installation, version, linkage and formula tests. The
-[official tap](https://github.com/daviduhden/homebrew-openi2pd/commit/749b1c667afe3d52368fdf2cc1d2625f95058e00)
-uses the same formula. See the [tap checks](https://github.com/daviduhden/homebrew-openi2pd/actions/runs/52100509262)
-for the independent installation jobs.
+[earlier tap commit](https://github.com/daviduhden/homebrew-openi2pd/commit/749b1c667afe3d52368fdf2cc1d2625f95058e00)
+and [tap checks](https://github.com/daviduhden/homebrew-openi2pd/actions/runs/52100509262)
+recorded that earlier formula.
 
 The earlier ARM64 job `161093812265` stopped with an illegal instruction
 on Neoverse-V3. The revised formula targets ARMv8-A and lets Homebrew

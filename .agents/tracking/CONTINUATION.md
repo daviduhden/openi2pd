@@ -29,20 +29,20 @@ and license details.
   and Debian piuparts jobs were skipped; Debian stable upgrade lifecycle ran.
 - Post-publication metadata workflow run `53097192859` used the verified
   source digest and updated Arch/Artix recipes, Homebrew formula and RPM
-  source manifest. The working tree carries that patch plus release/tracking
-  documentation updates for the post-release commit; it is separate from the
-  tagged validation commit and must not move the tag.
+  source manifest. The post-release commit `4aed8768cbf81c0885303bfe98f0daf7a8383727` was pushed to
+  `main` without moving the tag; packaging-metadata `53098103552`, Homebrew
+  `53098398827`, Arch/Artix `53098420079` and Fedora RPM `53098443070`
+  validation passed on it. The Homebrew tap was synchronized at
+  `961eda9e565704097937ad268c14cd5a29733c4d` and its formula validation run `53114167482` passed.
 - Residual manually validated work remains only where explicitly recorded:
   visual/AppStream/rendering review, Windows PE-resource/installer and
   optional-client runtime, device-only Android migration/shortcuts/themes,
   real Windows service-account/cross-user/AppContainer/LPAC enforcement,
   and optional Fedora VM/Atomic, Arch clean-chroot, Ubuntu lifecycle and
   Debian piuparts lanes. Do not treat automated CI as those checks.
-- Next concrete actions: review and push the post-release metadata/docs
-  commit; validate updated packaging metadata/formula/recipes on that
-  commit and synchronize the Homebrew tap without moving `v4.3.0`; record
-  those run IDs in the release notes/checklist if needed. Preserve every
-  historical snapshot below as prior dated context.
+- Next concrete actions: finish recording the post-publication run IDs and
+  tap synchronization in the release/tracking commit; preserve `v4.3.0` and
+  every historical snapshot below as prior dated context.
 
 ## Compaction handoff — December 31, 2026 reconciliation snapshot
 

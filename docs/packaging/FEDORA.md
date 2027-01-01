@@ -24,8 +24,11 @@ The project does not operate a Fedora repository or COPR project.
 [Run 53075895259](https://github.com/daviduhden/openi2pd/actions/runs/53075895259)
 passed the Fedora 44, Fedora 45 and Rawhide builds, Mock rebuild and SELinux
 policy compilation on `089cd1795`; the Cloud and bootc VM jobs were skipped.
-Booted system upgrades, service lifecycle and SELinux enforcing mode require
-separate verification. See the
+The post-publication recipe validation
+[run 53098443070](https://github.com/daviduhden/openi2pd/actions/runs/53098443070)
+repeated those builds on `4aed8768c` and passed, with the VM/Atomic jobs
+skipped. Booted system upgrades, service lifecycle and SELinux enforcing
+mode require separate verification. See the
 [packaging overview](README.md), [compatibility matrix](COMPATIBILITY.md),
 [reproducibility notes](REPRODUCIBILITY.md),
 [init systems](INIT-SYSTEMS.md) and [SELinux policy](SELINUX.md).
@@ -129,14 +132,14 @@ rpmdev-setuptree
 
 The stable spec targets 4.3.0 and expects the verified
 `openi2pd-4.3.0-source.tar.gz` with its matching `contrib/rpm/source.sha256`
-manifest, which records the published 4.3.0 digest after the post-release
-metadata update. The rolling spec requires the full
+manifest, which records the published 4.3.0 digest. The rolling spec requires the full
 reviewed `git_hash` value. Pre-release CI builds a temporary archive and
 manifest without modifying the tracked checksum. Both stable and git
 `%prep` blocks fail with a clear diagnostic when
 `contrib/selinux` or `docs/packaging/SELINUX.md` are absent. The tracked
-4.3.0 manifest is updated to the published archive after the post-release
-metadata review; keep it aligned with the immutable release tag.
+4.3.0 manifest was updated to the published archive after the post-release
+metadata review and validated in run `53098443070`; keep it aligned with the
+immutable release tag.
 [`contrib/rpm/README.md`](https://github.com/daviduhden/openi2pd/blob/main/contrib/rpm/README.md) is the
 authoritative procedure for placing the source, selecting Fedora 44/45/Rawhide
 and passing the rolling hash. Both specs use `%autosetup`, the CMake/Ninja

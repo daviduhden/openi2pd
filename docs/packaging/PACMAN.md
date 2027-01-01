@@ -233,11 +233,13 @@ install/reinstall/upgrade/remove and static init-file validation, but its
 namcap step did not fail on `E:` diagnostics or enforce the package set.
 [Run 52054829482](https://github.com/daviduhden/openi2pd/actions/runs/52054829482)
 passed all ten container rows on `083c2f235` with the stricter checks.
-The source archive SHA-256 was
-`23693e28c34145a35689c4b5aca848095f22ec30347a81df55da2f90fac42cd1`.
-The workflow used local archive inputs, so it did not test a download
-from the post-release recipes. The
-opt-in clean-chroot job and booted init service/start tests were not
-executed and remain pending. See
+The 4.3.0 [run 53075127925](https://github.com/daviduhden/openi2pd/actions/runs/53075127925)
+passed all Arch and Artix container rows on `089cd1795` with the updated
+4.3.0 metadata, and post-publication recipe validation
+[run 53098420079](https://github.com/daviduhden/openi2pd/actions/runs/53098420079)
+passed on `4aed8768c`. The workflow uses local archive inputs, so it does not
+download the release asset itself; the Homebrew/package metadata checks bind
+the published source digest. The opt-in clean-chroot job and booted init
+service/start tests were not executed and remain pending. See
 [ARCH.md](ARCH.md), [ARTIX.md](ARTIX.md) and
 [COMPATIBILITY.md](COMPATIBILITY.md).

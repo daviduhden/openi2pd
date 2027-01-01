@@ -208,8 +208,10 @@ mail/IRC clients are source-reviewed only and not staged by the Windows
 release helper; ReactOS/FreeDOS remain excluded from release artifacts until
 separately validated. Arch/Artix stable recipes, the Linux Homebrew formula
 and the RPM `source.sha256` manifest were updated to the verified 4.3.0
-archive by metadata run `53097192859`; validate the post-release commit and
-synchronize the tap without moving the tag. CodeQL default setup remains
+archive by metadata run `53097192859`; post-release commit `4aed8768c`
+passed packaging-metadata `53098103552`, Homebrew `53098398827`, Arch/Artix
+`53098420079` and Fedora `53098443070` validation, and the tap was synchronized
+at `961eda9e565704097937ad268c14cd5a29733c4d` with run `53114167482` without moving the tag. CodeQL default setup remains
 `state=not-configured` (disabled 2026-12-31); any future campaign still needs
 per-prompt authorization and exact-SHA evidence.
 
@@ -219,7 +221,10 @@ per-prompt authorization and exact-SHA evidence.
   `f10597a4aa577bb576b607ceaa308306e1ce0616`) points to
   `089cd1795af0a3ed90bff25fcda3a1b0bda32d08` (published 2027-01-01).
   See the [4.3.0 record](../../../docs/releases/4.3.0.md#release-evidence)
-  for its exact run IDs, checksums and residual manual limits. It uses
+  for its exact run IDs, checksums and residual manual limits. The
+  post-release metadata commit `4aed8768c` passed packaging metadata,
+  Homebrew, Arch/Artix and Fedora validation; the tap is at
+  `961eda9e565704097937ad268c14cd5a29733c4d` (run `53114167482`). It uses
   network ID 2, I2P 0.9.71, IPC 8 and Android base versionCode 4030000
   (arm64 split 4030003). Check ABI offsets and the production certificate
   before accepting an upgrade.

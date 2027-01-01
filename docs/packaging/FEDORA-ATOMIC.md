@@ -16,8 +16,9 @@ Fedora systems. That includes Silverblue, Kinoite, Sway Atomic, Budgie Atomic,
 Fedora CoreOS, Universal Blue and Secureblue-style images, using `rpm-ostree`
 or `bootc` image builds.
 
-The [Fedora release jobs](https://github.com/daviduhden/openi2pd/actions/runs/52054829416)
-covered package builds and policy compilation. Plan a separate boot,
+The 4.3.0 [Fedora release jobs](https://github.com/daviduhden/openi2pd/actions/runs/53075895259)
+on `089cd1795` covered package builds and policy compilation; the optional
+VM/Atomic jobs were skipped (historical 4.2.0 jobs used run `52054829416`). Plan a separate boot,
 upgrade and rollback exercise for the image you intend to deploy. The
 bootc helper does not validate rpm-ostree layering/override/rollback or bootc
 upgrade/rollback. The manual workflow pins the Fedora bootc and builder

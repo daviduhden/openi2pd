@@ -55,12 +55,13 @@ extracted package payload that still embeds the temporary build path.
 The stable recipe uses the published release source asset:
 
 ```text
-https://github.com/daviduhden/openi2pd/releases/download/v4.2.0/openi2pd-4.2.0-source.tar.gz
+https://github.com/daviduhden/openi2pd/releases/download/v4.3.0/openi2pd-4.3.0-source.tar.gz
 ```
 
-Its `sha256sums=()` value must be the real SHA-256 of that published asset,
+Its `sha256sums=()` value must be the real SHA-256 of that published asset
+(`bd49a6ab6289d3bd563976fc7b5216290132bba692a315dfc6c4d5ec6837d38a`),
 matching `contrib/rpm/source.sha256`, the Homebrew formula and the
-[release checksums](https://github.com/daviduhden/openi2pd/releases/download/v4.2.0/SHA256SUMS). Never invent or
+[release checksums](https://github.com/daviduhden/openi2pd/releases/download/v4.3.0/SHA256SUMS). Never invent or
 copy a checksum from a different version or a locally generated archive.
 The rolling `openi2pd-git` recipe uses a pinned
 `openi2pd::git+https://github.com/daviduhden/openi2pd.git#commit=<reviewed-sha>`
@@ -219,7 +220,11 @@ logged output without enforcing `E:` diagnostics or the package set, so it
 does not validate the strict helper or the corrected recipes on the current
 revision. [Run 52054829482](https://github.com/daviduhden/openi2pd/actions/runs/52054829482)
 passed both Arch container rows with the stricter checks on `083c2f235`.
-The opt-in `arch-clean-chroot` job
+The 4.3.0 [run 53075127925](https://github.com/daviduhden/openi2pd/actions/runs/53075127925)
+passed the strict Arch and Artix container checks on `089cd1795`;
+post-publication recipe validation
+[run 53098420079](https://github.com/daviduhden/openi2pd/actions/runs/53098420079)
+passed on `4aed8768c`. The opt-in `arch-clean-chroot` job
 was not selected and remains pending. No init-manager service start/stop,
 sysusers manager runtime, `.pacnew` interactive merge or booted-host runtime
 test has run; no AUR or official Arch repository submission exists. See the

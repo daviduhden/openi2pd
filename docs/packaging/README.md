@@ -183,7 +183,7 @@ never include them in logs, reports or package payloads.
   `openi2pd-git` packages.
 - `contrib/artix/` contains the Artix packages with OpenRC, runit, s6 and
   dinit init variants. Choose one matching prefix for all files from the
-  [release downloads](https://github.com/daviduhden/openi2pd/releases/tag/v4.2.0).
+  [release downloads](https://github.com/daviduhden/openi2pd/releases/tag/v4.3.0).
 - `contrib/homebrew/` contains the Linux-only Homebrew formula and its
   maintainer notes.
 - `contrib/gentoo/` contains the local Gentoo/Portage overlay template

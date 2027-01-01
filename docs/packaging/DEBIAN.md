@@ -487,11 +487,13 @@ starts the router service or publishes packages. Historical manual run
 containers and Debian stable upgrade lifecycle on the earlier metadata
 revision; `debian-derivatives.yml` ran Debian stable/testing/unstable, Devuan
 stable/testing/unstable and Ubuntu 24.04/26.04/26.10
-build/install/reinstall/smoke/remove/purge checks. The current metadata and
-fixture corrections require a fresh manual dispatch and remain **Pending CI
-compilation** and **Pending CI tests**. The opt-in Ubuntu upgrade lifecycle
-and Debian piuparts jobs were skipped, and no service start or AppArmor
-enforcing test ran.
+build/install/reinstall/smoke/remove/purge checks. The 4.3.0
+[run 53075190207](https://github.com/daviduhden/openi2pd/actions/runs/53075190207)
+passed those derivative checks on `089cd1795`, and the 4.3.0 packaging
+[run 53075788053](https://github.com/daviduhden/openi2pd/actions/runs/53075788053)
+passed the Debian package, service and install checks there. The opt-in
+Ubuntu upgrade lifecycle and Debian piuparts jobs were skipped, and no
+service start or AppArmor enforcing test ran.
 
 ## Known limitations and open items
 

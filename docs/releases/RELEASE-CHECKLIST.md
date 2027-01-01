@@ -95,7 +95,11 @@ Review successful jobs and failures. Missing evidence keeps the gate open.
   [53074944577](https://github.com/daviduhden/openi2pd/actions/runs/53074944577),
   [53075064470](https://github.com/daviduhden/openi2pd/actions/runs/53075064470)).
   The pre-publication Homebrew run tested the previous release by design;
-  post-publication recipe/formula validation is recorded separately.
+  post-publication metadata/formula/recipe validation passed on
+  `4aed8768c` ([53098103552](https://github.com/daviduhden/openi2pd/actions/runs/53098103552),
+  [53098398827](https://github.com/daviduhden/openi2pd/actions/runs/53098398827),
+  [53098420079](https://github.com/daviduhden/openi2pd/actions/runs/53098420079),
+  [53098443070](https://github.com/daviduhden/openi2pd/actions/runs/53098443070)).
 - [x] `release-preparation.yml` with `long_soak=true`
   ([53074643554](https://github.com/daviduhden/openi2pd/actions/runs/53074643554))
   and `security.yml` from v4.2.0 to the candidate
@@ -129,10 +133,19 @@ staged by the release helper.
   <https://github.com/daviduhden/openi2pd/releases/tag/v4.3.0>. All 104
   public assets were downloaded and both manifests verified all 102 listed
   files; the public APK digest matched the signed artifact.
-- [ ] Post-publication metadata review and tap synchronization. The
+- [x] Post-publication metadata review and tap synchronization. The
   metadata workflow ran in write mode
   ([53097192859](https://github.com/daviduhden/openi2pd/actions/runs/53097192859))
   and updated the Arch/Artix recipes, Homebrew formula and RPM source
-  checksum to the verified 4.3.0 archive. Review of the resulting
-  post-release commit, its formula/recipe validation runs and Homebrew tap
-  synchronization remain to be recorded without moving the tag.
+  checksum to the verified 4.3.0 archive. The resulting post-release
+  commit `4aed8768cbf81c0885303bfe98f0daf7a8383727` was pushed to `main` without moving the tag;
+  packaging-metadata check
+  ([53098103552](https://github.com/daviduhden/openi2pd/actions/runs/53098103552)),
+  Homebrew formula
+  ([53098398827](https://github.com/daviduhden/openi2pd/actions/runs/53098398827)),
+  Arch/Artix
+  ([53098420079](https://github.com/daviduhden/openi2pd/actions/runs/53098420079))
+  and Fedora RPM
+  ([53098443070](https://github.com/daviduhden/openi2pd/actions/runs/53098443070))
+  validation passed on it. The Homebrew tap was synchronized at commit
+  `961eda9e565704097937ad268c14cd5a29733c4d` and validated in run `53114167482`.
