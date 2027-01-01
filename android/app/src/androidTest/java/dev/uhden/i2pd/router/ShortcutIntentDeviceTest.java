@@ -87,8 +87,11 @@ public final class ShortcutIntentDeviceTest {
             try (ActivityScenario<MainActivity> scenario =
                             ActivityScenario.launch(MainActivity.class)) {
                 awaitSetupSettled(scenario);
-                scenario.onActivity(
-                        activity -> activity.onNewIntent(shortcutIntent(context, action)));
+                AtomicReference<Intent> originalIntent = new AtomicReference<>();
+                scenario.onActivity(activity -> {
+                    originalIntent.set(new Intent(activity.getIntent()));
+                    activity.onNewIntent(shortcutIntent(context, action));
+                });
                 if (ACTION_OPEN_HOME.equals(action)) {
                     awaitDestination(scenario,
                             activity -> pendingShortcutAction(activity) == null
@@ -150,6 +153,9 @@ public final class ShortcutIntentDeviceTest {
                     assertEquals(BuildConfig.WITH_IRC,
                             activity.findViewById(R.id.nav_irc).getVisibility()
                                     == View.VISIBLE);
+                    // Restore the original launch intent so ActivityScenario
+                    // tracks the activity lifecycle and can close it.
+                    activity.setIntent(originalIntent.get());
                 });
             }
         }
