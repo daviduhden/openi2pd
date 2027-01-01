@@ -85,7 +85,10 @@ public final class ShortcutIntentDeviceTest {
                 ACTION_OPEN_IRC, ACTION_OPEN_SETTINGS};
         for (String action : actions) {
             try (ActivityScenario<MainActivity> scenario =
-                            ActivityScenario.launch(shortcutIntent(context, action))) {
+                            ActivityScenario.launch(MainActivity.class)) {
+                awaitSetupSettled(scenario);
+                scenario.onActivity(
+                        activity -> activity.onNewIntent(shortcutIntent(context, action)));
                 if (ACTION_OPEN_HOME.equals(action)) {
                     awaitDestination(scenario,
                             activity -> pendingShortcutAction(activity) == null
@@ -155,8 +158,11 @@ public final class ShortcutIntentDeviceTest {
     @Test
     public void consumedShortcutActionIsNotReplayedAfterRecreationOrOnNewIntent() {
         Context context = ApplicationProvider.getApplicationContext();
-        Intent launch = shortcutIntent(context, ACTION_OPEN_SETTINGS);
+        Intent launch = new Intent(context, MainActivity.class);
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(launch)) {
+            awaitSetupSettled(scenario);
+            scenario.onActivity(activity ->
+                    activity.onNewIntent(shortcutIntent(context, ACTION_OPEN_SETTINGS)));
             awaitDestination(scenario,
                     activity -> isDetail(activity, "settings", R.string.nav_settings,
                             R.id.nav_settings),

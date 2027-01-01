@@ -31,7 +31,7 @@ their reasons and drop out of active membership.
 | C++23 | CORE-4501 MEM-4502 PROTO-4510 | 3 | 0 | 0 | 1 | 0 | 0 | 2 | 0 | 0 | 0 | 0 |
 | Memory | MEM-4501 MEM-4502 MEM-4503 MEM-4504 | 4 | 0 | 0 | 2 | 0 | 0 | 2 | 0 | 0 | 0 | 0 |
 | Concurrency | CONC-4501 CONC-4502 CONC-4503 CONC-4504 CONC-4505 CONC-4506 CONC-4507 CONC-4508 CONC-4509 CONC-4510 | 10 | 0 | 0 | 1 | 0 | 0 | 9 | 0 | 0 | 0 | 0 |
-| Security | SEC-4500 SEC-4501 SEC-4502 SEC-4503 SEC-4504 SEC-4505 SEC-4506 STORE-4501 HARDEN-4501 HARDEN-4502 MEM-4504 PORT-4505 AND-4504 SEC-4507 SEC-4508 IPC-4505 AND-4505 HARDEN-4503 | 18 | 0 | 0 | 1 | 0 | 0 | 16 | 0 | 0 | 0 | 1 |
+| Security | SEC-4500 SEC-4501 SEC-4502 SEC-4503 SEC-4504 SEC-4505 SEC-4506 STORE-4501 HARDEN-4501 HARDEN-4502 MEM-4504 PORT-4505 AND-4504 SEC-4507 SEC-4508 IPC-4505 AND-4505 HARDEN-4503 | 18 | 0 | 0 | 2 | 0 | 0 | 15 | 0 | 0 | 0 | 1 |
 | Privacy | PRIV-4501 PRIV-4502 PRIV-4503 SEC-4503 SEC-4504 SEC-4505 SEC-4507 MAIL-4504 | 8 | 0 | 0 | 2 | 0 | 0 | 6 | 0 | 0 | 0 | 0 |
 | Process separation | ARCH-4501 IPC-4501 IPC-4502 PORT-4502 HARDEN-4502 SEC-4507 HARDEN-4503 | 7 | 0 | 0 | 3 | 0 | 0 | 4 | 0 | 0 | 0 | 0 |
 | IPC | IPC-4501 IPC-4502 IPC-4503 IPC-4504 IPC-4505 | 5 | 0 | 0 | 1 | 0 | 0 | 4 | 0 | 0 | 0 | 0 |
@@ -58,15 +58,15 @@ their reasons and drop out of active membership.
 | Internationalization | I18N-4501 MAIL-4503 IRC-4503 SEC-4507 | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | Branding | BRAND-4501 | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | Upstream | UP-4501 STORE-4501 PROTO-4510 SEC-4507 | 4 | 0 | 0 | 2 | 0 | 0 | 2 | 0 | 0 | 0 | 0 |
-| Build and dependencies | BUILD-4501 HARDEN-4501 CRY-4501 SEC-4506 SEC-4507 | 5 | 0 | 0 | 2 | 0 | 0 | 3 | 0 | 0 | 0 | 0 |
+| Build and dependencies | BUILD-4501 HARDEN-4501 CRY-4501 SEC-4506 SEC-4507 | 5 | 0 | 0 | 3 | 0 | 0 | 2 | 0 | 0 | 0 | 0 |
 | Tools | TOOLS-4501 | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Packaging | PKG-4501 SVC-4501 SEC-4506 SEC-4507 | 4 | 0 | 0 | 3 | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
-| Services | SVC-4501 SEC-4500 IPC-4501 CONC-4510 SEC-4506 | 5 | 0 | 0 | 2 | 0 | 0 | 3 | 0 | 0 | 0 | 0 |
+| Packaging | PKG-4501 SVC-4501 SEC-4506 SEC-4507 | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Services | SVC-4501 SEC-4500 IPC-4501 CONC-4510 SEC-4506 | 5 | 0 | 0 | 3 | 0 | 0 | 2 | 0 | 0 | 0 | 0 |
 | Releases | REL-4501 | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | Regressions | REG-4501 REG-0443 REG-0448 | 3 | 0 | 0 | 1 | 0 | 0 | 2 | 0 | 0 | 0 | 0 |
 | Warnings | REG-4501 BUILD-4501 | 2 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Tests | TEST-4501 INTEROP-0439 INTEROP-0440 SNARK-4501 SEC-4507 SNARK-4503 TEST-4502 | 7 | 0 | 0 | 3 | 0 | 0 | 4 | 0 | 0 | 0 | 0 |
-| Manual CI | REG-0448 VALIDATION-4501 CI-4502 SEC-4507 | 4 | 0 | 0 | 1 | 0 | 0 | 2 | 0 | 0 | 0 | 1 |
+| Tests | TEST-4501 INTEROP-0439 INTEROP-0440 SNARK-4501 SEC-4507 SNARK-4503 TEST-4502 | 7 | 0 | 0 | 3 | 0 | 0 | 3 | 0 | 0 | 1 | 0 |
+| Manual CI | REG-0448 VALIDATION-4501 CI-4502 SEC-4507 | 4 | 0 | 0 | 2 | 0 | 0 | 2 | 0 | 0 | 0 | 0 |
 | Human documentation | DOC-4501 DOC-4502 DOC-4503 DOC-4504 SEC-4507 DOC-4505 | 6 | 0 | 0 | 4 | 0 | 1 | 1 | 0 | 0 | 0 | 0 |
 | Instructions and skills | CONT-4500 CONT-4505 CONT-4506 SEC-4507 DOC-4505 AUD-4501 | 6 | 0 | 1 | 3 | 0 | 0 | 2 | 0 | 0 | 0 | 0 |
 
