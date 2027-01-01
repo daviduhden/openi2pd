@@ -361,7 +361,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update -qq
           sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y \
-            --no-install-recommends piuparts debootstrap
+            --no-install-recommends piuparts debootstrap debian-archive-keyring
       - name: Run piuparts install, remove and purge checks
         shell: bash
         run: |
@@ -378,6 +378,8 @@ jobs:
           timeout --kill-after=30s 3600s sudo env \
             DEBIAN_FRONTEND=noninteractive piuparts \
             --distribution "$PIUPARTS_DISTRIBUTION" \
+            --mirror "http://deb.debian.org/debian main" \
+            --keyring /usr/share/keyrings/debian-archive-keyring.gpg \
             --no-upgrade-test \
             --log-file "$PWD/piuparts-out/piuparts.log" \
             "${debs[@]}" 2>&1 | tee piuparts-out/piuparts-console.log
@@ -389,6 +391,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p piuparts-out
+          sudo chown -R "$(id -u):$(id -g)" piuparts-out
           if [ ! -n "$(find piuparts-out -type f -print -quit)" ]; then
             printf 'piuparts_status=no-artifacts-collected\n' \
               > piuparts-out/piuparts-status.txt

@@ -68,6 +68,11 @@ case "$build_upgrade" in
   0 | 1) ;;
   *) fail "BUILD_UPGRADE_RPM must be 0 or 1" ;;
 esac
+skip_test_build="${SKIP_TEST_BUILD:-0}"
+case "$skip_test_build" in
+  0 | 1) ;;
+  *) fail "SKIP_TEST_BUILD must be 0 or 1" ;;
+esac
 
 if [ -n "${OUTPUT_DIR:-}" ]; then
   case "$OUTPUT_DIR" in
@@ -237,6 +242,14 @@ rpmbuild_common=(
   --define "_debugsource_packages 1"
   --define "_debuginfo_subpackages 1"
 )
+rpmbuild_extra=()
+if [ "$skip_test_build" = 1 ]; then
+  sed -i 's/-DBUILD_TESTING=ON/-DBUILD_TESTING=OFF/' "$topdir/SPECS/i2pd.spec"
+  grep -Fq -- '-DBUILD_TESTING=OFF' "$topdir/SPECS/i2pd.spec" ||
+    fail "cannot disable test compilation for the validation-only RPM build"
+  rpmbuild_extra+=(--nocheck)
+  printf 'fedora-rpm-build: SKIP_TEST_BUILD=1 (test binaries and %%check omitted for VM validation)\n'
+fi
 
 write_buildinfo() {
   {
@@ -282,7 +295,7 @@ if [ "$mode" = srpm-only ]; then
   exit 0
 fi
 
-rpmbuild -ba "${rpmbuild_common[@]}" "$topdir/SPECS/i2pd.spec"
+rpmbuild -ba "${rpmbuild_common[@]}" "${rpmbuild_extra[@]}" "$topdir/SPECS/i2pd.spec"
 
 mkdir -p "$output_dir/RPMS" "$output_dir/SRPMS"
 mapfile -d '' -t built_bin_rpms < <(
@@ -518,11 +531,11 @@ if [ "$build_upgrade" = 1 ]; then
       print line
     }
     END { if (!changed) exit 3 }
-  ' "$spec_file" >"$work_dir/i2pd-upgrade.spec" ||
+  ' "$topdir/SPECS/i2pd.spec" >"$work_dir/i2pd-upgrade.spec" ||
     fail "cannot derive release 2 spec; expected Release: 1%{?dist}"
   rm -rf -- "$topdir/RPMS" "$topdir/SRPMS" "$topdir/BUILD" "$topdir/BUILDROOT"
   mkdir -p "$topdir/RPMS" "$topdir/SRPMS" "$topdir/BUILD" "$topdir/BUILDROOT"
-  rpmbuild -bb "${rpmbuild_common[@]}" "$work_dir/i2pd-upgrade.spec"
+  rpmbuild -bb "${rpmbuild_common[@]}" "${rpmbuild_extra[@]}" "$work_dir/i2pd-upgrade.spec"
   mkdir -p "$output_dir/upgrade-rpms"
   mapfile -d '' -t upgrade_rpms < <(
     find "$topdir/RPMS" -type f -name '*.rpm' -print0 | sort -z

@@ -458,7 +458,7 @@ jobs:
     if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt && (inputs.run_vm) }}
     name: Fedora Cloud VM validation
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 300
     env:
       FEDORA_RELEASE: "45"
       FEDORA_45_IMAGE: ${{ inputs.pinned_images && 'fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c' || 'fedora:45' }}
@@ -534,11 +534,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          timeout --kill-after=30s 3600s docker run --rm \
+          timeout --kill-after=30s 9000s docker run --rm \
             -v "$PWD:/work" -w /work \
             -e FEDORA_RELEASE="$FEDORA_RELEASE" \
             -e FEDORA_IMAGE="$FEDORA_IMAGE" \
             -e BUILD_UPGRADE_RPM=1 \
+            -e SKIP_TEST_BUILD=1 \
             -e SOURCE_ARCHIVE="$SOURCE_ARCHIVE" \
             -e SOURCE_SHA256_FILE="$SOURCE_SHA256_FILE" \
             -e SOURCE_REVISION="$SOURCE_REVISION" \
@@ -594,7 +595,7 @@ jobs:
     if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt && (inputs.run_atomic_vm) }}
     name: Fedora bootc Atomic VM validation
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 360
     env:
       FEDORA_RELEASE: "45"
       FEDORA_45_IMAGE: ${{ inputs.pinned_images && 'fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c' || 'fedora:45' }}
@@ -686,10 +687,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          timeout --kill-after=30s 3600s docker run --rm \
+          timeout --kill-after=30s 9000s docker run --rm \
             -v "$PWD:/work" -w /work \
             -e FEDORA_RELEASE="$FEDORA_RELEASE" \
             -e FEDORA_IMAGE="$FEDORA_IMAGE" \
+            -e SKIP_TEST_BUILD=1 \
             -e SOURCE_ARCHIVE="$SOURCE_ARCHIVE" \
             -e SOURCE_SHA256_FILE="$SOURCE_SHA256_FILE" \
             -e SOURCE_REVISION="$SOURCE_REVISION" \

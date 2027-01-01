@@ -357,7 +357,7 @@ fi
 chroot_parent="$work_dir/chroot"
 if [ "$build_mode" = clean-chroot ]; then
   mkdir -p "$chroot_parent"
-  if ! mkarchroot -f "$chroot_parent/root" base-devel \
+  if ! mkarchroot "$chroot_parent/root" base-devel \
     >"$output_dir/mkarchroot.log" 2>&1; then
     fail "mkarchroot failed; clean-chroot requires mount/namespace privileges"
   fi
