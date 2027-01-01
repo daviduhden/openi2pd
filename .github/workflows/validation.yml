@@ -4,10 +4,11 @@
 # openi2pd: validation.
 #
 # Manual lanes independent of platform builds: C++ API documentation,
-# compile-free policy/skill/legal/workflow contracts, opt-in
-# distribution Perl quality, and the sanitizer plus bounded libFuzzer
-# matrix. Sanitizer/fuzz evidence and source-doc output are uploaded
-# even after a failed step. Toolchains come from Homebrew.
+# compile-free policy/skill/legal/workflow contracts, desktop/AppStream
+# metadata and branding SVG rendering, opt-in distribution Perl quality,
+# and the sanitizer plus bounded libFuzzer matrix. Sanitizer/fuzz evidence
+# and source-doc output are uploaded even after a failed step. Toolchains
+# come from Homebrew.
 #
 
 ---
@@ -529,3 +530,53 @@ jobs:
             ctest-fuzz.xml
           if-no-files-found: warn
           retention-days: 7
+
+  visual-assets:
+    needs: supervisor
+    if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt }}
+    name: Desktop metadata and branding SVG rendering
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install desktop and image validation tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            appstream desktop-file-utils librsvg2-bin libxml2-utils pngcheck
+      - name: Validate desktop launcher
+        run: desktop-file-validate contrib/openi2pd.desktop
+      - name: Validate AppStream XML
+        run: xmllint --noout contrib/openi2pd.metainfo.xml
+      - name: Validate AppStream metadata
+        run: appstreamcli validate --no-net contrib/openi2pd.metainfo.xml
+      - name: Render and check tracked branding SVGs
+        shell: bash
+        run: |
+          set -euo pipefail
+          render_dir="$(mktemp -d "${RUNNER_TEMP:?RUNNER_TEMP is required}/openi2pd-svg-render.XXXXXX")"
+          rendered=0
+          while IFS= read -r -d '' path; do
+            case "$path" in
+              *.svg) ;;
+              *) continue ;;
+            esac
+            png="$render_dir/${path%.svg}.png"
+            mkdir -p "$(dirname "$png")"
+            if ! rsvg-convert --output "$png" "$path"; then
+              printf 'SVG render failed: %s\n' "$path" >&2
+              exit 1
+            fi
+            if [ ! -s "$png" ] || ! pngcheck -q "$png"; then
+              printf 'PNG validation failed: %s\n' "$path" >&2
+              exit 1
+            fi
+            rendered=$((rendered + 1))
+          done < <(git ls-files -z -- assets/branding docs/assets/branding contrib/artwork)
+          if [ "$rendered" -eq 0 ]; then
+            printf 'No tracked SVG assets found\n' >&2
+            exit 1
+          fi
+          printf 'Rendered and checked %d tracked SVG assets\n' "$rendered"

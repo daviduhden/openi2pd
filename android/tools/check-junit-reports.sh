@@ -32,6 +32,8 @@ unit_torrent_executed=false
 device_manifest_executed=false
 device_client_executed=false
 device_settings_executed=false
+device_shortcut_executed=false
+device_data_dir_executed=false
 executed=false
 for report in "$dir"/TEST-*.xml; do
 	if [ ! -f "$report" ]; then
@@ -139,9 +141,32 @@ for report in "$dir"/TEST-*.xml; do
 		covered=$(xmllint --nonet --xpath 'boolean(
           //testsuite[@name="dev.uhden.i2pd.router.SettingsAppearanceTest"
             and not(testcase/skipped)
-            and testcase[@name="logsClaimCaptureProtectionWhileVisible"]])' "$report")
+            and testcase[@name="logsClaimCaptureProtectionWhileVisible"]
+            and testcase[@name="highContrastSwitchRecreatesActivityAndReachesDialogs"]
+            and testcase[@name="oledContrastChoiceRecreatesActivityAndStylesDialogs"]])' "$report")
 		if [ "$covered" = true ]; then
 			device_settings_executed=true
+		fi
+		covered=$(xmllint --nonet --xpath 'boolean(
+          //testsuite[@name="dev.uhden.i2pd.router.ShortcutIntentDeviceTest"
+            and not(testcase/skipped)
+            and testcase[@name="launcherShortcutActionsRouteToDestinations"]
+            and testcase[@name="consumedShortcutActionIsNotReplayedAfterRecreationOrOnNewIntent"]
+            and testcase[@name="pendingSetupDefersShortcutUntilCompletion"]])' "$report")
+		if [ "$covered" = true ]; then
+			device_shortcut_executed=true
+		fi
+		covered=$(xmllint --nonet --xpath 'boolean(
+          //testsuite[@name="dev.uhden.i2pd.router.DataDirMigrationDeviceTest"
+            and not(testcase/skipped)
+            and testcase[@name="freshInternalSelectionAndLockUseIsolatedAppStorage"]
+            and testcase[@name="legacyExternalMigrationPreservesKeysAndCleansUp"]
+            and testcase[@name="cleanupPendingRetryFinishesWithoutKeyLoss"]
+            and testcase[@name="boundedLimitsRejectOversizedAndDeepLegacyTrees"]
+            and testcase[@name="unsafeTreesForeignOwnershipAndConflictsFailClosed"]
+            and testcase[@name="statusStringsAndAboutFormattingMatchPolicyStates"]])' "$report")
+		if [ "$covered" = true ]; then
+			device_data_dir_executed=true
 		fi
 	fi
 done
@@ -158,8 +183,9 @@ if [ "$require_unit" = true ] &&
 fi
 if [ "$require_device" = true ] &&
 	{ [ "$device_manifest_executed" != true ] || [ "$device_client_executed" != true ] ||
-		[ "$device_settings_executed" != true ]; }; then
-	echo "Missing executed Android device authority coverage in $dir" >&2
+		[ "$device_settings_executed" != true ] || [ "$device_shortcut_executed" != true ] ||
+		[ "$device_data_dir_executed" != true ]; }; then
+	echo "Missing executed Android device coverage in $dir" >&2
 	exit 1
 fi
 if [ "$executed" != true ]; then

@@ -379,10 +379,37 @@ jobs:
             '<testcase name="binderFailureFailsPendingOnceAndFencesLaterRequests"/>' \
             '</testsuite>' > "$fixture/TEST-device-client.xml"
           printf '%s\n' \
-            '<testsuite name="dev.uhden.i2pd.router.SettingsAppearanceTest" tests="1" errors="0" failures="0">' \
+            '<testsuite name="dev.uhden.i2pd.router.SettingsAppearanceTest" tests="3" errors="0" failures="0">' \
             '<testcase name="logsClaimCaptureProtectionWhileVisible"/>' \
+            '<testcase name="highContrastSwitchRecreatesActivityAndReachesDialogs"/>' \
+            '<testcase name="oledContrastChoiceRecreatesActivityAndStylesDialogs"/>' \
             '</testsuite>' > "$fixture/TEST-device-settings.xml"
+          printf '%s\n' \
+            '<testsuite name="dev.uhden.i2pd.router.ShortcutIntentDeviceTest" tests="3" errors="0" failures="0">' \
+            '<testcase name="launcherShortcutActionsRouteToDestinations"/>' \
+            '<testcase name="consumedShortcutActionIsNotReplayedAfterRecreationOrOnNewIntent"/>' \
+            '<testcase name="pendingSetupDefersShortcutUntilCompletion"/>' \
+            '</testsuite>' > "$fixture/TEST-device-shortcut.xml"
+          printf '%s\n' \
+            '<testsuite name="dev.uhden.i2pd.router.DataDirMigrationDeviceTest" tests="6" errors="0" failures="0">' \
+            '<testcase name="freshInternalSelectionAndLockUseIsolatedAppStorage"/>' \
+            '<testcase name="legacyExternalMigrationPreservesKeysAndCleansUp"/>' \
+            '<testcase name="cleanupPendingRetryFinishesWithoutKeyLoss"/>' \
+            '<testcase name="boundedLimitsRejectOversizedAndDeepLegacyTrees"/>' \
+            '<testcase name="unsafeTreesForeignOwnershipAndConflictsFailClosed"/>' \
+            '<testcase name="statusStringsAndAboutFormattingMatchPolicyStates"/>' \
+            '</testsuite>' > "$fixture/TEST-device-data-dir.xml"
           sh android/tools/check-junit-reports.sh "$fixture" --require-device-tests
+          printf '%s\n' \
+            '<testsuite name="dev.uhden.i2pd.router.ShortcutIntentDeviceTest" tests="3" errors="0" failures="0">' \
+            '<testcase name="launcherShortcutActionsRouteToDestinations"/>' \
+            '<testcase name="consumedShortcutActionIsNotReplayedAfterRecreationOrOnNewIntent"/>' \
+            '<testcase name="pendingSetupDefersShortcutUntilCompletion"><skipped/></testcase>' \
+            '</testsuite>' > "$fixture/TEST-device-shortcut.xml"
+          if sh android/tools/check-junit-reports.sh "$fixture" --require-device-tests; then
+            echo "Skipped shortcut device case accepted as executed" >&2
+            exit 1
+          fi
           rm -f "$fixture"/TEST-device-*.xml
           sh android/tools/check-junit-reports.sh android/app/build/test-results/testDebugUnitTest \
             --require-unit-tests --require-applications

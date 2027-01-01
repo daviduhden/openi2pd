@@ -278,6 +278,197 @@ public final class SettingsAppearanceTest {
     }
 
     @Test
+    public void highContrastSwitchRecreatesActivityAndReachesDialogs() {
+        assertTrue(presentation.edit()
+                           .putString(UiAppearance.THEME, "dark")
+                           .putBoolean(UiAppearance.DYNAMIC, true)
+                           .remove(UiAppearance.CONTRAST)
+                           .commit());
+        try (var scenario = ActivityScenario.launch(MainActivity.class)) {
+            openSettings(scenario);
+            scenario.onActivity(activity -> {
+                assertFalse(UiAppearance.read(activity).contrast());
+                var fragment = settings(activity);
+                SwitchPreferenceCompat contrast =
+                        fragment.findPreference(UiAppearance.CONTRAST);
+                SwitchPreferenceCompat dynamic =
+                        fragment.findPreference(UiAppearance.DYNAMIC);
+                assertFalse(contrast.isChecked());
+                assertTrue(dynamic.isChecked());
+                assertEquals(DynamicColors.isDynamicColorAvailable(), dynamic.isEnabled());
+                assertEquals(activity.getColor(R.color.brand_primary),
+                        MaterialColors.getColor(fragment.requireView(),
+                                androidx.appcompat.R.attr.colorPrimary));
+                if (!DynamicColors.isDynamicColorAvailable())
+                    assertEquals(activity.getColor(R.color.brand_surface),
+                            MaterialColors.getColor(fragment.requireView(),
+                                    com.google.android.material.R.attr.colorSurface));
+                var dialog = UiFactory.dialog(activity)
+                                     .setTitle(R.string.pref_theme)
+                                     .create();
+                assertEquals(activity.getColor(R.color.brand_primary),
+                        MaterialColors.getColor(dialog.getContext(),
+                                androidx.appcompat.R.attr.colorPrimary, 0));
+                dialog.dismiss();
+                assertTrue(contrast.callChangeListener(true));
+            });
+            // The control itself recreates the Activity with the overlay.
+            onView(withId(R.id.settings_search)).check(matches(isDisplayed()));
+            scenario.onActivity(activity -> {
+                assertTrue(UiAppearance.read(activity).contrast());
+                var fragment = settings(activity);
+                SwitchPreferenceCompat contrast =
+                        fragment.findPreference(UiAppearance.CONTRAST);
+                SwitchPreferenceCompat dynamic =
+                        fragment.findPreference(UiAppearance.DYNAMIC);
+                assertTrue(contrast.isChecked());
+                assertTrue(dynamic.isChecked());
+                assertFalse(dynamic.isEnabled());
+                assertEquals(activity.getString(DynamicColors.isDynamicColorAvailable()
+                                                       ? R.string.pref_dynamic_paused
+                                                       : R.string.pref_dynamic_unavailable),
+                        String.valueOf(dynamic.getSummary()));
+                assertEquals(activity.getColor(R.color.brand_on_primary_container),
+                        MaterialColors.getColor(fragment.requireView(),
+                                androidx.appcompat.R.attr.colorPrimary));
+                assertEquals(activity.getColor(R.color.brand_surface_container_lowest),
+                        MaterialColors.getColor(fragment.requireView(),
+                                com.google.android.material.R.attr.colorSurface));
+                assertEquals(activity.getColor(R.color.brand_on_surface),
+                        MaterialColors.getColor(fragment.requireView(),
+                                com.google.android.material.R.attr.colorOnSurfaceVariant));
+                var dialog = UiFactory.dialog(activity)
+                                     .setTitle(R.string.pref_theme)
+                                     .create();
+                assertEquals(activity.getColor(R.color.brand_on_primary_container),
+                        MaterialColors.getColor(dialog.getContext(),
+                                androidx.appcompat.R.attr.colorPrimary, 0));
+                assertEquals(activity.getColor(R.color.brand_on_surface),
+                        MaterialColors.getColor(dialog.getContext(),
+                                com.google.android.material.R.attr.colorOnSurfaceVariant, 0));
+                dialog.dismiss();
+                assertTrue(contrast.callChangeListener(false));
+            });
+            onView(withId(R.id.settings_search)).check(matches(isDisplayed()));
+            scenario.onActivity(activity -> {
+                assertFalse(UiAppearance.read(activity).contrast());
+                var fragment = settings(activity);
+                SwitchPreferenceCompat contrast =
+                        fragment.findPreference(UiAppearance.CONTRAST);
+                SwitchPreferenceCompat dynamic =
+                        fragment.findPreference(UiAppearance.DYNAMIC);
+                assertFalse(contrast.isChecked());
+                assertEquals(DynamicColors.isDynamicColorAvailable(), dynamic.isEnabled());
+                assertEquals(activity.getString(DynamicColors.isDynamicColorAvailable()
+                                                       ? R.string.pref_dynamic_summary
+                                                       : R.string.pref_dynamic_unavailable),
+                        String.valueOf(dynamic.getSummary()));
+                assertEquals(activity.getColor(R.color.brand_primary),
+                        MaterialColors.getColor(fragment.requireView(),
+                                androidx.appcompat.R.attr.colorPrimary));
+                if (!DynamicColors.isDynamicColorAvailable())
+                    assertEquals(activity.getColor(R.color.brand_surface),
+                            MaterialColors.getColor(fragment.requireView(),
+                                    com.google.android.material.R.attr.colorSurface));
+                var dialog = UiFactory.dialog(activity)
+                                     .setTitle(R.string.pref_theme)
+                                     .create();
+                assertEquals(activity.getColor(R.color.brand_primary),
+                        MaterialColors.getColor(dialog.getContext(),
+                                androidx.appcompat.R.attr.colorPrimary, 0));
+                dialog.dismiss();
+                ListPreference theme = fragment.findPreference(UiAppearance.THEME);
+                assertEquals(activity.getString(R.string.pref_theme_dark), theme.getEntry());
+            });
+        }
+    }
+
+    @Test
+    public void oledContrastChoiceRecreatesActivityAndStylesDialogs() {
+        assertTrue(presentation.edit()
+                           .putString(UiAppearance.THEME, "dark")
+                           .putBoolean(UiAppearance.CONTRAST, true)
+                           .remove(UiAppearance.DYNAMIC)
+                           .commit());
+        try (var scenario = ActivityScenario.launch(MainActivity.class)) {
+            openSettings(scenario);
+            scenario.onActivity(activity -> {
+                assertEquals(UiAppearance.Theme.DARK, UiAppearance.read(activity).theme());
+                assertTrue(UiAppearance.read(activity).contrast());
+                var root = settings(activity).requireView();
+                assertEquals(activity.getColor(R.color.brand_on_primary_container),
+                        MaterialColors.getColor(root, androidx.appcompat.R.attr.colorPrimary));
+                assertEquals(activity.getColor(R.color.brand_surface_container_lowest),
+                        MaterialColors.getColor(root,
+                                com.google.android.material.R.attr.colorSurface));
+                assertEquals(activity.getColor(R.color.brand_surface_container_high),
+                        MaterialColors.getColor(root,
+                                com.google.android.material.R.attr.colorSurfaceContainerHigh));
+                var dialog = UiFactory.dialog(activity)
+                                     .setTitle(R.string.pref_theme)
+                                     .create();
+                assertEquals(activity.getColor(R.color.brand_on_primary_container),
+                        MaterialColors.getColor(dialog.getContext(),
+                                androidx.appcompat.R.attr.colorPrimary, 0));
+                assertEquals(activity.getColor(R.color.brand_on_surface),
+                        MaterialColors.getColor(dialog.getContext(),
+                                com.google.android.material.R.attr.colorOnSurfaceVariant, 0));
+                dialog.dismiss();
+                ListPreference theme = settings(activity).findPreference(UiAppearance.THEME);
+                assertEquals("dark", theme.getValue());
+                assertTrue(theme.callChangeListener("oled"));
+            });
+            onView(withId(R.id.settings_search)).check(matches(isDisplayed()));
+            scenario.onActivity(activity -> {
+                assertEquals(UiAppearance.Theme.OLED, UiAppearance.read(activity).theme());
+                assertTrue(UiAppearance.read(activity).contrast());
+                assertEquals(Configuration.UI_MODE_NIGHT_YES,
+                        activity.getResources().getConfiguration().uiMode
+                                & Configuration.UI_MODE_NIGHT_MASK);
+                var root = settings(activity).requireView();
+                assertEquals(Color.BLACK, MaterialColors.getColor(root,
+                        com.google.android.material.R.attr.colorSurface));
+                assertEquals(Color.BLACK, MaterialColors.getColor(root,
+                        com.google.android.material.R.attr.colorSurfaceDim));
+                assertEquals(Color.BLACK, MaterialColors.getColor(root,
+                        com.google.android.material.R.attr.colorSurfaceBright));
+                assertEquals(Color.BLACK, MaterialColors.getColor(root,
+                        com.google.android.material.R.attr.colorSurfaceContainerLowest));
+                int raised = MaterialColors.getColor(root,
+                        com.google.android.material.R.attr.colorSurfaceContainerHigh);
+                assertEquals(activity.getColor(R.color.brand_surface_container_high), raised);
+                assertTrue("raised OLED containers must stay distinct from black",
+                        raised != Color.BLACK);
+                assertEquals(activity.getColor(R.color.brand_on_primary_container),
+                        MaterialColors.getColor(root, androidx.appcompat.R.attr.colorPrimary));
+                assertEquals(activity.getColor(R.color.brand_on_surface),
+                        MaterialColors.getColor(root,
+                                com.google.android.material.R.attr.colorOnSurfaceVariant));
+                var dialog = UiFactory.dialog(activity)
+                                     .setTitle(R.string.pref_theme)
+                                     .create();
+                assertEquals(activity.getColor(R.color.brand_on_primary_container),
+                        MaterialColors.getColor(dialog.getContext(),
+                                androidx.appcompat.R.attr.colorPrimary, 0));
+                assertEquals(Color.BLACK,
+                        MaterialColors.getColor(dialog.getContext(),
+                                com.google.android.material.R.attr.colorSurface, 0));
+                assertEquals(activity.getColor(R.color.brand_surface_container_high),
+                        MaterialColors.getColor(dialog.getContext(),
+                                com.google.android.material.R.attr.colorSurfaceContainerHigh, 0));
+                assertEquals(activity.getColor(R.color.brand_on_surface),
+                        MaterialColors.getColor(dialog.getContext(),
+                                com.google.android.material.R.attr.colorOnSurfaceVariant, 0));
+                dialog.dismiss();
+                ListPreference theme = settings(activity).findPreference(UiAppearance.THEME);
+                assertEquals(activity.getString(R.string.pref_theme_oled), theme.getEntry());
+                assertTrue(((SwitchPreferenceCompat) settings(activity)
+                                    .findPreference(UiAppearance.CONTRAST)).isChecked());
+            });
+        }
+    }
+
+    @Test
     public void searchHidesUnmatchedGuidanceRowsUntilCategoryMatches() {
         try (var scenario = ActivityScenario.launch(MainActivity.class)) {
             openSettings(scenario);

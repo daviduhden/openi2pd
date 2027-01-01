@@ -5,10 +5,13 @@
 #
 # Manual Windows validation lanes: compiled HTML Help build and
 # verification, the MSYS2/Clang64 full build with bounded startup
-# diagnostics and CTest, and the MSVC TUI/API-focused build with
-# opt-in CDB/PageHeap diagnostics. source_ref pins a verified commit
-# for a release rebuild; the MSYS2 staging action itself is taken from
-# the current workflow revision so an older checkout cannot alter it.
+# diagnostics, PE resource validation and CTest, and the MSVC
+# TUI/API-focused build with PE resource validation and opt-in
+# CDB/PageHeap diagnostics. Optional mail/IRC clients can be built in
+# the MSYS2 lane for PE resource checks without staging them. source_ref
+# pins a verified commit for a release rebuild; the MSYS2 staging action
+# itself is taken from the current workflow revision so an older checkout
+# cannot alter it.
 #
 
 ---
@@ -26,6 +29,10 @@ on:
         default: false
       heap_diagnostics:
         description: Run targeted MSVC tests under installed CDB/PageHeap
+        type: boolean
+        default: false
+      build_optional_clients:
+        description: Build optional Windows mail and IRC clients for PE resource checks
         type: boolean
         default: false
       source_ref:
@@ -292,6 +299,43 @@ jobs:
             -DI2PD_REQUIRE_PERL=ON -DPERL_EXECUTABLE="$msys_perl" \
             -DGIT_EXECUTABLE="$msys_git"
           cmake --build build-output --parallel 2 -- -k 0
+      - name: Build optional Windows clients
+        if: ${{ inputs.build_optional_clients }}
+        timeout-minutes: 15
+        env:
+          I2PD_STRICT_WARNINGS: ${{ inputs.warnings_as_errors && 'ON' || 'OFF' }}
+        run: |  # zizmor: ignore[misfeature] required by the MSYS2 Clang64 toolchain supplied by setup-msys2
+          set -eu
+          # Keep the optional plain clients in a separate tree so the default
+          # staged distribution and CTest inventory remain unchanged. Providers
+          # stay disabled and no optional executable is staged.
+          cmake -S build -B build-output-clients -G Ninja \
+            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
+            -DI2PD_WARNINGS_AS_ERRORS="$I2PD_STRICT_WARNINGS" \
+            -DI2PD_BUILD_MAIL=ON -DI2PD_BUILD_IRC=ON \
+            -DI2PD_WITH_OPENPGP=OFF -DI2PD_WITH_OTR=OFF \
+            -DI2PD_BUILD_TUI=OFF -DWITH_BINARY=OFF -DI2PD_BUILD_TOOLS=OFF \
+            -DWITH_HARDENING=ON
+          cmake --build build-output-clients --parallel 2 --target i2pd-mail i2pd-irc
+      - name: Validate Windows PE resources
+        timeout-minutes: 3
+        shell: pwsh
+        env:
+          WORKSPACE: ${{ github.workspace }}
+          BUILD_OPTIONAL_CLIENTS: ${{ inputs.build_optional_clients && 'ON' || 'OFF' }}
+        run: |
+          $executables = @(
+            (Join-Path $env:WORKSPACE 'build-output\i2pd.exe')
+            (Join-Path $env:WORKSPACE 'build-output\i2pd-tui.exe')
+          )
+          if ($env:BUILD_OPTIONAL_CLIENTS -eq 'ON') {
+            $executables += (Join-Path $env:WORKSPACE 'build-output-clients\i2pd-mail.exe')
+            $executables += (Join-Path $env:WORKSPACE 'build-output-clients\i2pd-irc.exe')
+          }
+          & (Join-Path $env:WORKSPACE 'tests\check-windows-pe-resources.ps1') `
+            -VersionFile (Join-Path $env:WORKSPACE 'libi2pd\version.h') `
+            -Executable $executables
       # Cheap and bounded, and intentionally before CTest: the PE subsystem
       # and the import table separate a loader-level block (a missing DLL can
       # only show an invisible error dialog for a GUI-subsystem image) from a
@@ -874,6 +918,21 @@ jobs:
           if (-not (Test-Path (Join-Path $prefix 'bin\i2pd-tui.exe'))) {
             throw 'i2pd-tui.exe was not installed'
           }
+      - name: Validate Windows MSVC PE resources
+        timeout-minutes: 3
+        env:
+          WORKSPACE: ${{ github.workspace }}
+        run: |
+          $installPrefix = Join-Path $env:RUNNER_TEMP 'openi2pd-install'
+          $executables = @(
+            (Join-Path $env:WORKSPACE 'build-msvc\Release\i2pd.exe')
+            (Join-Path $env:WORKSPACE 'build-msvc\Release\i2pd-tui.exe')
+            (Join-Path $installPrefix 'bin\i2pd.exe')
+            (Join-Path $installPrefix 'bin\i2pd-tui.exe')
+          )
+          & (Join-Path $env:WORKSPACE 'tests\check-windows-pe-resources.ps1') `
+            -VersionFile (Join-Path $env:WORKSPACE 'libi2pd\version.h') `
+            -Executable $executables
       - name: Diagnose MSVC heap failures
         if: ${{ always() && steps.candidate.outcome == 'success' && inputs.heap_diagnostics }}
         timeout-minutes: 8
