@@ -236,7 +236,7 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
     set_tests_properties(perl-maintenance-checkers PROPERTIES
       WORKING_DIRECTORY "${PROJECT_ROOT}"
       LABELS "perl;static"
-      TIMEOUT 120)
+      TIMEOUT 300)
 
     # Compile-free scan of the maintained C/C++ tree for nested and
     # unterminated block comments. The suite takes no arguments and

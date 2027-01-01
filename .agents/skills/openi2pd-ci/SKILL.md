@@ -1394,7 +1394,10 @@ compiling, so stale fixtures stop those jobs before any native diagnostic.
 Cross-directory fixture paths in `tools/CMakeLists.txt` use
 `${PROJECT_ROOT}` rather than `${CMAKE_CURRENT_SOURCE_DIR}`; otherwise
 `tools/tests/perl-portability.t` and the optional Perl::Critic inventory
-disagree with recursive discovery.
+disagree with recursive discovery. The OpenBSD VM host can be several times
+slower than Ubuntu runners; `perl-maintenance-checkers` keeps its full fixture
+suite with a 300-second CTest timeout instead of skipping assertions or
+reducing coverage.
 
 A Windows MSVC build compiles translation units in parallel, so a failed
 job log can disclose multiple independent compile defects even after the
