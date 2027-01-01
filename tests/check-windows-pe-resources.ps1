@@ -229,7 +229,7 @@ foreach ($path in @($Executable)) {
                     if ([string]::IsNullOrEmpty([string]$actualValue)) { $actualDisplay = '<empty>' }
                     else { $actualDisplay = [string]$actualValue }
                 }
-                $failures.Add("$fullPath: $field expected '$($metadata[$field])', actual '$actualDisplay'")
+                $failures.Add("${fullPath}: $field expected '$($metadata[$field])', actual '$actualDisplay'")
             }
         }
         $fixedFileVersion = @(
@@ -246,10 +246,10 @@ foreach ($path in @($Executable)) {
         ) -join '.'
         Write-Output "  versions: FileVersion=$($fileInfo.FileVersion) (fixed $fixedFileVersion); ProductVersion=$($fileInfo.ProductVersion) (fixed $fixedProductVersion)"
         if (-not [string]::Equals($fixedFileVersion, $expectedFixed, [System.StringComparison]::Ordinal)) {
-            $failures.Add("$fullPath: fixed FileVersion expected '$expectedFixed', actual '$fixedFileVersion'")
+            $failures.Add("${fullPath}: fixed FileVersion expected '$expectedFixed', actual '$fixedFileVersion'")
         }
         if (-not [string]::Equals($fixedProductVersion, $expectedFixed, [System.StringComparison]::Ordinal)) {
-            $failures.Add("$fullPath: fixed ProductVersion expected '$expectedFixed', actual '$fixedProductVersion'")
+            $failures.Add("${fullPath}: fixed ProductVersion expected '$expectedFixed', actual '$fixedProductVersion'")
         }
         $resourceEvidence = [System.Collections.Generic.List[string]]::new()
         foreach ($type in $resourceTypes.Keys) {
@@ -258,19 +258,19 @@ foreach ($path in @($Executable)) {
             $display = if ($names.Count -eq 0) { 'MISSING' } else { $names -join ',' }
             [void]$resourceEvidence.Add("$type($typeId)=$($names.Count)[$display]")
             if ($names.Count -eq 0) {
-                $failures.Add("$fullPath: missing $type ($typeId) resource")
+                $failures.Add("${fullPath}: missing $type ($typeId) resource")
             }
         }
         Write-Output "  resources: $($resourceEvidence -join ' ')"
     }
     catch {
-        $failures.Add("$fullPath: $($_.Exception.Message)")
+        $failures.Add("${fullPath}: $($_.Exception.Message)")
     }
     finally {
         if ($module -ne [IntPtr]::Zero) {
             if (-not [PeResourceLoader]::FreeLibrary($module)) {
                 $errorCode = [System.Runtime.InteropServices.Marshal]::GetLastWin32Error()
-                $failures.Add("$fullPath: FreeLibrary failed (Win32 error $errorCode)")
+                $failures.Add("${fullPath}: FreeLibrary failed (Win32 error $errorCode)")
             }
         }
     }

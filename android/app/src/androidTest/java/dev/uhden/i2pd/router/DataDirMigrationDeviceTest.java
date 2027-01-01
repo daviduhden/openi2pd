@@ -62,8 +62,7 @@ public final class DataDirMigrationDeviceTest {
                                 DaemonWrapper.DataDirPolicy.LOCK_NAME);
                         assertTrue(Files.isRegularFile(lock, LinkOption.NOFOLLOW_LINKS));
                         assertTrue(DaemonWrapper.appOwnerCheck().isOwnedByApp(lock));
-                        assertEquals(Process.myUid(),
-                                android.system.Os.lstat(lock.toString()).st_uid);
+                        assertEquals(Process.myUid(), ownerUid(lock));
                         return DaemonWrapper.DataDirPolicy.prepare(fixture.internalBase,
                                 fixture.externalBase, DaemonWrapper.appOwnerCheck());
                     });
@@ -93,8 +92,7 @@ public final class DataDirMigrationDeviceTest {
             write(fixture.externalData.resolve("netDb").resolve("r0")
                             .resolve("routerInfo-x.dat"), netdb);
             assertEquals(Process.myUid(),
-                    android.system.Os.lstat(
-                            fixture.externalData.resolve("router.keys").toString()).st_uid);
+                    ownerUid(fixture.externalData.resolve("router.keys")));
 
             DaemonWrapper.DataDirPolicy.Selection before =
                     DaemonWrapper.resolveDataDirSelection(fixture.context);
@@ -121,8 +119,7 @@ public final class DataDirMigrationDeviceTest {
             assertArrayEquals(netdb, Files.readAllBytes(fixture.internalData.resolve("netDb")
                     .resolve("r0").resolve("routerInfo-x.dat")));
             assertEquals(Process.myUid(),
-                    android.system.Os.lstat(
-                            fixture.internalData.resolve("router.keys").toString()).st_uid);
+                    ownerUid(fixture.internalData.resolve("router.keys")));
             assertFalse(Files.exists(fixture.externalData, LinkOption.NOFOLLOW_LINKS));
             assertFalse(Files.exists(
                     fixture.internalBase.resolve(DaemonWrapper.DataDirPolicy.SNAPSHOT_NAME),
@@ -332,6 +329,14 @@ public final class DataDirMigrationDeviceTest {
             assertEquals(fixture.context.getString(R.string.about_data_unavailable) + "\n"
                             + fixture.context.getString(R.string.data_dir_status_unsafe),
                     unavailable);
+        }
+    }
+
+    private static long ownerUid(Path path) throws IOException {
+        try {
+            return android.system.Os.lstat(path.toString()).st_uid;
+        } catch (android.system.ErrnoException error) {
+            throw new IOException("unable to read path owner", error);
         }
     }
 
