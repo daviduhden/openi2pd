@@ -16,10 +16,10 @@ The Homebrew tap for openi2pd is
 the standard `/home/linuxbrew/.linuxbrew` prefix and x86_64/arm64 Linux hosts.
 
 Check the version in the tap with `brew info daviduhden/openi2pd/openi2pd`
-before upgrading. The [4.2.0 release](../releases/4.2.0.md) and the
-tap update are separate steps. During 4.3.0 preparation the formula
-remains pinned to the verified 4.2.0 archive until the published 4.3.0
-archive and reviewed metadata update exist. No prebuilt bottles are published.
+before upgrading. The [4.3.0 release](../releases/4.3.0.md) and the tap
+update are separate steps. The project formula now targets the verified
+4.3.0 source archive after the post-publication metadata update; validate the
+updated formula before synchronizing the tap. No prebuilt bottles are published.
 The Linux formula builds from source. See the [packaging overview](README.md),
 [compatibility matrix](COMPATIBILITY.md),
 [reproducibility notes](REPRODUCIBILITY.md) and
@@ -41,10 +41,10 @@ taps the repository as needed:
 brew install daviduhden/openi2pd/openi2pd
 ```
 
-For 4.2.0, the
+For 4.3.0, the
 [`contrib/homebrew/Formula/openi2pd.rb`](https://github.com/daviduhden/openi2pd/blob/main/contrib/homebrew/Formula/openi2pd.rb)
-formula uses `openi2pd-4.2.0-source.tar.gz` with SHA-256
-`23693e28c34145a35689c4b5aca848095f22ec30347a81df55da2f90fac42cd1`.
+formula uses `openi2pd-4.3.0-source.tar.gz` with SHA-256
+`bd49a6ab6289d3bd563976fc7b5216290132bba692a315dfc6c4d5ec6837d38a`.
 It requires `:linux` and has no
 macOS support. Until bottles are published, a normal install builds from
 source; to force that path explicitly use

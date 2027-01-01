@@ -1,6 +1,6 @@
 pkgbase = openi2pd
 	pkgdesc = C++ I2P router with native TUI, BitTorrent client and tools
-	pkgver = 4.2.0
+	pkgver = 4.3.0
 	pkgrel = 1
 	url = https://github.com/daviduhden/openi2pd
 	arch = x86_64
@@ -16,8 +16,8 @@ pkgbase = openi2pd
 	makedepends = perl>=5.16
 	makedepends = zlib
 	options = !debug
-	source = https://github.com/daviduhden/openi2pd/releases/download/v4.2.0/openi2pd-4.2.0-source.tar.gz
-	sha256sums = 23693e28c34145a35689c4b5aca848095f22ec30347a81df55da2f90fac42cd1
+	source = https://github.com/daviduhden/openi2pd/releases/download/v4.3.0/openi2pd-4.3.0-source.tar.gz
+	sha256sums = bd49a6ab6289d3bd563976fc7b5216290132bba692a315dfc6c4d5ec6837d38a
 
 pkgname = openi2pd
 	pkgdesc = C++ I2P router daemon with integrated BitTorrent client
@@ -44,7 +44,7 @@ pkgname = openi2pd
 
 pkgname = openi2pd-tui
 	pkgdesc = ncurses TUI client for the openi2pd router
-	depends = openi2pd=4.2.0-1
+	depends = openi2pd=4.3.0-1
 	depends = glibc
 	depends = hicolor-icon-theme
 	depends = libgcc

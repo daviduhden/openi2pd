@@ -16,8 +16,8 @@ separate distribution overlay directory. The package builds with
 debhelper, CMake and Ninja. By default it produces the `i2pd` daemon
 package and the separate `i2pd-tui` client package.
 
-The packaging targets `4.3.0-1`. Build local packages from the candidate
-source or obtain verified packages for your distribution. The project
+The published 4.3.0 packaging targets `4.3.0-1`. Build local packages from the
+matching source or obtain verified packages for your distribution. The project
 does not operate an apt archive or PPA. Check the
 [compatibility matrix](COMPATIBILITY.md) before upgrading. The earlier
 container results predate changes to dependency metadata, the NEWS upgrade

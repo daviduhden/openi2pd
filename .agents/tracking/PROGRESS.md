@@ -10,6 +10,42 @@ Documents project documentation.
 
 # Progress log
 
+## January 1, 2027 — openi2pd 4.3.0 exact-SHA validation and publication
+
+- Completed the 4.3.0 branding/accessibility release and resolved the final
+  Windows, packaging and platform validation defects recorded in REG-0514:
+  Windows restricted worker tokens retain only enabled
+  `SeChangeNotifyPrivilege` for named-pipe `CreateFile`, reject other
+  privileges/admin groups, validate the restricting SID set, pin stdio to
+  NUL with read-only and validated inherited non-console fallbacks, and
+  apply/read back the low-integrity pipe label; acceptance reads the
+  bounded first frame before `ImpersonateNamedPipeClient`, opens the
+  identification-level token with `OpenThreadToken(..., TRUE, ...)`, and
+  retains timeout rejection details. The packaged documentation install
+  includes `*.txt` terminal marks; slow OpenBSD VM hosts get a 300-second
+  `perl-maintenance-checkers` CTest budget without dropping assertions.
+- Fixed and validated exact commit
+  `089cd1795af0a3ed90bff25fcda3a1b0bda32d08` in all 18 required manual
+  workflows. Optional Fedora VM/Atomic, Arch clean-chroot, Ubuntu
+  upgrade-lifecycle and Debian piuparts jobs were skipped; Debian stable
+  upgrade lifecycle passed. Release preparation passed upgrade, recovery,
+  30-minute soak and independent source-archive reproduction
+  (`bd49a6ab6289d3bd563976fc7b5216290132bba692a315dfc6c4d5ec6837d38a`).
+- Created and pushed signed annotated tag `v4.3.0` (object
+  `f10597a4aa577bb576b607ceaa308306e1ce0616`), published stable/latest
+  release <https://github.com/daviduhden/openi2pd/releases/tag/v4.3.0> with
+  104 assets, and verified all 102 manifest-listed files after public
+  download with `SHA256SUMS` and `SHA512SUMS`. Android production signing
+  passed protected review with certificate
+  `7d601c2bdf73a438589234156e85aad24d431e27d030488419f6289e2c30332e`
+  and APK SHA-256
+  `db1346de09cf284ca2a03a42f4c4d176c9fb88463ce800f3fc2c0b053d303093`.
+- Post-publication metadata workflow run `53097192859` updated
+  Arch/Artix recipes, the Homebrew formula and the RPM source manifest to
+  the verified 4.3.0 source archive. Manual visual/PE/installer/device and
+  optional Windows-client checks remain pending as recorded in the release
+  checklist; no further tag movement is allowed.
+
 ## December 31, 2026 committed-series reconciliation and current dirty snapshot
 
 Static internal reconciliation only; no compiler, configure, test,

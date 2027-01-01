@@ -18,8 +18,8 @@ Development sources also support the same
 [optional build profiles](DEBIAN.md#optional-build-profiles) for Mail and
 IRC. Verify the selected build dependencies in your Devuan suite.
 
-The project does not publish a Devuan apt repository. For the 4.3.0
-candidate or the published 4.2.0 baseline, check the
+The project does not publish a Devuan apt repository. For the published
+4.3.0 release or the earlier 4.2.0 baseline, check the
 [compatibility matrix](COMPATIBILITY.md) before installing local
 packages. Container checks on earlier metadata did not exercise a booted
 SysVinit, OpenRC or runit service or AppArmor enforcement.

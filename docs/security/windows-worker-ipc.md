@@ -10,11 +10,11 @@ Documents project documentation.
 
 # Windows worker IPC and process policy
 
-**Status: static implementation with published baseline evidence.** The
-primitives and tests in this tree are statically reviewed; the published 4.0.0
-final-candidate Windows lanes are recorded in
-[4.0.0 readiness](../release/4.0.0-readiness.md). Changes after that tag have
-not been compiled or executed on a Windows host. No service-account,
+**Status: statically reviewed with manual Windows CI evidence for 4.3.0.**
+The 4.3.0 Windows MSVC, MSYS2 Clang64, compiled-manual and install lanes
+passed on commit `089cd1795af0a3ed90bff25fcda3a1b0bda32d08` in
+[run 53074728533](https://github.com/daviduhden/openi2pd/actions/runs/53074728533),
+including the authenticated restricted-token live worker. No service-account,
 cross-user, AppContainer/LPAC, Job Object or kernel-ACL enforcement claim is
 made by this document.
 
@@ -371,8 +371,11 @@ worker. Those require a dedicated Windows host and the manual workflow.
 
 ## Known limitations
 
-- No Windows compilation or CTest run is recorded for the current post-4.0.0
-  changes; the published 4.0.0 candidate is recorded in the readiness register.
+- The 4.3.0 MSVC and MSYS2 CTest lanes passed on the final commit, including
+  the restricted-token live worker, manual/install checks and desktop
+  shutdown contract tests. Required service-account, cross-user,
+  AppContainer/LPAC, optional-client and installer behavior still requires a
+  dedicated Windows host and manual validation.
 - Artifact, payload and network worker backends remain pending.
 - AppContainer profiles are durable and operator-owned; the code never deletes
   one automatically.

@@ -21,13 +21,15 @@ intentional release change:
 - the supported-version table in `.github/SECURITY.md` and the root
   `SECURITY.md`.
 
-The current candidate is 4.3.0 and its publication is pending. The latest
-published stable release is 4.2.0, recorded in
-[the 4.2.0 release notes](../releases/4.2.0.md). A version string in
-`version.h`, a changelog entry or a candidate readiness page is not a
+The current published stable release is 4.3.0, signed annotated tag `v4.3.0`
+(object `f10597a4aa577bb576b607ceaa308306e1ce0616`) on commit
+`089cd1795af0a3ed90bff25fcda3a1b0bda32d08`, recorded in
+[the 4.3.0 release notes](../releases/4.3.0.md). The previous release was
+4.2.0, recorded in [the 4.2.0 release notes](../releases/4.2.0.md). A version
+string in `version.h`, a changelog entry or a readiness page is not a
 published release. Name a version as stable, supported or fixed only when the
 matching immutable tag and verified assets exist, or when the fix is on
-`main` as described by the security policy. Keep the candidate changelog
+`main` as described by the security policy. Keep future candidate changelog
 headings and release notes explicitly pending publication until a tag and
 verified assets exist; static validators, prepared tests and source review do
 not establish runtime, visual or device validation.

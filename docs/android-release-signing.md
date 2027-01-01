@@ -8,29 +8,29 @@ install the app, follow [Check the download](user-guide/android/setup.md#check-t
 
 ## Identify the product
 
-The [4.2.0 release record](releases/4.2.0.md#public-download-verification)
-establishes the last published baseline. Compare the 4.3.0 candidate with
-that package before offering an update.
+The [4.3.0 release record](releases/4.3.0.md#public-download-verification)
+establishes the published baseline. Compare any future package with that
+release before offering an update.
 
-| Property | Published 4.2.0 value | 4.3.0 candidate |
-|---|---|---|
-| Application ID | `dev.uhden.i2pd` | `dev.uhden.i2pd` |
-| Production split | `arm64-v8a` | `arm64-v8a` |
-| Minimum Android API | 29 | 29 |
-| Version name and code | `4.2.0` and `4020003` | `4.3.0` and `4030003` |
-| Public download | `openi2pd-4.2.0-android-arm64-v8a.apk` | Pending publication |
-| Signing certificate SHA-256 | `7d601c2bdf73a438589234156e85aad24d431e27d030488419f6289e2c30332e` | Same production certificate |
+| Property | Published 4.3.0 value |
+|---|---|
+| Application ID | `dev.uhden.i2pd` |
+| Production split | `arm64-v8a` |
+| Minimum Android API | 29 |
+| Version name and code | `4.3.0` and `4030003` |
+| Public download | `openi2pd-4.3.0-android-arm64-v8a.apk` |
+| Signing certificate SHA-256 | `7d601c2bdf73a438589234156e85aad24d431e27d030488419f6289e2c30332e` |
 
-The previous arm64 version codes were `4010003` for 4.1.0 and `4000003`
-for 4.0.0. Keep the signer consistent and increase the version code.
-The 4.3.0 candidate uses base versionCode `4030000`; splits are
-`4030003` (arm64-v8a), `4030004` (x86_64) and `4030005` (universal).
-The signed 4.3.0 APK remains pending the authorized validation campaign,
-protected approval and publication. The candidate also adds static
-launcher shortcuts, Material 3 high-contrast/OLED resources and
-internal-first router storage migration; these do not change the package
-ID, version code or signing identity, and their emulator/device rendering,
-shortcut behavior and migration validation remain pending.
+The earlier arm64 version codes were `4020003` for 4.2.0, `4010003` for
+4.1.0 and `4000003` for 4.0.0. Keep the signer consistent and increase the
+version code for each release. Version 4.3.0 uses base versionCode
+`4030000`; splits are `4030003` (arm64-v8a), `4030004` (x86_64) and
+`4030005` (universal). Its signed production APK was produced after
+protected approval in run `53074670621` with the same certificate. The
+release adds static launcher shortcuts, Material 3 high-contrast/OLED
+resources and internal-first router storage migration without changing the
+package ID or signing identity; device-only rendering, shortcut behavior
+and migration validation remain pending.
 The package ID determines which installation receives the update. The
 Java, AIDL and JNI namespace is `dev.uhden.i2pd.router`.
 

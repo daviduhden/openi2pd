@@ -80,9 +80,8 @@ not introduced; changing persisted paths requires a separate migration.
 
 ## rpm-ostree: install, override, rebase and rollback
 
-Use `rpm-ostree` from a non-root account with `sudo`. Layer the locally built
-4.3.0 candidate RPMs (no 4.3.0 RPM is published yet) and reboot into the new
-deployment:
+Use `rpm-ostree` from a non-root account with `sudo`. Layer the published or
+locally built 4.3.0 RPMs and reboot into the new deployment:
 
 ```sh
 sudo rpm-ostree install ./i2pd-4.3.0-1.fc44.x86_64.rpm \
@@ -287,9 +286,11 @@ unvalidated until dedicated multi-deployment VM tests pass.
   confuse the package name with the policy module name `openi2pd` or the
   product name openi2pd. Do not author `/usr/etc` defaults or write `/usr`
   at runtime; no `/var` package payload or SELinux ghost entry is intended.
-- The historical [4.2.0 Fedora jobs](https://github.com/daviduhden/openi2pd/actions/runs/52054829416)
-  on `083c2f235` built RPMs and compiled the policy. Both VM jobs were skipped.
-  No fresh 4.3.0 Fedora/Atomic run exists. Before
-  deploying, verify enforcement, service startup and state preservation
-  on the target image. A single boot cannot establish rollback behavior
-  or persistence with `etc.transient`.
+- The [4.3.0 Fedora run](https://github.com/daviduhden/openi2pd/actions/runs/53075895259)
+  on `089cd1795` built RPMs and compiled the policy; the Fedora VM/Atomic jobs
+  were skipped. The historical
+  [4.2.0 Fedora jobs](https://github.com/daviduhden/openi2pd/actions/runs/52054829416)
+  on `083c2f235` also skipped both VM jobs. Before deploying, verify
+  enforcement, service startup and state preservation on the target image.
+  A single boot cannot establish rollback behavior or persistence with
+  `etc.transient`.

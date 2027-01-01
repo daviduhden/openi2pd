@@ -16,12 +16,10 @@ maintained recipes live under [`contrib/arch/`](https://github.com/daviduhden/op
 [`contrib/artix/`](https://github.com/daviduhden/openi2pd/tree/main/contrib/artix); distribution-specific instructions
 are in [Arch Linux packages](ARCH.md) and [Artix Linux packages](ARTIX.md).
 
-The stable recipes remain on the published
-[4.2.0 release](../releases/4.2.0.md) during 4.3.0 preparation because
-the 4.3.0 archive does not exist yet; update them only after the
-published archive and reviewed metadata update exist. The 4.2.0 tagged
-tree still references the previous archive because the final source
-digest became available only after the archive was built.
+The stable recipes target the published
+[4.3.0 release](../releases/4.3.0.md) and use the verified 4.3.0 source
+archive digest recorded by the post-publication metadata update. The 4.2.0
+tagged tree still references the 4.2.0 archive.
 The TUI depends on `hicolor-icon-theme`. The installed icons derive from the
 canonical symbol in `assets/branding/` and follow the
 [brand guidelines](../design/BRAND-GUIDELINES.md) and
@@ -92,8 +90,8 @@ perl tools/scripts/update-packaging-metadata.pl --write \
 
 The script validates every target before atomic replacement and updates
 the paired `.SRCINFO` values consistently, including version-derived
-`depends`/`provides` entries such as `openi2pd=4.2.0-1` and
-`openi2pd-git=4.2.0`. Its default RPM changelog date
+`depends`/`provides` entries such as `openi2pd=4.3.0-1` and
+`openi2pd-git=4.3.0`. Its default RPM changelog date
 prefers `SOURCE_DATE_EPOCH` in UTC when set, then the top `debian/changelog`
 UTC date, and finally a fixed epoch fallback; an invalid `SOURCE_DATE_EPOCH`
 is rejected. The read-only inventory checker
@@ -136,9 +134,9 @@ split components follow the project payload:
 - router daemon, configuration, certificates, service definitions,
   sysusers/tmpfiles snippets, man page and licenses;
 - `i2pd-tui` consumer binary, man page, desktop entry, AppStream metainfo
-  (present in candidate 4.3 sources with English, Spanish, Russian and
-  Simplified Chinese summary/description; pinned 4.2.0 recipes keep the
-  4.2.0 payload without it) and icons, with no service or `/etc` files;
+  (present in 4.3.0 packages with English, Spanish, Russian and
+  Simplified Chinese summary/description; the earlier pinned 4.2.0 recipes
+  keep the 4.2.0 payload without it) and icons, with no service or `/etc` files;
 - auxiliary native tools and `i2pdctl` with their man pages, independent
   of the daemon;
 - filtered documentation/branding, independent of the daemon.

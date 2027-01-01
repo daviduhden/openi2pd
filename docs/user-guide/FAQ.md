@@ -7,14 +7,13 @@ and license details.
 
 ## Which version is current?
 
-The latest published stable release is **4.2.0**. The source tree identifies
-itself as **4.3.0**, a release candidate pending final validation and
-publication; no `v4.3.0` tag or release artifacts exist yet. The candidate
-also includes a branding/accessibility refresh, Android storage migration
-and platform hardening whose manual visual, runtime and device checks remain
-pending. Run `i2pd --version` to check an installed binary. Fixes are
-delivered through new immutable `vX.Y.Z` tags on `main`; older release lines
-are not maintained.
+The latest published stable release is **4.3.0**. Read the
+[4.3.0 release notes](../releases/4.3.0.md) for the branding/accessibility
+refresh, Android storage migration, platform hardening and optional native
+mail/IRC clients; manual visual, PE-resource/installer and device-only
+Android checks remain pending. Run `i2pd --version` to check an installed
+binary. Fixes are delivered through new immutable `vX.Y.Z` tags on `main`;
+older release lines are not maintained.
 See [SECURITY.md](https://github.com/daviduhden/openi2pd/blob/main/SECURITY.md).
 
 ## Does starting the router route every application through I2P?
@@ -83,20 +82,19 @@ loopback-only and disabled by default.
 
 ## Can I use the non-interactive `i2pd-tui --query` or `--apply` commands?
 
-Only if `i2pd-tui --help` lists them. These modes belong to the 4.3.0
-development tree and are not part of the published 4.2.0 release. On older
-builds use the interactive terminal, or configure a private I2PControl
-endpoint and `i2pdctl` if installed. See
+Only if `i2pd-tui --help` lists them. These modes are part of the published
+4.3.0 release. On older builds use the interactive terminal, or configure a
+private I2PControl endpoint and `i2pdctl` if installed. See
 [single commands and JSON](command-line.md) and
 [service status from the command line](services.md#read-router-status-from-the-command-line).
 
 ## Are mail and IRC included?
 
-The published 4.2.0 packages do not include the optional native Unix mail
+The default packages do not include the optional native Unix mail
 (`i2pd-mail`) and IRC (`i2pd-irc`) clients. They are opt-in build components
-in the 4.3.0 development tree (`I2PD_BUILD_MAIL=ON`, `I2PD_BUILD_IRC=ON`,
-with optional OpenPGP or OTR providers) and may be absent from a package or
-Android build. Windows native mail/IRC paths are source-reviewed only, not
+in the 4.3.0 release (`I2PD_BUILD_MAIL=ON`, `I2PD_BUILD_IRC=ON`,
+with optional OpenPGP or OTR providers), and older 4.2.0 packages did not
+provide these profiles; they may be absent from a package or Android build. Windows native mail/IRC paths are source-reviewed only, not
 staged by the release helper and require Windows validation. See
 [mail](mail/README.md) and [IRC](irc/README.md).
 

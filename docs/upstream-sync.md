@@ -10,7 +10,7 @@ openi2pd adapts selected changes from the `openssl` branch of
 The source review through December 30, 2026 ends at
 `2b9d7aec32d0db5d69321db43e1a155d03f56479`. This revision identifies
 the upstream comparison. For shipped behavior, check the
-[release record](releases/4.2.0.md). For exchanges with Java, see the
+[release record](releases/4.3.0.md). For exchanges with Java, see the
 [reference version](compatibility/java-i2p.md) and
 [interoperability matrix](compatibility/interoperability.md).
 
@@ -18,7 +18,7 @@ the upstream comparison. For shipped behavior, check the
 
 The [October 18–21 review](https://github.com/PurpleI2P/i2pd/compare/872581fae6e195fa3f6530bd4f61bcd9948747cf...9725b8b227293a796c069ac270fa6b5b47cf9a13)
 and [later changes](https://github.com/PurpleI2P/i2pd/compare/9725b8b227293a796c069ac270fa6b5b47cf9a13...2b9d7aec32d0db5d69321db43e1a155d03f56479)
-affect these development-tree behaviors.
+affect these 4.3.0 release behaviors.
 
 | Area | Effect |
 |---|---|

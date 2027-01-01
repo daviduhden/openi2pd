@@ -7,9 +7,9 @@ openi2pd: Android presentation and process ownership.
 
 # Android architecture and Material 3 Views
 
-This reference describes the development source. The
-[Android user guide](user-guide/android.md) covers the signed 4.2.0
-app and maps its menus to the new navigation.
+This reference describes the published 4.3.0 Android application. The
+[Android user guide](user-guide/android.md) covers the signed 4.3.0 app and
+maps the earlier 4.2.0 labels to the current navigation.
 
 The original Android import came from PurpleI2P/i2pd-android 2.61.0,
 commit `f8633c6edc0246db310f98df3a178d19dff40810`. The app now builds
@@ -352,11 +352,13 @@ and a current API, rotation, recreation and per-app locale changes.
 
 ## Verification by platform
 
-The [4.2.0 Android build](https://github.com/daviduhden/openi2pd/actions/runs/52054829465)
-and [production signer](https://github.com/daviduhden/openi2pd/actions/runs/52060925355)
-belong to the [published release](releases/4.2.0.md#release-evidence).
-Use the [validation matrix](maintainers/continuous-integration.md) to separate build,
-emulator, signing and device evidence for subsequent revisions.
+The [4.3.0 Android build and production signer](https://github.com/daviduhden/openi2pd/actions/runs/53074670621)
+validated JVM, Lint, API 29 emulator UI/accessibility and protected production
+signing on `089cd1795`; see the
+[4.3.0 release evidence](releases/4.3.0.md#release-evidence). Use the
+[validation matrix](maintainers/continuous-integration.md) to separate build,
+emulator, signing and physical-device evidence; device-only migration,
+shortcut and theme checks remain pending.
 
 Review `UiContractTest`, `TrafficPresentationTest`, `LiveTrafficHistoryTest`,
 `RouterStatusParserTest`, `UiDialogEpochTest`, `UiDialogLifecycleTest`,

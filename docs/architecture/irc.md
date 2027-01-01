@@ -5,7 +5,7 @@ and license details.
 
 # Native IRC client
 
-The development tree builds a standalone terminal client with
+The 4.3.0 release builds a standalone terminal client with
 `I2PD_BUILD_IRC=ON`: wide-character ncursesw on Unix and the shared Win32
 console/VT backend on Windows. `I2PD_WITH_OTR=ON` requests the separate
 [OTRv3 adapter](otr.md). Missing provider packages leave protected messaging

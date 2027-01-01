@@ -131,7 +131,7 @@ and license details.
   Separate threads alone share process privileges. openi2pd's isolated
   workers are opt-in and platform-dependent; the router core still retains
   network access, persistent writes and long-term keys.
-- **Command line modes**: in the 4.3.0 development tree, `i2pd-tui --query`,
+- **Command line modes**: in the 4.3.0 release, `i2pd-tui --query`,
   `--apply`, `--json` and `--watch-progress` use the same local channel for
   single requests or progress monitoring. Check `i2pd-tui --help` for the
   installed binary.

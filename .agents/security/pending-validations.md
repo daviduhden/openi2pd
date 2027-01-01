@@ -9,7 +9,12 @@ openi2pd: agent security pending validations.
 
 All local changes remain `AWAITING_SUPERVISOR_APPROVAL` until an exact
 published descendant is selected and authorized manual CI runs are
-recorded. Do not claim runtime validation from this file.
+recorded. Do not claim runtime validation from this file. The 4.3.0
+automated manual matrix passed on
+`089cd1795af0a3ed90bff25fcda3a1b0bda32d08` (including Windows restricted
+live worker, sanitizers, packaging reproducibility and Android production
+signing); residual manual host/device/visual and optional-client checks
+listed below remain pending and are not implied by that CI evidence.
 
 - Platform worker policies: OpenBSD pledge/unveil/imsg (`test-privsep-openbsd-policy`,
   `test-privsep-openbsd-imsg`), Linux seccomp/Landlock/capabilities/admission/cgroups

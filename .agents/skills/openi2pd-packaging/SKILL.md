@@ -173,8 +173,9 @@ Ask for exact paths and package names. Do not let them run `dpkg-buildpackage`,
   standard `dh_installsystemd` snippets while preserving non-systemd SysV
   support. `debian/` serves Debian, Devuan and Ubuntu revision `4.3.0-1`.
   Arch/Artix stable recipes, the Linux Homebrew formula and
-  `contrib/rpm/source.sha256` remain pinned to verified 4.2.0 until the
-  published 4.3.0 archive digest and reviewed metadata update exist.
+  `contrib/rpm/source.sha256` were updated to the verified published 4.3.0
+  archive digest by metadata run `53097192859`; review the post-release
+  commit and validate recipes/formula before tap synchronization.
   Devuan uses SysVinit/`/etc/default/i2pd`, lacks the `systemd` package and
   uses the adapted DEP-8 `systemd | sysvinit-core` dependency; its runit
   paths are `update-service --add /etc/sv/i2pd`/`/etc/service`/`/etc/runit/runsvdir/default`,
@@ -816,7 +817,7 @@ of manager startup and of the existing start-limit settings.
   (`$I2PD_USER`), group (`$I2PD_GROUP`) and exact `0700`/`700` mode instead
   of accepting it; keep `debian/i2pd.init` (symlink) identical. SELinux
   guide installation examples must match the current candidate package
-  version (4.3.0 currently), not the obsolete 4.1.0 RPM.
+  version (4.3.0 currently), not obsolete earlier RPM examples.
 - `check_irc_example` in `tests/check-packaging.cmake` must parse the
   commented example format (optional leading whitespace and one optional `#`
   per line before `[section]`/keys), reject duplicate keys/sections and

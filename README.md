@@ -49,24 +49,24 @@ Read the short guides in [Español](docs/es/README.md),
   services, torrents and Storage Access Framework (SAF) storage.
 - Desktop and Android interfaces in English, Spanish, Russian and Simplified
   Chinese.
-- The 4.3.0 development tree adds optional native Unix mail (`i2pd-mail`) and
-  IRC (`i2pd-irc`) clients, expanded terminal workspace features, Android
+- The 4.3.0 release adds optional native Unix mail (`i2pd-mail`) and IRC
+  (`i2pd-irc`) clients, expanded terminal workspace features, Android
   mail/IRC screens and static launcher shortcuts, and a refreshed branding
   and accessibility system (high-contrast/OLED tokens, contrast variants,
-  semantic icons and localized metadata). The native clients are opt-in
-  build components and are not part of the published 4.2.0 packages.
-  Optional Windows mail/IRC source paths are source-reviewed only and are
-  not included by the Windows release helper. Visual and device validation
-  for the candidate branding and UI changes remains pending.
+  semantic icons and localized metadata). Optional clients are opt-in build
+  profiles; check package contents for the components you need. Optional
+  Windows mail/IRC source paths are source-reviewed only and are not
+  included by the Windows release helper. Visual and device rendering
+  checks remain pending manual validation.
 
 ## Supported Platforms
 
 | Platform | Status and installation path |
 |---|---|
 | Linux | Published Debian/Devuan/Ubuntu, Fedora RPM and Arch/Artix packages or source builds; the Linux Homebrew tap builds from source. Fedora Atomic/bootc images are supported through the RPM layout. Local Gentoo, Nix/NixOS and GNU Guix recipes are experimental templates. |
-| OpenBSD amd64 | Published 4.2.0 archive for OpenBSD 8.0, source builds and local rc.d/sandbox files. The port template is a local template and is not published or validated. |
-| Windows x86-64 | Published 4.2.0 ZIP for Windows 10 or newer. The router and TUI use a local named pipe. Optional Windows mail/IRC clients are source-only and not release artifacts. |
-| Android arm64-v8a | Published 4.2.0 signed APK for Android 10 or later. Application ID: `dev.uhden.i2pd`. |
+| OpenBSD amd64 | Published 4.3.0 archive for OpenBSD 8.0, source builds and local rc.d/sandbox files. The port template is a local template and is not published or validated. |
+| Windows x86-64 | Published 4.3.0 ZIP for Windows 10 or newer. The router and TUI use a local named pipe. Optional Windows mail/IRC clients are source-only and not release artifacts. |
+| Android arm64-v8a | Published 4.3.0 signed APK for Android 10 or later. Application ID: `dev.uhden.i2pd`. |
 | Docker | Build a local image from [`contrib/docker/Dockerfile`](contrib/docker/Dockerfile). |
 
 macOS, FreeBSD, NetBSD and Solaris are **not supported release platforms**;
@@ -77,22 +77,19 @@ is an experimental source boundary and FreeDOS is blocked. See the
 
 ## Installation
 
-The latest published stable release is **4.2.0**. Download it from the
-[4.2.0 release page](https://github.com/daviduhden/openi2pd/releases/tag/v4.2.0),
+The latest published stable release is **4.3.0**. Download it from the
+[4.3.0 release page](https://github.com/daviduhden/openi2pd/releases/tag/v4.3.0),
 choose the asset matching your operating system and CPU, and verify it
 against `SHA256SUMS` and `SHA512SUMS` before installing. On Android, also
-verify the signing certificate of the APK.
+verify the signing certificate of the APK. Manual visual, PE-resource/
+installer and device-only Android migration/shortcut/theme checks remain
+pending and are not claimed by the published artifacts.
 
-The source tree currently identifies itself as **4.3.0**, which is a release
-candidate with publication pending. No `v4.3.0` tag, release assets or
-checksums exist yet, and 4.2.0 checksums must not be used for candidate
-builds. The candidate's branding/accessibility refresh and platform/storage
-changes also remain pending manual validation, visual/device checks and the
-full CI campaign. The [installation guide](docs/user-guide/install.md)
-distinguishes published packages, local source builds and experimental
-recipes. Review the [4.2.0 release notes](docs/releases/4.2.0.md) before
-upgrading and the [4.3.0 release notes](docs/releases/4.3.0.md) for the
-pending candidate.
+The [installation guide](docs/user-guide/install.md) distinguishes published
+packages, local source builds and experimental recipes. Review the
+[4.3.0 release notes](docs/releases/4.3.0.md) including the
+[upgrade steps from 4.2.0](docs/releases/4.3.0.md#upgrading-from-420)
+before upgrading; 4.2.0 checksums must not be used for 4.3.0 files.
 
 ## Quick Start
 
@@ -151,7 +148,7 @@ Windows named pipe. Run it as the same account as the router, or with
 peers, tunnels, netDb, destinations, services, logs, settings and torrent
 controls. Closing the client leaves the router running.
 
-The 4.3.0 candidate adds non-interactive `--query`, `--apply`, `--json` and
+The 4.3.0 release adds non-interactive `--query`, `--apply`, `--json` and
 `--watch-progress` modes. Use `i2pd-tui --help` to see which options your
 installed build supports. See the
 [terminal interface guide](docs/user-guide/terminal-interface.md),
@@ -160,17 +157,17 @@ installed build supports. See the
 
 ## Android
 
-The published 4.2.0 APK is signed for `arm64-v8a`, supports Android 10 or
-later, and uses application ID `dev.uhden.i2pd`. Updates must use the same
-package ID, production signing identity and a newer version code. The app
-runs a foreground router service, provides local client services and
-torrents, and uses SAF grants for user-selected storage.
+The published 4.3.0 APK is signed for `arm64-v8a`, supports Android 10 or
+later, and uses application ID `dev.uhden.i2pd` with version code `4030003`.
+Updates must use the same package ID, production signing identity and a
+newer version code. The app runs a foreground router service, provides local
+client services and torrents, and uses SAF grants for user-selected storage.
 
-The pending 4.3.0 candidate modernizes the interface to Material 3
-Expressive Views, adds static launcher shortcuts and high-contrast/OLED
-appearance options, defaults new router data to app-internal storage with
-one-time validated legacy migration, and can include optional mail and IRC
-screens; it is not yet published or device-validated. Check the
+The 4.3.0 interface uses Material 3 Expressive Views, adds static launcher
+shortcuts and high-contrast/OLED appearance options, defaults new router
+data to app-internal storage with one-time validated legacy migration, and
+can include optional mail and IRC screens. Device-only migration, shortcut,
+theme and accessibility rendering checks remain pending. Check the
 [Android guide](docs/user-guide/android.md) and
 [installation and update steps](docs/user-guide/android/setup.md) before
 installing or upgrading.

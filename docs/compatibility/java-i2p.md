@@ -16,7 +16,7 @@ peeled commit, not by a product version alone.
 | Annotated tag object | `1e85daffd1d5ab4add91a0fc7af30525dcca2808` |
 | Router wire/API version | `0.9.71` |
 | Network ID | `2` on the public network; isolated mixed tests use `42` |
-| Product source version | `4.3.0` (development tree) |
+| Latest published release | `4.3.0` |
 | Previous published release | `4.2.0` |
 
 The authoritative revision pins and comparison rules are in
@@ -54,14 +54,16 @@ The detailed per-interface checks are in
   provenance. The static validator checks their hashes and Java source
   citations against that reference corpus; it does not re-derive them for
   2.14.1.
-- The `i2p-2.14.1` pin is a source comparison target. The current source tree
-  has prepared tests and static reviews, but no recorded differential parser
-  run, Java router exchange or mixed tunnel/proxy run on this revision.
-- Historical `4.2.0` mixed evidence covers I2CP round trips and tunnel/proxy
-  probes on the published revision. It does not validate later source changes
-  or the tightened proxy refusal probe, reserved `proxy.i2p` local replies,
-  b32 status mapping, supercookie stripping or the post-2.14.1 RouterInfo
-  address-selection adaptation.
+- The `i2p-2.14.1` pin is a source comparison target. The 4.3.0 release on
+  `089cd1795` recorded I2CP round trips, Java/native router exchanges and the
+  tightened HTTP/SOCKS/tunnel-proxy matrix with OpenSSL 3 and 4 in run
+  `53074756065`; no differential parser run against re-derived 2.14.1
+  fixtures is recorded.
+- Historical `4.2.0` mixed evidence covers only that earlier published
+  revision. The 4.3.0 run supersedes its tightened proxy refusal gap but does
+  not by itself establish every transport role, reserved `proxy.i2p` reply
+  path, b32 status mapping, supercookie-stripping case or long-term renewal;
+  see the [4.3.0 release evidence](../releases/4.3.0.md#release-evidence).
 - Java 2.14.1 tunnel configuration field and `option.*` aliases are normalized
   statically before tunnel validation (`interface`, `listenPort`, `targetHost`,
   `targetPort`, `targetDestination`, `spoofedHost`, `privKeyFile`,

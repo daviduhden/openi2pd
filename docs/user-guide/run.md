@@ -62,7 +62,7 @@ Closing the TUI leaves the daemon running. See the
 [terminal guide](terminal-interface.md) and
 [command reference](tui/commands.md).
 
-The 4.3.0 development tree adds non-interactive `--query`, `--apply`, `--json`
+The 4.3.0 release adds non-interactive `--query`, `--apply`, `--json`
 and `--watch-progress` modes. Use them only when `i2pd-tui --help` lists them;
 see [single commands and JSON](command-line.md).
 

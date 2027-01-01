@@ -313,7 +313,8 @@ The exact resource paths and pending device checks are in
 ## Optional application family
 
 Native mail (`i2pd-mail`) and IRC (`i2pd-irc`) clients are optional
-development-tree applications, not published 4.2.0 packages. Visible prose
+applications available through 4.3.0 opt-in build profiles, not part of the
+default packages or older 4.2.0 packages. Visible prose
 may use "openi2pd Mail" and "openi2pd IRC", while executables and protocol
 offer strings keep their technical names.
 

@@ -5,11 +5,14 @@ and license details.
 
 # openi2pd 4.3.0
 
-**Publication pending.** These notes describe the changes since
+**Published 2027-01-01.** These notes describe the changes since
 [4.2.0](https://github.com/daviduhden/openi2pd/releases/tag/v4.2.0).
-The [release checklist](docs/releases/RELEASE-CHECKLIST.md) tracks acceptance. Final
-tag, commit, artifact checksums and run links are added after the manual
-validation campaign completes.
+The signed annotated tag `v4.3.0` (object
+`f10597a4aa577bb576b607ceaa308306e1ce0616`) points to commit
+`089cd1795af0a3ed90bff25fcda3a1b0bda32d08`. The
+[release checklist](docs/releases/RELEASE-CHECKLIST.md) tracks acceptance;
+run links, artifact checksums and remaining manual validation limits are
+recorded below.
 
 ## Highlights
 
@@ -88,7 +91,8 @@ because changing a destination identity changes its address.
   failed b32 lookups map to 502/504/400, a missing outproxy returns 503,
   and `Set-Cookie` supercookies scoped to `i2p`, `b32.i2p`, `i2p.alt` or
   `b32.i2p.alt` are stripped. The fixed non-mutating helper replies are a
-  documented divergence; the tightened mixed proxy probe remains pending.
+  documented divergence; the tightened mixed proxy probe passed in the 4.3.0
+Linux run `53074756065` with OpenSSL 3 and 4.
 - Targeted ROUTER/TUNNEL clove dispatch uses Java's stricter allowlist and
   origin-aware forwarding with bounded expiry extension; nested garlic
   remains rejected in every path. DatabaseLookup accepts 0-512 excluded
@@ -101,7 +105,8 @@ because changing a destination identity changes its address.
   IPv4-mapped/embedded-IPv4 IPv6 literals for transport selection;
   Yggdrasil SSU2 entries remain diagnostic-only and never selectable.
   These adapt Java post-2.14.1 `ad5c5e91` statically while the stable
-  comparison target remains Java 2.14.1; mixed validation is pending.
+  comparison target remains Java 2.14.1, where the 4.3.0 mixed exchange
+  passed; mixed validation against `ad5c5e91` remains pending.
 - Ordinary property-bearing address-book entries, including `date`/
   `expires` metadata, now require the canonical Java signature before
   merge or conflict counting. Verified properties use UTF-16 code-unit
@@ -314,7 +319,7 @@ because changing a destination identity changes its address.
 4. On Android, install only a build signed by the existing production
    certificate for `dev.uhden.i2pd`. Keep application data and provider
    grants. The signed arm64-v8a split uses version code 4030003. The
-   candidate defaults new router data to app-internal storage and
+   release defaults new router data to app-internal storage and
    performs a one-time validated migration from a legacy external app
    directory; back up router keys before clearing app storage, keep the
    existing installation until About reports a verified status, and treat
@@ -326,23 +331,24 @@ because changing a destination identity changes its address.
 
 ## Packaging and known limits
 
-The tree carries Debian-family, Fedora/RPM, Arch/Artix, OpenBSD,
+The release carries Debian-family, Fedora/RPM, Arch/Artix, OpenBSD,
 Linux/Windows/Android release recipes, and local Gentoo, Guix and Nix
 templates. Optional clients are explicit build profiles and are not
 implied to be present in every package. Static package metadata adds only
 `ca-certificates`/`logrotate` recommendations (`contrib/static/debian/control`
 recommends both; `contrib/static/i2pd.spec` requires `logrotate` and
 recommends `ca-certificates`) and no optional mail/IRC/OpenPGP/OTR
-provider dependencies; static package-build validation remains pending.
-The candidate installs localized AppStream metadata (`openi2pd.metainfo.xml`
+provider dependencies. Static-musl and Debian package builds, service
+contracts and install-layout checks passed in the 4.3.0 packaging run
+`53075788053`; clean-host installation remains pending.
+The release installs localized AppStream metadata (`openi2pd.metainfo.xml`
 in English, Spanish, Russian and Simplified Chinese) with the TUI component
 and aligns Debian/Ubuntu, Fedora/RPM, Pacman and OpenBSD recipe consumers;
-AppStream and desktop rendering remains pending validation. Arch/Artix
+AppStream and desktop rendering remains pending validation. The
+post-publication metadata workflow (`53097192859`) updated Arch/Artix
 stable recipes, the Linux Homebrew formula and the RPM `source.sha256`
-manifest remain pinned to the verified 4.2.0 source archive until the
-published 4.3.0 archive is verified and the post-publication metadata
-update is reviewed; Debian, Fedora/RPM, OpenBSD and local Gentoo/Guix/Nix
-templates target 4.3.0. The NixOS module also carries the canonical exit-75
+manifest to the verified 4.3.0 source archive; Debian, Fedora/RPM, OpenBSD
+and local Gentoo/Guix/Nix templates target 4.3.0. The NixOS module also carries the canonical exit-75
 restart contract and service hardening, pending host evaluation.
 FreeBSD/NetBSD/macOS remain experimental source builds without stable
 binary release claims. Windows Network/Crypto/Admin worker backends
@@ -364,48 +370,56 @@ Atomic behavior.
 
 ## Validation
 
-Publication requires fresh manual GitHub Actions evidence for the exact
-candidate commit: Linux GCC/Clang floor toolchains and Java mixed
-interoperability, Linux OpenSSL 3.x and 4.x, OpenBSD, Windows, Android
-(with protected production signing), sanitizers and fuzz smoke, Perl
-quality, packaging/install/reproducibility checks, release preparation
-and security review. Results from 4.2.0 do not validate this tree.
-As of 2026-12-31, no fresh manual GitHub Actions result is recorded for
-the final 4.3.0 candidate, and no `v4.3.0` tag or release exists. Static
-source review, prepared tests and static validators do not establish
-runtime, interoperability, package, visual or device evidence; branding
-asset rendering, Android launcher/theme/shortcut behavior, Windows
-PE/installer resources and Android storage migration remain pending
-manual/device validation. Final run IDs, artifact digests and skips are
-recorded below only after they exist.
+Every required manual workflow succeeded on commit
+`089cd1795af0a3ed90bff25fcda3a1b0bda32d08`; see the
+[4.3.0 release evidence](docs/releases/4.3.0.md#release-evidence) for the
+18 run links and residual limits. Optional Fedora VM/Atomic, Arch
+clean-chroot, Ubuntu upgrade-lifecycle and Debian piuparts jobs were
+skipped; Debian stable upgrade lifecycle passed. Source archive SHA-256
+`bd49a6ab6289d3bd563976fc7b5216290132bba692a315dfc6c4d5ec6837d38a`
+was independently reproduced. The Android APK certificate SHA-256 is
+`7d601c2bdf73a438589234156e85aad24d431e27d030488419f6289e2c30332e`.
+Manual visual/PE-resource/installer/device-only Android and optional
+Windows-client checks remain pending and are not claimed.
 
 ## Downloads and verification
 
-After publication, download `SHA256SUMS` and `SHA512SUMS` from the same
-release as each file, compare the downloaded file before extraction
-(`sha256sum -c SHA256SUMS`; `sha512sum -c SHA512SUMS`, or PowerShell
-`Get-FileHash`), and compare each matching `.BUILDINFO` revision with the
-tagged commit. Verify the signed tag (`git tag -v v4.3.0`), source archive
-and Android signing certificate separately. Verify the Android APK with
+Download `SHA256SUMS` and `SHA512SUMS` from the same release as each file,
+compare the downloaded file before extraction (`sha256sum -c SHA256SUMS`;
+`sha512sum -c SHA512SUMS`, or PowerShell `Get-FileHash`), and compare each
+matching `.BUILDINFO` revision with the tagged commit. Verify the signed tag
+(`git tag -v v4.3.0`), source archive and Android signing certificate
+separately. Verify the Android APK with
 `apksigner verify --verbose --print-certs` and compare the certificate
-SHA-256 with `7d601c2bdf73a438589234156e85aad24d431e27d030488419f6289e2c30332e`.
+SHA-256 with
+`7d601c2bdf73a438589234156e85aad24d431e27d030488419f6289e2c30332e`.
 Do not use 4.2.0 checksums for 4.3.0 artifacts.
 
 ## Release evidence
 
-Publication pending. No final asset names, sizes, checksums or run IDs are
-claimed yet.
+The [stable release](https://github.com/daviduhden/openi2pd/releases/tag/v4.3.0)
+uses signed tag `v4.3.0` (object `f10597a4aa577bb576b607ceaa308306e1ce0616`) on
+main commit `089cd1795af0a3ed90bff25fcda3a1b0bda32d08`. The source archive
+SHA-256 is `bd49a6ab6289d3bd563976fc7b5216290132bba692a315dfc6c4d5ec6837d38a`;
+the independently generated archive matched. The arm64 APK SHA-256 is
+`db1346de09cf284ca2a03a42f4c4d176c9fb88463ce800f3fc2c0b053d303093`;
+it passed production signing after protected approval with v2/v3 signatures.
 
 ### Public download verification
 
-Pending publication. Record the downloaded asset count, `SHA256SUMS` and
-`SHA512SUMS` coverage, and APK signer verification after the release is
-published.
+All 104 assets were downloaded after publication. Both `SHA256SUMS`
+(digest `97445176f600b758edd1cd0e4680373ebf11afbd8ad859f4b6816a94d255068c`)
+and `SHA512SUMS`
+(digest `aa85a2d784e00cef22d2e83c119e85cf3191a0ab819e510b092b750000075fe7`)
+matched all 102 listed files.
 
 ### Distribution after publication
 
-Pending publication. Record the metadata update, recipe/formula checks
-and Homebrew tap synchronization only after those runs exist.
+The [metadata update](https://github.com/daviduhden/openi2pd/actions/runs/53097192859)
+used the verified source archive digest and updated the Arch/Artix
+recipes, Homebrew formula and RPM `source.sha256` manifest. Review and
+validation of the post-publication metadata commit, formula/recipe checks
+and Homebrew tap synchronization are recorded after they run.
 
 ## Full changelog
 

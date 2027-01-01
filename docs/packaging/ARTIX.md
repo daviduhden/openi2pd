@@ -27,10 +27,9 @@ same release archive. The base package ships
 repository); their pacman hooks create the `i2pd` account and private
 directories without systemd.
 
-The stable recipe selects 4.2.0 and remains pinned to that verified
-archive during 4.3.0 preparation until the published 4.3.0 archive and
-reviewed metadata update exist. The Git variant builds a reviewed
-revision from `main`. Install one init package alongside the router.
+The stable recipe selects 4.3.0 and points to the verified published
+source archive after the post-publication metadata update. Use the Git
+variant to package a reviewed commit from `main`. Install one init package alongside the router.
 The project does not operate a binary repository. See the
 [Pacman guide](PACMAN.md) for the common package checks.
 
@@ -151,14 +150,14 @@ a clean Artix chroot/VM for the matching init (`artix-chroot` or the
 Install local archives with `sudo pacman -U`, inspect with `pacman -Ql`/
 `pacman -Qkk`, then start the service through the selected init only. Do
 not enable or start a different init's service. For
-[4.2.0 downloads](https://github.com/daviduhden/openi2pd/releases/tag/v4.2.0),
+[4.3.0 downloads](https://github.com/daviduhden/openi2pd/releases/tag/v4.3.0),
 keep the same prefix on every package in the transaction. Choose
 `artix-openrc-`, `artix-runit-`, `artix-s6-` or `artix-dinit-` to match
 your host. The following example uses locally built OpenRC packages.
 
 ```sh
-sudo pacman -U ./openi2pd-4.2.0-1-x86_64.pkg.tar.zst \
-  ./openi2pd-openrc-4.2.0-1-any.pkg.tar.zst
+sudo pacman -U ./openi2pd-4.3.0-1-x86_64.pkg.tar.zst \
+  ./openi2pd-openrc-4.3.0-1-any.pkg.tar.zst
 sudo rc-update add i2pd default
 sudo rc-service i2pd start
 sudo rc-service i2pd status

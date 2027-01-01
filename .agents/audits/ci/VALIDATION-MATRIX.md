@@ -7,6 +7,17 @@ openi2pd: manual validation matrix.
 
 # Manual validation matrix
 
+## Published 4.3.0 matrix (2027-01-01)
+
+All 18 required manual workflows passed on final commit
+`089cd1795af0a3ed90bff25fcda3a1b0bda32d08`, and `v4.3.0` was published as
+stable/latest with 104 verified assets. See
+[release evidence](../../../docs/releases/4.3.0.md#release-evidence) and
+[VALIDATION-4536](../../tracking/PENDING-VALIDATIONS.md#published-430-exact-sha-evidence-2027-01-01).
+The paragraphs and historical rows below describe the predecessor
+`ccf8b97d2`/4.2.0 snapshots and remain historical context, not current
+release status.
+
 For changes after the release, use the [individual cases](PENDING-VALIDATIONS.md).
 They cover the static corrections REG-0439 through REG-0513 in
 [BUILD-REGRESSIONS](../build-regressions/BUILD-REGRESSIONS.md): REG-0439 through REG-0452 map
@@ -43,10 +54,9 @@ commits) includes `de65aa36d`/`d968bb0f3`/`aa8c42e0c`/`7cc373267`/
 `ccf8b97d2`; the current dirty snapshot is an unpublished descendant whose
 final reconciliation snapshot has 212 paths (211 tracked
 modifications plus one untracked Android test; concurrent writers may
-still have been finishing when counted). Latest published release is v4.2.0; no `v4.3.0` tag or
-release exists. Every pending row remains
-**AWAITING_SUPERVISOR_APPROVAL**; no clean validation, test, build,
-validator or workflow has run for this source.
+still have been finishing when counted). At that December 31 snapshot the
+latest published release was v4.2.0 and no `v4.3.0` tag or release existed;
+the 2027-01-01 final campaign superseded that snapshot as described above.
 Existing run `52887020976` on `ccf8b97d2` is failure evidence only:
 supervisor/install components succeeded; OpenSSL 3/4 Java interop failed
 only `snark-interop-static` on the old Snark helper dereference (fixed
@@ -69,8 +79,8 @@ and [historical scope](REGRESSION-HISTORY.md) before selecting any jobs.
 See [CI](../../../docs/ci.md) for workflow selection and how to interpret results.
 The historical [4.2.0 release record](../../../docs/releases/4.2.0.md#release-evidence)
 links each result to a run on `083c2f235`; those results do not validate the
-current source. The [4.3.0 candidate record](../../../docs/releases/4.3.0.md#release-evidence)
-is pending and claims no run, digest or artifact. A successful workflow covers
+current source. The [4.3.0 release record](../../../docs/releases/4.3.0.md#release-evidence)
+now records the exact final runs, digests and residual limits. A successful workflow covers
 only the jobs and cases that ran on that commit. Check optional skips
 before applying a result to another configuration.
 
@@ -158,16 +168,16 @@ Windows installer upgrades require separate host validation.
 ## Interoperability and platform-specific evidence
 
 The rows below are historical 4.2.0 evidence on `083c2f235` unless marked
-pending. None is current-source or 4.3.0 candidate evidence.
+pending; the final 4.3.0 evidence is linked in the release record above.
 
 | Area | Lane / prerequisite | Status |
 |---|---|---|
-| Java 2.14.1 <-> openi2pd mixed router | `build-linux.yml` with `java_mixed_interop=true` | Historical 4.2.0 run `52054829563`: I2CP round trips passed with OpenSSL 3 and 4; current source pending supervisor-approved manual run. |
-| Java 2.14.1 <-> openi2pd I2PTunnel HTTP/SOCKS/client-tunnel matrix | `build-linux.yml` with `java_mixed_interop=true` (`tunnel-proxy-interop`) | Historical 4.2.0 run recorded 18 probes per provider, including 12 expected refusals, but its Java SOCKS refusal detail was only `PROXY_PROBE_OK socks-negative reply=2`. The tightened probe now requires the Java sequence `reply=2,4` plus exact EOF and the native single refusal; no current-source run exists. Current-source validation remains pending supervisor approval. |
+| Java 2.14.1 <-> openi2pd mixed router | `build-linux.yml` with `java_mixed_interop=true` | 4.3.0 run `53074756065` on `089cd1795`: OpenSSL 3 and 4 mixed-router exchange jobs passed. |
+| Java 2.14.1 <-> openi2pd I2PTunnel HTTP/SOCKS/client-tunnel matrix | `build-linux.yml` with `java_mixed_interop=true` (`tunnel-proxy-interop`) | 4.3.0 run `53074756065` on `089cd1795`: tightened native/Java probes passed with OpenSSL 3 and 4, including negative controls and Java `reply=2,4`/EOF behavior. |
 | Production parser vectors | `interop-vectors` CTest target | Historical 4.2.0 pass used the checked-in 2.13.0-derived corpus on `083c2f235`; no 2.14.1 fixture re-derivation or current-source differential run exists. Pending formats are listed in [validation](../../../docs/interoperability/validation.md#current-target-and-fixture-statuses). |
 | Identity signing exchange | `tests/interop` Java/native fixtures | Historical 4.2.0 pass with OpenSSL 3 and 4; current source pending. |
-| Android API 29 UI and SAF | `build-android.yml` `android_ui` input | Historical 4.2.0 emulator job passed in run `52054829465`; physical devices, third-party providers and current candidate pending. |
-| Android signing | Isolated `android-openi2pd-release` environment | Historical signed 4.2.0 arm64-v8a APK in run `52060925355`; no 4.3.0 APK, tag, run or capture exists. |
+| Android API 29 UI and SAF | `build-android.yml` `android_ui` input | 4.3.0 emulator UI/accessibility job passed in run `53074670621`; physical devices and third-party providers remain pending. |
+| Android signing | Isolated `android-openi2pd-release` environment | 4.3.0 signed arm64-v8a APK released in run `53074670621` after protected approval; certificate `7d601c2b...30332e`, APK SHA-256 `db1346de...303093`. |
 | Enforcing AppArmor/SELinux | Privileged/VM manual lanes | Pending real enforcing evidence |
 | Package install/upgrade/service | Manual distribution and VM lanes | See [package coverage](../../../docs/packaging/COMPATIBILITY.md) for container and service limits. |
 

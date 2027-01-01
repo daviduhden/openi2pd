@@ -10,8 +10,8 @@
 class Openi2pd < Formula
   desc "C++ I2P router with native TUI, BitTorrent client and tools"
   homepage "https://github.com/daviduhden/openi2pd"
-  url "https://github.com/daviduhden/openi2pd/releases/download/v4.2.0/openi2pd-4.2.0-source.tar.gz"
-  sha256 "23693e28c34145a35689c4b5aca848095f22ec30347a81df55da2f90fac42cd1"
+  url "https://github.com/daviduhden/openi2pd/releases/download/v4.3.0/openi2pd-4.3.0-source.tar.gz"
+  sha256 "bd49a6ab6289d3bd563976fc7b5216290132bba692a315dfc6c4d5ec6837d38a"
   license "BSD-3-Clause"
 
   livecheck do

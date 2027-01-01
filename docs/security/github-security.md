@@ -11,8 +11,8 @@ administrator checks.
 # GitHub security integration
 
 This page explains the repository's public security configuration for the
-`v4.3.0` development candidate (the latest published release remains
-`v4.2.0`) and the parts a maintainer or repository administrator must verify
+published `v4.3.0` release (the latest published stable release) and the
+parts a maintainer or repository administrator must verify
 on GitHub. Repository settings are not stored in Git and can change without
 a commit; verify them directly on the repository rather than treating this
 page as live status. Operational audit logs, run inventories and internal

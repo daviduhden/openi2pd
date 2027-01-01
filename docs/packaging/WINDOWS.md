@@ -19,12 +19,12 @@ manual release helper [`build/build_mingw.cmd`](https://github.com/daviduhden/op
 the compiled HTML Help target under
 [`build/windows-manual/`](https://github.com/daviduhden/openi2pd/blob/main/build/windows-manual/CMakeLists.txt)
 and the Inno Setup script [`build/win_installer.iss`](https://github.com/daviduhden/openi2pd/blob/main/build/win_installer.iss).
-The 4.2.0 Windows ZIP and the
-[Windows build record](../releases/4.2.0.md#release-evidence) are separate
-release evidence; they do not validate the current tree or the
-installer/upgrade checklist below. No current-worktree installer,
-upgrade, uninstall, service-start or AppContainer runtime result is
-claimed.
+The 4.3.0 Windows ZIP and the
+[Windows build record](../releases/4.3.0.md#release-evidence) are the current
+release evidence; automated MSVC/MSYS2 build and manual/install checks passed
+on `089cd1795`, but manual PE-resource inspection, installer,
+upgrade/uninstall, service-start and AppContainer runtime checks remain
+pending and are not claimed.
 
 ## Architecture and toolchain
 

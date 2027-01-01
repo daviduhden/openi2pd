@@ -1446,5 +1446,6 @@ verdict inventories.
   manual evidence separate.
 - Historical 4.2.0 proxy evidence emitted `PROXY_PROBE_OK socks-negative
   reply=2`; the tightened probe requires Java `reply=2,4` plus exact EOF and
-  has no current-source run. Parser fixtures remain historical 2.13.0
-  provenance; never cite them as 2.14.1 validation.
+  passed on the 4.3.0 commit `089cd1795` in run `53074756065` with OpenSSL 3
+  and 4. Parser fixtures remain historical 2.13.0 provenance; never cite them
+  as 2.14.1 validation.

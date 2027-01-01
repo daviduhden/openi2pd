@@ -16,28 +16,35 @@ ownership, SELinux and AppArmor denials on both fresh and reused
 roots. A redirected child now refuses initialization. See the
 [process contract](../security/process-capabilities.md).
 
-In [the Debian and Devuan unstable jobs on `6a67a2fbd`](https://github.com/daviduhden/openi2pd/actions/runs/52629030827),
+In the historical Debian and Devuan unstable jobs on `6a67a2fbd`
+([run 52629030827](https://github.com/daviduhden/openi2pd/actions/runs/52629030827)),
 APT failed before compilation because a Perl TLS dependency required an
-unavailable ABI. The [revised dependency sequence](DEBIAN.md#dependency-resolution)
-still needs a run on both distributions. Earlier build and installation
-results in the table apply only to the revisions that produced them.
+unavailable ABI. The revised [dependency sequence](DEBIAN.md#dependency-resolution)
+passed the 4.3.0 Debian-derivatives validation on `089cd1795`
+([run 53075190207](https://github.com/daviduhden/openi2pd/actions/runs/53075190207)).
+Earlier build and installation rows in the table apply only to the revisions
+that produced them.
 
 The [optional Unix clients](README.md#optional-unix-clients) have
-development recipes for the Debian family, RPM, Nix and Guix. The RPM,
+opt-in recipes for the Debian family, RPM, Nix and Guix. The RPM,
 Nix and Guix OpenPGP mail variants are implemented statically only:
 Fedora 45 and Rawhide provide GPGME 2.3.1 while Fedora 44's patched
 2.0.1-6.fc44 remains below the CMake floor, and Guix selects its
-`gpgme-2` variable because `gpgme` still names 1.24.1. Client builds,
-provider selection, package ownership and install or removal remain
-pending. The published 4.2.0 packages and fixed-source recipes
-for Pacman, Gentoo, Linux Homebrew and OpenBSD do not include this
-development split. The static bundles and Windows installer remain
-outside its scope, and optional Windows clients are source-reviewed only.
+`gpgme-2` variable because `gpgme` still names 1.24.1. Client runtime
+behavior, provider selection on hosts, package ownership and install or
+removal remain pending. The default 4.3.0 packages and fixed-source recipes
+for Pacman, Gentoo, Linux Homebrew and OpenBSD do not include this opt-in
+split; the earlier 4.2.0 packages did not provide it either. The static
+bundles and Windows installer remain outside its scope, and optional Windows
+clients are source-reviewed only.
 All build/install/reproducibility results in the table below from the
 4.2.0 campaign on `083c2f235` (or earlier revisions) are historical. The
-4.3.0 candidate has no fresh manual packaging evidence; Arch/Artix stable
-recipes, the Linux Homebrew formula and the RPM `source.sha256` remain
-pinned to the verified 4.2.0 archive during preparation.
+4.3.0 exact-SHA manual campaign on `089cd1795` passed packaging, Debian
+derivatives, Arch/Artix, Fedora RPM, AppArmor/reproducibility and service
+lanes; optional VM/clean-chroot/piuparts jobs were skipped, and booted-host
+enforcement or upgrade checks remain manual. The post-publication metadata
+workflow updated Arch/Artix, Homebrew and RPM source references to the
+verified 4.3.0 archive.
 
 The manual Debian stable matrix includes the default packages, both
 clients, both clients with OTR and a separate OpenPGP mail configuration.
@@ -57,7 +64,7 @@ The [next Windows run on `6a67a2fbd`](https://github.com/daviduhden/openi2pd/act
 completed the manual, MSVC and MSYS2 jobs. A rebuild with a different
 workflow commit needs [separate provenance](../maintainers/continuous-integration.md#dispatching-a-workflow).
 
-Start with the [4.2.0 release evidence](../releases/4.2.0.md#release-evidence).
+Start with the [4.3.0 release evidence](../releases/4.3.0.md#release-evidence).
 The tagged source and distribution jobs used the same commit. Check
 the published archive digest when updating recipes. The daemon upgrade
 check covers configuration and transport keys. See the package jobs
@@ -65,7 +72,9 @@ for their separate installation and upgrade scope.
 
 Use the linked release jobs for the exact revision and test scope. Older
 Arch and Artix runs on `79cf34a95` allowed namcap errors. The stricter
-4.2.0 checks cover split package contents and embedded build paths.
+4.3.0 checks on `089cd1795` cover split package contents and embedded build
+paths; the historical 4.2.0 checks on `083c2f235` did the same for that
+revision.
 
 Treat each package build, installation, service start, upgrade and
 enforcement test as a separate result. A successful build alone cannot

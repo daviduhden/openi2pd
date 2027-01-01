@@ -5,6 +5,45 @@ and license details.
 
 # Resume work
 
+## Release handoff — January 1, 2027 (openi2pd 4.3.0 published)
+
+- Final validated main commit before the post-release metadata/docs commit:
+  `089cd1795af0a3ed90bff25fcda3a1b0bda32d08`. Signed annotated tag
+  `v4.3.0` object `f10597a4aa577bb576b607ceaa308306e1ce0616` points to it
+  and must never move.
+- Stable/latest GitHub release published:
+  <https://github.com/daviduhden/openi2pd/releases/tag/v4.3.0> with 104
+  assets. All 102 manifest-listed payload/metadata files passed both
+  `SHA256SUMS` and `SHA512SUMS` after download. Source archive SHA-256
+  `bd49a6ab6289d3bd563976fc7b5216290132bba692a315dfc6c4d5ec6837d38a`
+  was independently reproduced. Android APK SHA-256
+  `db1346de09cf284ca2a03a42f4c4d176c9fb88463ce800f3fc2c0b053d303093`
+  used the existing production certificate
+  `7d601c2bdf73a438589234156e85aad24d431e27d030488419f6289e2c30332e` with
+  v2/v3 signatures after protected-environment approval.
+- All 18 required manual workflows passed on the final commit; run IDs
+  and skips are recorded in
+  [PENDING-VALIDATIONS](PENDING-VALIDATIONS.md#published-430-exact-sha-evidence-2027-01-01)
+  and [release evidence](../../docs/releases/4.3.0.md#release-evidence).
+  Optional Fedora VM/Atomic, Arch clean-chroot, Ubuntu upgrade-lifecycle
+  and Debian piuparts jobs were skipped; Debian stable upgrade lifecycle ran.
+- Post-publication metadata workflow run `53097192859` used the verified
+  source digest and updated Arch/Artix recipes, Homebrew formula and RPM
+  source manifest. The working tree carries that patch plus release/tracking
+  documentation updates for the post-release commit; it is separate from the
+  tagged validation commit and must not move the tag.
+- Residual manually validated work remains only where explicitly recorded:
+  visual/AppStream/rendering review, Windows PE-resource/installer and
+  optional-client runtime, device-only Android migration/shortcuts/themes,
+  real Windows service-account/cross-user/AppContainer/LPAC enforcement,
+  and optional Fedora VM/Atomic, Arch clean-chroot, Ubuntu lifecycle and
+  Debian piuparts lanes. Do not treat automated CI as those checks.
+- Next concrete actions: review and push the post-release metadata/docs
+  commit; validate updated packaging metadata/formula/recipes on that
+  commit and synchronize the Homebrew tap without moving `v4.3.0`; record
+  those run IDs in the release notes/checklist if needed. Preserve every
+  historical snapshot below as prior dated context.
+
 ## Compaction handoff — December 31, 2026 reconciliation snapshot
 
 - Reference repository state: HEAD

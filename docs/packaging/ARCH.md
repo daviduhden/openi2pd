@@ -22,10 +22,9 @@ Each directory contains a `PKGBUILD`, its generated `.SRCINFO` and a
 maintainer `README.md`. The recipes use CMake and Ninja, install the
 systemd unit, sysusers/tmpfiles snippets, configuration and notices under
 the preserved `i2pd` identifiers, and use `backup=()` for configuration
-files. The stable recipe selects 4.2.0 and remains pinned to that verified
-archive during 4.3.0 preparation until the published 4.3.0 archive and
-reviewed metadata update exist. Use the Git variant to package a
-reviewed commit from `main`. See the [Pacman guide](PACMAN.md) for the
+files. The stable recipe selects 4.3.0 and points to the verified published
+source archive after the post-publication metadata update. Use the Git
+variant to package a reviewed commit from `main`. See the [Pacman guide](PACMAN.md) for the
 package split and the [compatibility matrix](COMPATIBILITY.md) for the
 limits of the container tests. This project does not publish an AUR entry
 or operate an Arch binary repository.
@@ -114,15 +113,15 @@ from the developer's installed system.
 
 ## Install, upgrade and removal
 
-The [4.2.0 downloads](https://github.com/daviduhden/openi2pd/releases/tag/v4.2.0)
+The [4.3.0 downloads](https://github.com/daviduhden/openi2pd/releases/tag/v4.3.0)
 for Arch use the `arch-` prefix. Keep that prefix when verifying and
 installing downloaded files. Locally built packages use these names.
 
 ```sh
-sudo pacman -U ./openi2pd-4.2.0-1-x86_64.pkg.tar.zst \
-  ./openi2pd-tui-4.2.0-1-x86_64.pkg.tar.zst \
-  ./openi2pd-tools-4.2.0-1-x86_64.pkg.tar.zst \
-  ./openi2pd-doc-4.2.0-1-any.pkg.tar.zst
+sudo pacman -U ./openi2pd-4.3.0-1-x86_64.pkg.tar.zst \
+  ./openi2pd-tui-4.3.0-1-x86_64.pkg.tar.zst \
+  ./openi2pd-tools-4.3.0-1-x86_64.pkg.tar.zst \
+  ./openi2pd-doc-4.3.0-1-any.pkg.tar.zst
 ```
 
 Use the exact filenames printed by `makepkg --packagelist` for the split

@@ -19,12 +19,11 @@ compatibility notes live in the [documentation index](../index.md).
 | Manage a system service | [Service management](../service-management.md) and [administration](../administration/README.md) |
 | Install and use the Android app | [Android guide](android.md) and [install/update steps](android/setup.md) |
 
-The latest published stable release is **4.2.0**. The source tree is a
-**4.3.0** release candidate pending final validation and publication;
-features such as optional mail/IRC clients, non-interactive TUI commands and
-the branding/accessibility refresh should be checked against the binaries
-and package contents you actually installed. Candidate visual, launcher,
-theme and Android storage-migration checks remain pending.
+The latest published stable release is **4.3.0**. Features such as optional
+mail/IRC clients, non-interactive TUI commands and the
+branding/accessibility refresh should be checked against the binaries and
+package contents you actually installed. Manual visual, launcher, theme and
+Android storage-migration checks remain pending.
 
 ## Connect applications and configure the router
 
@@ -74,9 +73,10 @@ Internet trackers, DHT nodes and magnets cannot supply peers.
 ## Mail and chat
 
 `i2pd-mail` and `i2pd-irc` are optional native clients built separately from
-the router (`I2PD_BUILD_MAIL=ON`, `I2PD_BUILD_IRC=ON`). They are not included
-in the published 4.2.0 packages. Check `i2pd-mail --help` and
-`i2pd-irc --help` when installed.
+the router (`I2PD_BUILD_MAIL=ON`, `I2PD_BUILD_IRC=ON`). The default packages
+and the older 4.2.0 release do not include them; 4.3.0 package profiles can
+build them explicitly. Check `i2pd-mail --help` and `i2pd-irc --help` when
+installed.
 
 | Task | Guide |
 |---|---|
@@ -92,7 +92,7 @@ in the published 4.2.0 packages. Check `i2pd-mail --help` and
 
 Windows native mail/IRC paths are source-reviewed only, are not staged by the
 Windows release helper and require manual Windows validation. Android mail
-and IRC screens belong to the pending 4.3.0 candidate.
+and IRC screens are part of the published 4.3.0 release.
 
 ## Android
 

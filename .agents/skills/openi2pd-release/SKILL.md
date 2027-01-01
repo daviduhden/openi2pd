@@ -65,9 +65,9 @@ and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md) s
 - [`../../../RELEASE.md`](../../../RELEASE.md) — release notes and the
   maintainer publication checklist.
 - [`../../../docs/releases/4.3.0.md`](../../../docs/releases/4.3.0.md)
-  — current 4.3.0 candidate release record.
+  — current published 4.3.0 release record.
 - [`../../../docs/releases/4.2.0.md`](../../../docs/releases/4.2.0.md)
-  — last published 4.2.0 evidence and artifact baseline.
+  — previous published 4.2.0 evidence and artifact baseline.
 - [`../../../docs/release/4.1.0-readiness.md`](../../../docs/release/4.1.0-readiness.md)
   — published 4.1.0 evidence register, artifacts and coverage limits.
 - [`../../../docs/release/4.0.0-readiness.md`](../../../docs/release/4.0.0-readiness.md)
@@ -194,36 +194,38 @@ changing the fixture. Verify applied settings separately from file
 digests across the first upgraded launch and the following restart.
 Keep package and APK upgrades separate from the daemon-only result.
 
-Follow [the candidate checklist](../../../docs/releases/RELEASE-CHECKLIST.md).
+Follow [the release checklist](../../../docs/releases/RELEASE-CHECKLIST.md).
 Keep isolated tunnel exchanges separate from router startup and static
-vectors. Use the [4.3.0 candidate notes](../../../docs/releases/4.3.0.md)
-and [4.2.0 published evidence](../../../docs/releases/4.2.0.md#release-evidence)
+vectors. Use the [4.3.0 published notes](../../../docs/releases/4.3.0.md)
+and [4.2.0 previous evidence](../../../docs/releases/4.2.0.md#release-evidence)
 for the Android certificate provenance and version-code progression;
-the current candidate targets `4030003` after `4020003`. Verify the signed
-APK digest independently of the artifact ZIP digest. Select only base
-Pacman packages and prefix each filename by its distribution and init
-variant before computing checksums. Identically named Artix packages
-can have different bytes. Exclude upgrade fixtures and debug packages.
-Optional Windows mail/IRC clients are source-reviewed only and not staged
-by the Windows release helper; ReactOS/FreeDOS remain excluded from release
-artifacts until separately validated. Arch/Artix stable recipes, the Linux
-Homebrew formula and the RPM `source.sha256` manifest remain pinned to the
-verified 4.2.0 archive until the published 4.3.0 archive is verified and
-the post-publication metadata update is reviewed. Push is no longer blocked by CodeQL
-default setup, which was disabled on 2026-12-31 (`state=not-configured`);
-tag/publication remains blocked until `validation-supervisor` protections
-and campaign variables are approved and the manual campaign passes on the
-exact published candidate.
+4.3.0 uses `4030003` after `4020003`. Verify the signed APK digest
+independently of the artifact ZIP digest. Select only base Pacman packages
+and prefix each filename by its distribution and init variant before
+computing checksums. Identically named Artix packages can have different
+bytes. Exclude upgrade fixtures and debug packages. Optional Windows
+mail/IRC clients are source-reviewed only and not staged by the Windows
+release helper; ReactOS/FreeDOS remain excluded from release artifacts until
+separately validated. Arch/Artix stable recipes, the Linux Homebrew formula
+and the RPM `source.sha256` manifest were updated to the verified 4.3.0
+archive by metadata run `53097192859`; validate the post-release commit and
+synchronize the tap without moving the tag. CodeQL default setup remains
+`state=not-configured` (disabled 2026-12-31); any future campaign still needs
+per-prompt authorization and exact-SHA evidence.
 
-- openi2pd 4.2.0 is published at
-  <https://github.com/daviduhden/openi2pd/releases/tag/v4.2.0> with 104
-  assets; signed tag `v4.2.0` points to
-  `083c2f2357a6ffb9a871787410053f7f80e20a60` (published 2026-12-27).
-  See the [4.2.0 record](../../../docs/releases/4.2.0.md#release-evidence)
-  for its manual run IDs, checksums and package scope. The 4.3.0 candidate
-  uses network ID 2, I2P 0.9.71, IPC 8 and Android base versionCode
-  4030000. Check ABI offsets and the existing production certificate
+- openi2pd 4.3.0 is published at
+  <https://github.com/daviduhden/openi2pd/releases/tag/v4.3.0> with 104
+  assets; signed tag `v4.3.0` (object
+  `f10597a4aa577bb576b607ceaa308306e1ce0616`) points to
+  `089cd1795af0a3ed90bff25fcda3a1b0bda32d08` (published 2027-01-01).
+  See the [4.3.0 record](../../../docs/releases/4.3.0.md#release-evidence)
+  for its exact run IDs, checksums and residual manual limits. It uses
+  network ID 2, I2P 0.9.71, IPC 8 and Android base versionCode 4030000
+  (arm64 split 4030003). Check ABI offsets and the production certificate
   before accepting an upgrade.
+- openi2pd 4.2.0 remains the prior published baseline at
+  <https://github.com/daviduhden/openi2pd/releases/tag/v4.2.0> on
+  `083c2f2357a6ffb9a871787410053f7f80e20a60`.
 - openi2pd 4.1.0 is published at
   <https://github.com/daviduhden/openi2pd/releases/tag/v4.1.0> with 24
   assets; immutable signed annotated tag `v4.1.0` (tag object

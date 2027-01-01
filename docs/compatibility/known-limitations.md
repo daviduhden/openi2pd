@@ -99,8 +99,9 @@ summary; each section links to the authoritative detail.
 
 ## Pending mixed-role and migration scenarios
 
-These scenarios have static or prepared fixtures only; no current-source
-mixed run or device result is recorded, and none is a compatibility pass:
+These scenarios have static or prepared fixtures only; the 4.3.0 mixed
+router/tunnel-proxy runs do not cover them, no device result is recorded, and
+none is a compatibility pass:
 
 - NTCP2 and SSU2 role swap, loss/reordering, proxy and relay paths, and
   tunnel replacement or delivery acknowledgment under mixed hops.
@@ -119,11 +120,13 @@ mixed run or device result is recorded, and none is a compatibility pass:
 ## Validation and release caveats
 
 - The checked-in parser fixtures are historical `i2p-2.13.0` corpus data, not
-  `i2p-2.14.1` target evidence. The current source tree has no recorded
-  differential parser, live mixed-router or device validation for every
-  prepared scenario.
-- Historical `4.2.0` release evidence applies to the published revision only.
-  Later source changes need their own exact-revision runs. See the
+  `i2p-2.14.1` target evidence. The 4.3.0 release recorded mixed-router and
+  tightened tunnel/proxy exchanges on `089cd1795`, but has no differential
+  parser run or device validation for every prepared scenario.
+- Release evidence applies only to its exact revision. Historical `4.2.0`
+  evidence covers that earlier revision; 4.3.0 evidence covers
+  `089cd1795af0a3ed90bff25fcda3a1b0bda32d08`. Later source changes need their
+  own exact-revision runs. See the
   [validation matrix](../maintainers/continuous-integration.md) and
   [interoperability validation](../interoperability/validation.md).
 - Experimental FreeBSD, NetBSD, macOS, ReactOS and FreeDOS paths have no

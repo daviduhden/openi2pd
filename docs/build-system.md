@@ -567,8 +567,8 @@ service/sandbox files and validation notes are in
   Arch/Artix packages may enable it or install the source profiles directly.
   Loading and enforcing the profiles remain pending manual CI and real-host
   validation.
-- The Linux-only Homebrew tap `daviduhden/homebrew-openi2pd` builds v4.2.0
-  from the release source asset with CMake/Ninja, Homebrew Boost (including
+- The Linux-only Homebrew tap `daviduhden/homebrew-openi2pd` builds the
+  published v4.3.0 source asset with CMake/Ninja, Homebrew Boost (including
   JSON/URL), OpenSSL, MiniUPnPc, ncurses, `zlib-ng-compat` and Perl, and keeps
   configuration/state under the Homebrew prefix rather than the Cellar. It is
   not a macOS package; see [Homebrew on Linux](packaging/HOMEBREW.md).

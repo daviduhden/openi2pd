@@ -9,17 +9,15 @@ openi2pd: interoperability validation status.
 
 ## Historical evidence and current target
 
-For the [4.2.0 release](../releases/4.2.0.md#release-evidence), the
-recorded mixed job exercised I2CP round trips and tunnel/proxy exchanges with
-Java 2.14.1 on OpenSSL 3 and 4 at `083c2f235`. That is historical 4.2.0
-evidence. The run recorded `PROXY_PROBE_OK socks-negative reply=2` for the
-Java SOCKS negative case; the
-current tightened probe requires the Java sequence `reply=2,4` plus exact
-EOF (and a single native refusal), and no current-source run exists. Do not
-reuse the old "18 cases passed" wording as current-source or 4.3.0
-validation. See the [release record](../releases/4.2.0.md#release-evidence)
-for historical coverage limits. A result from v4.1.0, v4.2.0 or a different
-commit cannot establish compatibility for the current source tree.
+For the [4.3.0 release](../releases/4.3.0.md#release-evidence), the recorded
+Linux mixed job (`53074756065` on `089cd1795`) exercised I2CP round trips,
+Java/native router exchanges and the tightened HTTP/SOCKS/tunnel-proxy matrix
+with Java 2.14.1 on OpenSSL 3 and 4, including the Java sequence `reply=2,4`
+plus exact EOF and the single native refusal. The historical
+[4.2.0 release](../releases/4.2.0.md#release-evidence) run at `083c2f235`
+recorded only `PROXY_PROBE_OK socks-negative reply=2` and remains historical
+evidence for that revision. A result from another release or commit cannot
+establish compatibility for a different revision.
 
 The current comparison target is `i2p-2.14.1` at
 `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7` (annotated tag
@@ -27,15 +25,15 @@ The current comparison target is `i2p-2.14.1` at
 fixtures retain their `i2p-2.13.0` corpus provenance at
 `9134f808337b401e8e53c73734c81fab04280c9d`. The static validator checks
 their hashes and cited Java source against that historical corpus commit; it
-does not re-derive them for 2.14.1. No differential parser run, Java router
-exchange or mixed/tunnel proxy run is recorded for the current source or for
-2.14.1 target-certified fixtures. C++ regressions and dynamic scenarios are
-prepared/static only.
+does not re-derive them for 2.14.1. The 4.3.0 run recorded live Java router
+and mixed tunnel/proxy exchanges on `089cd1795`, but no differential parser
+run against re-derived 2.14.1 fixtures is recorded.
 
 ## Current target and fixture statuses
 
-The table separates checked-in or prepared static coverage from current
-2.14.1/dynamic validation. No row is a pass claim.
+The table separates checked-in or prepared static coverage from pending
+current-target or dynamic validation; rows not covered by the 4.3.0 live
+exchanges remain prepared/static.
 
 | Format or protocol area | Checked-in / static coverage | Pending current-target or dynamic validation |
 |---|---|---|
@@ -47,7 +45,7 @@ The table separates checked-in or prepared static coverage from current
 | MetaLeaseSet (type 7) | Native parse/store/serve static code paths; Java-generated `meta-ls2-*` fixtures are Capture and cross-type earliest-date rule is unvalidated | Capture valid/malformed fixtures and compare store lookup/replacement with Java |
 | I2CP HostLookup / BlindingInfo | `i2cp-hostlookup-hash` and `i2cp-blindinginfo-hash` checked in (2.13.0 provenance); option/auth variants are Capture/Dynamic | Exercise HostLookup types 2/3/4 and BlindingInfo type 42 (destination/key/host, DH/PSK/secret), timeout/rollover and grant scope in both directions |
 | Datagram2 / Datagram3 | Native parsing/signing/options/first-contact static paths; no checked-in dynamic vectors; `d2-*`/`d3-*` are Capture/Dynamic | Capture minimum, options, offline signature, bad/truncated and first-contact cases; compare Java/native sender bounds and empty payloads |
-| SAM 3.2 framing / stream roles | SAM stream exchange and proxy probe fixtures are prepared; historical 4.2.0 proxy result used the older `socks-negative reply=2` detail | Run the tightened probe (`reply=2,4` plus EOF) and four SAM stream role pairs on the current candidate |
+| SAM 3.2 framing / stream roles | SAM stream exchange and proxy probe fixtures are prepared; tightened proxy probe passed in 4.3.0 run `53074756065`, while the historical 4.2.0 result used the older `socks-negative reply=2` detail | Four SAM stream role pairs remain pending |
 
 Prepared native tests touch several of these areas statically (for example
 `test-sam-subsessions`, `test-i2cp-blinding-info`, `test-datagram-version-dispatch`,

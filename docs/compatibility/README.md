@@ -6,9 +6,10 @@ and license details.
 # Compatibility and platform summaries
 
 These pages summarize openi2pd's compatibility position and link to the
-detailed references. They describe the development source tree unless a page
-names a release. A source path, fixture, or prepared test is not evidence of a
-successful runtime exchange; retain the validation stage in every claim.
+detailed references. They describe the published 4.3.0 release and the current
+source tree; each page names its evidence revision. A source path, fixture, or
+prepared test is not evidence of a successful runtime exchange; retain the
+validation stage in every claim.
 
 | Topic | Summary | Detailed references |
 |---|---|---|

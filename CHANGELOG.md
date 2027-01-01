@@ -7,7 +7,7 @@ openi2pd: Changelog.
 
 # Changelog
 
-## 4.3.0 — pending publication
+## 4.3.0 — 2027-01-01
 
 - **Native Unix applications.** Add optional `i2pd-mail` (POP3, read-only
   IMAP, SMTP, MIME attachments, saved plain drafts, per-account contacts,

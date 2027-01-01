@@ -132,6 +132,7 @@ ordinary/short names, 504 for a 52-character b32 label at the lookup
 threshold and 400 for malformed labels, and a missing outproxy answers 503.
 Proxy and HTTP tunnel response filtering strips `Set-Cookie` supercookies
 whose `Domain` is exactly `i2p`, `b32.i2p`, `i2p.alt` or `b32.i2p.alt`.
-These policies are implemented in the current source but the tightened
-mixed proxy probe still requires a current-revision run; historical 4.2.0
-evidence does not cover them.
+These policies are implemented in the current source. The tightened mixed
+proxy probe passed on the 4.3.0 commit `089cd1795` in run `53074756065` with
+OpenSSL 3 and 4; that matrix does not by itself establish every policy detail
+above.

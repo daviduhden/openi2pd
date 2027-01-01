@@ -98,9 +98,9 @@ existing configuration and data paths) remain unchanged for compatibility.
   optional app-icon families. Their Windows Start menu labels are
   `openi2pd Mail` and `openi2pd IRC` with localized comments, conditional
   shortcut icons and an `#ifexist` fallback to `{app}\i2pd.exe` when the
-  pending distinct ICO files are absent. They are development-tree
-  applications, not published 4.2.0 packages, and do not invent a separate
-  mark.
+  pending distinct ICO files are absent. They are optional applications
+  available through 4.3.0 opt-in build profiles, not part of the default
+  packages or older 4.2.0 packages, and do not invent a separate mark.
 - ReactOS and FreeDOS are experimental, non-validated boundaries. FreeDOS text
   identity is ASCII only (`openi2pd` / `terminal/compact-ascii.txt`); no
   Unicode, color, bitmap or validated adaptation is claimed.

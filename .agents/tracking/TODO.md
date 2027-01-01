@@ -15,6 +15,8 @@ dependencies and next actions across requests. This file owns detailed
 backlog entries and historical IDs. Reconcile dated claims with current
 source and [validation evidence](PENDING-VALIDATIONS.md) before closing them.
 
+**Release note (January 1, 2027):** openi2pd 4.3.0 is published as stable/latest from signed annotated tag `v4.3.0` (object `f10597a4aa577bb576b607ceaa308306e1ce0616`) on validated commit `089cd1795af0a3ed90bff25fcda3a1b0bda32d08`; all 18 required manual workflows passed and all 104 public assets were verified. See [release evidence](../../docs/releases/4.3.0.md#release-evidence) and [published validation evidence](PENDING-VALIDATIONS.md#published-430-exact-sha-evidence-2027-01-01). Dated entries below that describe 4.3.0 as an unpublished candidate or pending tag/artifacts are historical snapshots; residual manual visual/PE/installer/device and optional-client/lane checks remain pending.
+
 **Path note (December 31, 2026 reconciliation):** dated historical entries
 below that mention `docs/ci/*` or `docs/parity*` refer to paths that were
 later moved under `.agents/audits/ci/` and `.agents/audits/parity/`

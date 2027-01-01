@@ -17,16 +17,13 @@ each build, installation, service and upgrade, including untested paths.
 
 ## Choosing a source
 
-For the 4.3.0 candidate, Debian, Fedora/RPM, OpenBSD and local
-Gentoo/Guix/Nix templates target 4.3.0, while Arch/Artix stable recipes,
-the Linux Homebrew formula and the RPM `source.sha256` manifest remain
-pinned to the verified [4.2.0 archive](../releases/4.2.0.md) until the
-published 4.3.0 source archive is verified and the post-publication
-metadata update is reviewed. The 4.3.0 tag and artifacts do not exist
-yet. Check the recipe URL and digest before comparing results with a
-local checkout. See the [4.2.0 release record](../releases/4.2.0.md)
-for the last published binaries and [4.1.0](../release/4.1.0-readiness.md)
-for earlier history. A local template does not establish availability in
+For the published 4.3.0 release, Debian, Fedora/RPM, OpenBSD and local
+Gentoo/Guix/Nix templates target 4.3.0, and the Arch/Artix recipes, Linux
+Homebrew formula and RPM `source.sha256` manifest have been updated by the
+post-publication metadata workflow to the verified 4.3.0 source archive.
+Check the recipe URL and digest before comparing results with a local
+checkout. See the [4.3.0 release record](../releases/4.3.0.md) for current
+binaries and [4.2.0](../releases/4.2.0.md) for earlier history. A local template does not establish availability in
 a distribution repository.
 
 ## Documentation in packages
@@ -47,10 +44,10 @@ release helper does not yet stage those clients.
 
 ## Optional Unix clients
 
-The development tree can build [terminal mail](../user-guide/mail/terminal.md)
-and [IRC](../user-guide/irc/README.md) independently. Each requires wide
-ncurses. Choose a source revision that includes the clients and their
-manuals. The 4.2.0 release packages do not establish availability.
+The 4.3.0 release can build [terminal mail](../user-guide/mail/terminal.md)
+and [IRC](../user-guide/irc/README.md) independently through opt-in build
+profiles. Each requires wide ncurses. The default packages and the earlier
+4.2.0 release do not include them; check the selected package or build.
 
 | Selection | Mail | IRC | Optional private messaging for IRC | Optional OpenPGP mail |
 |---|---|---|---|---|
@@ -292,7 +289,7 @@ only and never publish packages, repositories, bottles or images. See
 - [Dependencies](../dependencies.md)
 - [SELinux policy on Fedora](SELINUX.md)
 - [SELinux and AppArmor scope note](../security/privilege-separation.md)
-- [4.3.0 release record](../releases/4.3.0.md) (candidate, publication
-  pending with exact evidence placeholders)
+- [4.3.0 release record](../releases/4.3.0.md) (published with exact
+  evidence)
 - [4.2.0 release record](../releases/4.2.0.md) (published,
   validated historical evidence)

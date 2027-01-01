@@ -30,14 +30,13 @@ guide in [Español](es/README.md), [Русский](ru/README.md) or
 | Prepare a distribution | [Maintenance](maintainers/README.md) · [Packaging](packaging/COMPATIBILITY.md) · [Branding](branding/README.md) |
 | Review visual identity | [Brand guidelines](design/BRAND-GUIDELINES.md) · [Design system](design/DESIGN-SYSTEM.md) · [Iconography](design/ICONOGRAPHY.md) · [Social preview](design/SOCIAL-PREVIEW.md) |
 
-The latest published stable release is **4.2.0**. Read the
-[4.2.0 release notes](releases/4.2.0.md) before upgrading. The development
-tree identifies itself as **4.3.0**, a release candidate pending validation
-and publication; see the [4.3.0 release notes](releases/4.3.0.md). Optional
-mail and IRC clients, expanded terminal command modes, Android mail/IRC
-screens and the branding/accessibility refresh belong to the development
-tree and must be checked against the installed binaries and package
-contents. No `v4.3.0` tag, release asset, checksum or fresh validation
-campaign result exists yet, and visual/device checks remain pending.
+The latest published stable release is **4.3.0**. Read the
+[4.3.0 release notes](releases/4.3.0.md) and
+[upgrade steps from 4.2.0](releases/4.3.0.md#upgrading-from-420) before
+upgrading. Optional mail and IRC clients are opt-in build profiles, and
+package contents vary; expanded terminal command modes, Android mail/IRC
+screens and the branding/accessibility refresh should be checked against
+the installed binaries and package contents. Manual visual,
+PE-resource/installer and device-only Android checks remain pending.
 Earlier release records remain available under
 [release notes](releases/4.2.0.md) and repository history.

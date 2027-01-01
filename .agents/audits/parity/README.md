@@ -20,17 +20,14 @@ Read [the handoff](../../tracking/CONTINUATION.md) for updated revisions.
 - Reference: I2P Java `i2p-2.14.1`, peeled commit
   `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`, published 2026-11-06.
 - Reference checkout was external and read-only.
-- Product version: openi2pd 4.2.0 is the latest published stable release;
-  4.3.0 is the development candidate pending validation and publication with
-  no tag or artifacts. This program does not create a release or tag.
-- Current committed series reaches HEAD
-  `ccf8b97d2b2de8959c9174c1c4903334d33223b3` (1850 commits, equal to
-  `origin/main`) through `de65aa36d`, `d968bb0f3`, `aa8c42e0c`,
-  `7cc373267`, `6a2e6d762`, `5009f5ac6`, `6de706c2a`, `d3a176029` and
-  `ccf8b97d2`; the current dirty descendant's final reconciliation
-  snapshot has 212 paths (211 tracked modifications plus one untracked
-  Android test; concurrent writers may still have been finishing when
-  counted) and adds REG-0489–REG-0513 / VALIDATION-4515–VALIDATION-4535. `libi2pd/version.h` advertises I2P
+- Product version: openi2pd 4.3.0 is the latest published stable release
+  from signed tag `v4.3.0` on validated commit
+  `089cd1795af0a3ed90bff25fcda3a1b0bda32d08` (2027-01-01); 4.2.0 remains the
+  prior baseline. This program did not itself create the release or tag.
+- The historical committed series through
+  `ccf8b97d2b2de8959c9174c1c4903334d33223b3` (1850 commits) includes the
+  reconciled UI/branding and parity fixes and preceded the 4.3.0 release
+  series; see the release evidence for the validated final commit. `libi2pd/version.h` advertises I2P
   wire/API version `0.9.71` (matching Java 2.14.1 `PUBLISHED_VERSION`) on
   network ID 2. The historical 4.1.0 release used `0.9.70`; all worktree
   changes remain Implemented / static, Pending CI compilation and Pending CI

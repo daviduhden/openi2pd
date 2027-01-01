@@ -125,8 +125,9 @@ accessible name.
 
 ## Optional application badges
 
-Optional `i2pd-mail` and `i2pd-irc` clients are development-tree applications,
-not published 4.2.0 packages. The canonical icons under
+Optional `i2pd-mail` and `i2pd-irc` clients are available through 4.3.0
+opt-in build profiles, not in the default packages or older 4.2.0 packages.
+The canonical icons under
 `assets/branding/icons/app/openi2pd-*.svg` all share the canonical symbol
 geometry and palette with an additive router, TUI, CLI, torrents, mail or IRC
 badge inside the app-icon safe area. Badges must not replace the core mark,
