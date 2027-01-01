@@ -9180,7 +9180,8 @@ void App::DrawHeader (int width)
 {
 	using i2p::i18n::tr;
 	const auto tab = static_cast<size_t> (m_Tab);
-	const auto brand = width < 66 ? std::string (" openi2pd ") : std::string (" openi2pd ") + VERSION + " ";
+	const auto brand = width < 66 ? " " + std::string (i2p::tui::branding::ProductName) + " "
+		: " " + std::string (i2p::tui::branding::ProductName) + " " + VERSION + " ";
 	Paint (0, 0, width, brand, ThemeRole::Title);
 	int x = DisplayWidth (brand);
 	const std::string ipc = " IPC " + std::string (m_Connected ? tr ("connected") :
@@ -9611,7 +9612,7 @@ void App::DrawAboutOverlay (int side, int budget, int width, int height)
 		const std::string line = std::string (label) + "  " + std::string (value);
 		Paint (row, side + 2, room, TruncateUtf8 (line, room, true), ThemeRole::Primary);
 	};
-	const std::string heading = " " + std::string (tr ("About openi2pd"));
+	const std::string heading = " " + std::string (tr ("About OpenI2Pd"));
 	Paint (1, side, budget, TruncateUtf8 (heading, budget, true), ThemeRole::Title);
 	const bool full = width >= 58 && height >= 18;
 	if (full)
@@ -9776,7 +9777,7 @@ void App::DrawOverlay ()
 		add ("Torrents", ":torrents");
 		add ("Router settings", ":settings");
 		add ("Keyboard shortcuts", "F1");
-		add ("About openi2pd", ":about");
+		add ("About OpenI2Pd", ":about");
 		add ("Cancel", "Esc");
 		note = std::string (tr ("I2P connects services through tunnels. The router runs separately from this console."))
 			+ "  " + std::string (tr ("Esc close"));
@@ -11306,7 +11307,7 @@ void App::DrawTorrents (int top, int height, int width)
 		PutLine (top, "  " + std::string (i2p::i18n::tr ("No torrent service tunnel is available on this router.")),
 			width, m_Theme.Attributes (ThemeRole::Warning));
 		PutLine (top + 1,
-			"  " + std::string (i2p::i18n::tr ("Start a torrent client tunnel in openi2pd, then press r.")), width,
+			"  " + std::string (i2p::i18n::tr ("Start a torrent client tunnel in OpenI2Pd, then press r.")), width,
 			m_Theme.Attributes (ThemeRole::Muted));
 		PutLine (top + 2,
 			"  "
@@ -12029,7 +12030,7 @@ void App::Draw ()
 		}
 		else
 		{
-			Paint (height / 2 - 1, 2, screenWidth - 4, "openi2pd", ThemeRole::Title);
+			Paint (height / 2 - 1, 2, screenWidth - 4, i2p::tui::branding::ProductName, ThemeRole::Title);
 			Paint (height / 2, 2, screenWidth - 4, tr ("Privacy screen"), ThemeRole::Primary);
 			Paint (height / 2 + 1, 2, screenWidth - 4, tr ("F11 or C-g to show the console"), ThemeRole::Secondary);
 		}
@@ -13659,8 +13660,8 @@ int main (int argc, char * argv[])
 	i2p::i18n::SetLanguage (options->language);
 	if (options->showHelp)
 	{
-		std::printf ("openi2pd i2pd-tui %s - %s\n\n", VERSION,
-			std::string (i2p::i18n::tr ("local console for the openi2pd router")).c_str ());
+		std::printf ("OpenI2Pd i2pd-tui %s - %s\n\n", VERSION,
+			std::string (i2p::i18n::tr ("local console for the OpenI2Pd router")).c_str ());
 		std::printf ("%s\n\n",
 			std::string (i2p::i18n::tr ("Usage: i2pd-tui [--socket PATH] [--datadir PATH] [--conf PATH] [--service]"))
 				.c_str ());
@@ -13695,7 +13696,7 @@ int main (int argc, char * argv[])
 	}
 	if (options->showVersion)
 	{
-		std::printf ("openi2pd i2pd-tui %s\n", VERSION);
+		std::printf ("OpenI2Pd i2pd-tui %s\n", VERSION);
 		return EXIT_SUCCESS;
 	}
 

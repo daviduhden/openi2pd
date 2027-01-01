@@ -2,13 +2,13 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: built inTorrent.
+OpenI2Pd: built inTorrent.
 
 Documents project documentation.
 
 -->
 
-# openi2pd Built-in Torrent Client
+# OpenI2Pd Built-in Torrent Client
 
 > **Requirements:** compiled in by default unless configured with `-DWITH_TORRENTS=OFF` (`NO_TORRENTS` is the internal compile definition).
 > The optional Transmission-compatible JSON-RPC surface requires Boost ≥ 1.81

@@ -48,7 +48,7 @@ void Diagnostic (std::string_view message)
 
 void Usage ()
 {
-	std::puts ("openi2pd IRC - optional terminal client for I2P IRC networks");
+	std::puts ("OpenI2Pd IRC - optional terminal client for I2P IRC networks");
 	std::puts ("i2pd-irc [--lang TAG] [--keymap default|vi|emacs] [--socket PATH | --trust-external-tunnel]\n"
 		"          --network NAME DEST.i2p LOCAL_PORT I2P_PORT NICK\n"
 		"          [--alt-nick NICK] [--join CHANNEL] [--connect] [--reconnect]\n"
@@ -157,10 +157,10 @@ int Cells (std::string_view value)
 std::string BrandHeader (int width, std::string_view content)
 {
 	std::string line (content);
-	if (width < 1 || content.find ("openi2pd") != std::string_view::npos) return line;
+	if (width < 1 || content.find ("OpenI2Pd") != std::string_view::npos) return line;
 	const int room = width - 1;
-	constexpr std::string_view brand = "openi2pd IRC";
-	constexpr std::string_view compact = "openi2pd";
+	constexpr std::string_view brand = "OpenI2Pd IRC";
+	constexpr std::string_view compact = "OpenI2Pd";
 	const int contentWidth = Cells (line);
 	if (contentWidth + 2 + Cells (brand) <= room)
 	{
@@ -545,7 +545,7 @@ private:
 		}
 		if (m_Page == Page::Help)
 		{
-			info ("openi2pd IRC", Role::Title);
+			info ("OpenI2Pd IRC", Role::Title);
 			info (tr ("F1 help · F2 next network · F3 next conversation"), Role::Title);
 			info (tr ("F4 participants · F5 security · F6 directory · F7 unread"));
 			info (tr ("F9 side panels · Tab complete · PgUp/PgDn scroll"));

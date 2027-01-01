@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: SAM.
+OpenI2Pd: SAM.
 
 Documents project documentation.
 
@@ -16,7 +16,7 @@ The upstream protocol is documented in the
 
 ## Supported versions
 
-openi2pd advertises and negotiates versions **3.0 through 3.3**. Legacy SAM 1
+OpenI2Pd advertises and negotiates versions **3.0 through 3.3**. Legacy SAM 1
 and 2 are outside the native range. Send a newline-terminated
 `HELLO VERSION MIN=x.y MAX=x.y` greeting and read the reply before issuing
 session commands. Version comparison is numeric by dot-separated components;

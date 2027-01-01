@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: autoconf i2pd.
+OpenI2Pd: autoconf i2pd.
 
 Documents project documentation.
 

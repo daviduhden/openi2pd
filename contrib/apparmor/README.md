@@ -2,14 +2,14 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: AppArmor profiles.
+OpenI2Pd: AppArmor profiles.
 
 Documents the router and TUI profiles, local customization and the
 limits of path-based confinement for the native privilege-separation
 workers.
 -->
 
-# AppArmor profiles for openi2pd
+# AppArmor profiles for OpenI2Pd
 
 This directory contains the maintained AppArmor profiles for the router
 and the interactive TUI client, plus a container sample. The profiles

@@ -5,10 +5,10 @@
        and license details. -->
   <maintainer type="person">
     <email>daviduhden@users.noreply.github.com</email>
-    <name>openi2pd maintainers</name>
+    <name>OpenI2Pd maintainers</name>
   </maintainer>
   <longdescription>
-    openi2pd is a C++ I2P router with a native terminal interface, an
+    OpenI2Pd is a C++ I2P router with a native terminal interface, an
     integrated BitTorrent client and auxiliary tools. The installed
     technical identifiers remain i2pd, i2pd-tui, i2pd.service and the
     /etc/i2pd, /var/lib/i2pd, /run/i2pd and /usr/share/i2pd paths.

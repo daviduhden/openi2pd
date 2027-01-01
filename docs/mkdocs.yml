@@ -1,19 +1,19 @@
 # See the LICENSE file at the top of the project tree for copyright and
 # license details.
 #
-# openi2pd: mkdocs.
+# OpenI2Pd: mkdocs.
 #
 # MkDocs configuration that publishes the documentation tree to
-# build-output/docs with fixed navigation and the openi2pd brand
+# build-output/docs with fixed navigation and the OpenI2Pd brand
 # stylesheet.
 #
 
 # Optional static-publication configuration. The daemon, CMake build,
 # TUI and tests do not invoke MkDocs or require it at runtime.
 ---
-site_name: openi2pd documentation
-site_description: Documentation for the openi2pd router, libraries, TUI and tools
-site_author: openi2pd contributors
+site_name: OpenI2Pd documentation
+site_description: Documentation for the OpenI2Pd router, libraries, TUI and tools
+site_author: OpenI2Pd contributors
 docs_dir: .
 site_dir: ../build-output/docs
 exclude_docs: |
@@ -166,6 +166,7 @@ nav:
       - Testing: testing.md
       - OpenBSD validation: security/openbsd-validation.md
       - CI policy: ci.md
+      - 4.3.1 release notes: releases/4.3.1.md
       - 4.3.0 release notes: releases/4.3.0.md
       - 4.2.0 release notes: releases/4.2.0.md
       - Stable release checklist: releases/RELEASE-CHECKLIST.md

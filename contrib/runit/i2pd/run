@@ -2,7 +2,7 @@
 # See the LICENSE file at the top of the project tree for copyright
 # and license details.
 #
-# openi2pd: run.
+# OpenI2Pd: run.
 #
 # runit run script. Prepare the private runtime and data directories as root,
 # then replace the shell with the router running as i2pd. The router stays in

@@ -3,7 +3,7 @@ See the LICENSE file at the top of the project tree for copyright
 and license details.
 -->
 
-# openi2pd documentation source
+# OpenI2Pd documentation source
 
 The published documentation home is [`index.md`](index.md). This README is
 the repository-facing entry point and is excluded from the optional MkDocs

@@ -2,7 +2,7 @@
 # See the LICENSE file at the top of the project tree for copyright and
 # license details.
 #
-# openi2pd: i2pd.
+# OpenI2Pd: i2pd.
 #
 # LSB SysV init script that runs the foreground i2pd daemon in the
 # background with packaged configuration, a private runtime/data
@@ -19,8 +19,8 @@
 # Should-Stop:       $syslog
 # Default-Start:     2 3 4 5
 # Default-Stop:      0 1 6
-# Short-Description: openi2pd I2P router
-# Description:       Start the openi2pd I2P router as the i2pd user.
+# Short-Description: OpenI2Pd I2P router
+# Description:       Start the OpenI2Pd I2P router as the i2pd user.
 #                    Router state is stored in /var/lib/i2pd and the
 #                    pidfile in /run/i2pd. SIGINT stops it gracefully;
 #                    SIGHUP reloads tunnels.
@@ -29,7 +29,7 @@
 PATH=/sbin:/usr/sbin:/bin:/usr/bin
 DAEMON=/usr/bin/i2pd
 NAME=i2pd
-DESC="openi2pd I2P router"
+DESC="OpenI2Pd I2P router"
 DEFAULT_FILE=/etc/default/i2pd
 
 # Safe packaged defaults; /etc/default/i2pd may override any of them.

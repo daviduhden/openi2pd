@@ -17,7 +17,7 @@
 
 namespace i2p::tui::branding
 {
-inline constexpr std::string_view ProductName = "openi2pd";
+inline constexpr std::string_view ProductName = "OpenI2Pd";
 inline constexpr std::string_view BrandStatement = "Private routing for the I2P network.";
 
 /// Pure 7-bit ASCII, 15 columns by 6 lines including the wordmark;
@@ -29,7 +29,7 @@ inline constexpr std::string_view AsciiLogo =
 	"|  |   o   |  |\n"
 	"|  '-------'  |\n"
 	"'-------------'\n"
-	"   openi2pd";
+	"   OpenI2Pd";
 
 /// Box-drawing emblem plus wordmark: single-column glyphs, no emoji or
 /// ANSI controls, 15 columns by 6 lines; mirrors
@@ -40,12 +40,12 @@ inline constexpr std::string_view UnicodeLogo =
 	"│  │   ●   │  │\n"
 	"│  ╰───────╯  │\n"
 	"╰─────────────╯\n"
-	"   openi2pd";
+	"   OpenI2Pd";
 
 /// One-line fallbacks; mirror assets/branding/terminal/compact-ascii.txt
 /// and compact-unicode.txt without the final newline.
-inline constexpr std::string_view CompactAscii = "[o] openi2pd";
-inline constexpr std::string_view CompactUnicode = "◆ openi2pd";
+inline constexpr std::string_view CompactAscii = "[o] OpenI2Pd";
+inline constexpr std::string_view CompactUnicode = "◆ OpenI2Pd";
 
 inline constexpr std::string_view Logo (bool ascii, bool compact = false) noexcept
 {

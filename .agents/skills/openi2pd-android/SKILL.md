@@ -142,21 +142,29 @@ run Gradle, install an APK or run a device test.
 
 ## Known issues and decisions
 
-- Material expressive brand (2026-12-31, static): use the canonical openi2pd
+- Material expressive brand (2027-01-01, static): use the canonical OpenI2Pd
   palette/icon families (`assets/branding/symbol*.svg`,
   `assets/branding/icons/app/openi2pd-*.svg`, `icons/scalable/*.svg`,
   `icons/monochrome/*.svg`) for adaptive foreground/background, API 33+
   monochrome/themed launcher, splash plate, toolbar/About lockup, monochrome
   notification and Quick Settings tile icons, shortcuts and store metadata.
-  Keep system/light/dark/OLED/high-contrast/dynamic color behavior: high
-  contrast overrides dynamic color, dynamic color retains brand accent and
-  contrast, reduced motion disables optional animation/indeterminate
-  indicators, font scaling/TalkBack/48 dp targets/3:1 contrast apply in all
-  four locales. No runtime icon font, external font/download or legacy PNG
-  mipmap fallback. Keep Fastlane title `openi2pd`, sanitized current
-  screenshots (no old purple i2pd web-console UI or private data) and treat
-  editorial/store validation as pending. See
-  `openi2pd-android-material-expressive`.
+  Current visible labels, dialogs/notifications/About/accessibility text,
+  localized strings, store metadata and README/docs prose use exact `OpenI2Pd`;
+  keep the Android application ID `dev.uhden.i2pd`, namespace/actions/style
+  identifiers, existing `OpenI2Pd` technical identifiers (for example
+  `OpenI2PdAndroid`, `ThemeOverlay.OpenI2Pd.*`, `Widget.OpenI2Pd.*`) and the
+  frozen `open-i2pd` data-directory/log tag unchanged. Never global-replace
+  lowercase `openi2pd`; historical records retain original spelling; keep the
+  supplied vector wordmark/logo artwork and `logo-original.png` unchanged
+  (terminal live-text marks and SVG accessible titles use `OpenI2Pd`). Keep
+  system/light/dark/OLED/high-contrast/dynamic color behavior: high contrast
+  overrides dynamic color, dynamic color retains brand accent and contrast,
+  reduced motion disables optional animation/indeterminate indicators, font
+  scaling/TalkBack/48 dp targets/3:1 contrast apply in all four locales. No
+  runtime icon font, external font/download or legacy PNG mipmap fallback.
+  Keep Fastlane title `OpenI2Pd`, sanitized current OpenI2Pd screenshots (no
+  old purple i2pd web-console UI or private data) and treat editorial/store
+  validation as pending. See `openi2pd-android-material-expressive`.
 
 - Setup autostart reads/writes stay on `SETUP_IO` and catch runtime failures;
   deferred setup completion runs after the resume transaction through the
@@ -180,9 +188,10 @@ run Gradle, install an APK or run a device test.
   fixtures and device providers.
 - Fastlane store metadata keeps `en-US`, `es-ES`, `ru-RU` and `zh-CN` title,
   short description and full description fixtures under
-  `android/fastlane/metadata/android/`; keep the brand title `openi2pd`,
-  list those fixtures in `docs/file-headers.md`, and treat editorial review
-  plus store validation as pending until manual release work.
+  `android/fastlane/metadata/android/`; keep the exact product title
+  `OpenI2Pd`, list those fixtures in `docs/file-headers.md`, and treat
+  editorial review plus store validation as pending until manual release
+  work.
 
 - Keep the five navigation destinations synchronized with the bottom bar,
   landscape rail, width resources, saved back stack and tests. More owns

@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: cross.
+OpenI2Pd: cross.
 
 Documents project documentation.
 
@@ -12,7 +12,7 @@ Cross-compilation
 =================
 
 > **Status:** no supported cross-compilation workflow is maintained for
-> openi2pd. Builds are validated only natively in manual CI.
+> OpenI2Pd. Builds are validated only natively in manual CI.
 
 The supported build paths are native CMake builds:
 

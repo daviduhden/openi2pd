@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: openbsd validation.
+OpenI2Pd: openbsd validation.
 
 Documents project documentation.
 
@@ -420,7 +420,7 @@ modified by this review.
 
 | Port / role | Earlier `exec` / `error` | Current disposition | Required OpenBSD evidence |
 |---|---|---|---|
-| openi2pd core | Startup could grant `exec`; `error` was a known token, with no generated grant found | All children precede first pledge; startup/runtime builders reject both; null execpromises | Startup unwind, reseed, shutdown and long-running workload |
+| OpenI2Pd core | Startup could grant `exec`; `error` was a known token, with no generated grant found | All children precede first pledge; startup/runtime builders reject both; null execpromises | Startup unwind, reseed, shutdown and long-running workload |
 | Log supervisor | `exec` supported replacement; no generated `error` found | `stdio proc`; one active and one reserve child, both configured before pledge; no replacement exec; promotion honors backoff and restarts readiness accounting | Reserve promotion, child reaping and bounded log loss after exhaustion |
 | Torrent storage broker | `stdio proc exec sendfd`; no generated `error` found | Broker role refused, pre-created storage workers use inherited roots | Worker provisioning requires manual validation |
 | Storage/log workers | Neither generated promise found | Typed IPC and role-specific storage/log descriptors; install their own policy after startup exec | Descriptor authority, filesystem confinement and negative capability tests |

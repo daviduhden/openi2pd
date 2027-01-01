@@ -1,7 +1,7 @@
 # See the LICENSE file at the top of the project tree for copyright and
 # license details.
 #
-# openi2pd: i2pd.spec.
+# OpenI2Pd: i2pd.spec.
 #
 # Fedora RPM spec for the prebuilt static musl i2pd binary. The inputs
 # come from contrib/static/package.sh: Source0 is the binary under the
@@ -15,7 +15,7 @@
 Name:           i2pd
 Version:        %{ver}
 Release:        %{rel}
-Summary:        openi2pd I2P router written in C++ (static build)
+Summary:        OpenI2Pd I2P router written in C++ (static build)
 License:        BSD-3-Clause AND Apache-2.0 AND BSL-1.0 AND Zlib AND MIT AND GPL-3.0-or-later WITH GCC-exception-3.1
 URL:            https://github.com/daviduhden/openi2pd
 Source0:        i2pd-%{_target_cpu}
@@ -28,7 +28,7 @@ Requires: logrotate
 Recommends: ca-certificates
 
 %description
-openi2pd is an I2P router written in C++. This fully static binary (musl,
+OpenI2Pd is an I2P router written in C++. This fully static binary (musl,
 bundled OpenSSL, Boost, zlib and miniupnpc) does not depend on the
 distribution release.
 

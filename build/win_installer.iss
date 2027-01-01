@@ -4,8 +4,8 @@
 ; Package the native router, terminal client and offline manual.
 ;
 
-#define I2Pd_AppName "openi2pd"
-#define I2Pd_Publisher "openi2pd contributors"
+#define I2Pd_AppName "OpenI2Pd"
+#define I2Pd_Publisher "OpenI2Pd contributors"
 
 #ifndef I2Pd_Manual
   #error Pass the generated openi2pd.chm path as I2Pd_Manual
@@ -48,9 +48,9 @@ AppVersion={#I2Pd_TextVer}
 AppPublisher={#I2Pd_Publisher}
 
 ; DefaultDirName is retained for upgrade compatibility; the visible
-; product name and all new artwork use openi2pd.
+; product name and all new artwork use OpenI2Pd.
 DefaultDirName={pf}\Open I2Pd
-DefaultGroupName=openi2pd
+DefaultGroupName=OpenI2Pd
 UninstallDisplayIcon={app}\i2pd.exe
 OutputDir=.
 OutputBaseFilename=setup_open-i2pd_v{#I2Pd_TextVer}
@@ -98,35 +98,35 @@ Name: "zhHans"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 #endif
 
 [CustomMessages]
-en.RouterHint=Start the openi2pd router
-en.ConsoleHint=Monitor and control your running openi2pd router in a terminal
-en.MailHint=Open the standalone openi2pd mail client
-en.IrcHint=Open the openi2pd IRC client
-en.ManualHint=Open the offline openi2pd manual in English
-en.ReadmeHint=Read the openi2pd project overview in English
+en.RouterHint=Start the OpenI2Pd router
+en.ConsoleHint=Monitor and control your running OpenI2Pd router in a terminal
+en.MailHint=Open the standalone OpenI2Pd mail client
+en.IrcHint=Open the OpenI2Pd IRC client
+en.ManualHint=Open the offline OpenI2Pd manual in English
+en.ReadmeHint=Read the OpenI2Pd project overview in English
 #ifdef I2Pd_Spanish
-es.RouterHint=Inicia el router openi2pd
-es.ConsoleHint=Supervisa y controla desde el terminal tu router openi2pd en ejecución
-es.MailHint=Abre el cliente de correo independiente de openi2pd
-es.IrcHint=Abre el cliente IRC de openi2pd
-es.ManualHint=Abre el manual local de openi2pd en inglés
-es.ReadmeHint=Lee la presentación del proyecto openi2pd en inglés
+es.RouterHint=Inicia el router OpenI2Pd
+es.ConsoleHint=Supervisa y controla desde el terminal tu router OpenI2Pd en ejecución
+es.MailHint=Abre el cliente de correo independiente de OpenI2Pd
+es.IrcHint=Abre el cliente IRC de OpenI2Pd
+es.ManualHint=Abre el manual local de OpenI2Pd en inglés
+es.ReadmeHint=Lee la presentación del proyecto OpenI2Pd en inglés
 #endif
 #ifdef I2Pd_Russian
-ru.RouterHint=Запустить маршрутизатор openi2pd
-ru.ConsoleHint=Следите за работой маршрутизатора openi2pd и управляйте им в терминале
-ru.MailHint=Открыть отдельный почтовый клиент openi2pd
-ru.IrcHint=Открыть IRC-клиент openi2pd
-ru.ManualHint=Открыть локальное руководство по openi2pd на английском языке
-ru.ReadmeHint=Прочитать описание проекта openi2pd на английском языке
+ru.RouterHint=Запустить маршрутизатор OpenI2Pd
+ru.ConsoleHint=Следите за работой маршрутизатора OpenI2Pd и управляйте им в терминале
+ru.MailHint=Открыть отдельный почтовый клиент OpenI2Pd
+ru.IrcHint=Открыть IRC-клиент OpenI2Pd
+ru.ManualHint=Открыть локальное руководство по OpenI2Pd на английском языке
+ru.ReadmeHint=Прочитать описание проекта OpenI2Pd на английском языке
 #endif
 #ifdef I2Pd_ChineseSimplified
-zhHans.RouterHint=启动 openi2pd 路由器
-zhHans.ConsoleHint=在终端中监控和管理正在运行的 openi2pd 路由器
-zhHans.MailHint=打开 openi2pd 独立邮件客户端
-zhHans.IrcHint=打开 openi2pd IRC 客户端
-zhHans.ManualHint=打开 openi2pd 英文离线手册
-zhHans.ReadmeHint=阅读 openi2pd 英文项目简介
+zhHans.RouterHint=启动 OpenI2Pd 路由器
+zhHans.ConsoleHint=在终端中监控和管理正在运行的 OpenI2Pd 路由器
+zhHans.MailHint=打开 OpenI2Pd 独立邮件客户端
+zhHans.IrcHint=打开 OpenI2Pd IRC 客户端
+zhHans.ManualHint=打开 OpenI2Pd 英文离线手册
+zhHans.ReadmeHint=阅读 OpenI2Pd 英文项目简介
 #endif
 
 [Files]
@@ -163,11 +163,11 @@ Source: ..\contrib\tunnels.d\*; DestDir: {userappdata}\i2pd\tunnels.d; Flags: on
 [Icons]
 ; Shortcut names are filenames. Localize their descriptions so an
 ; upgrade in a different language updates the same shortcuts.
-Name: "{group}\openi2pd"; Filename: "{app}\i2pd.exe"; Comment: "{cm:RouterHint}"
-Name: "{group}\openi2pd TUI"; Filename: "{app}\i2pd-tui.exe"; IconFilename: {#I2Pd_TuiIcon}; Comment: "{cm:ConsoleHint}"; Flags: createonlyiffileexists
-Name: "{group}\openi2pd Mail"; Filename: "{app}\i2pd-mail.exe"; IconFilename: {#I2Pd_MailIcon}; Comment: "{cm:MailHint}"; Flags: createonlyiffileexists
-Name: "{group}\openi2pd IRC"; Filename: "{app}\i2pd-irc.exe"; IconFilename: {#I2Pd_IrcIcon}; Comment: "{cm:IrcHint}"; Flags: createonlyiffileexists
-Name: "{group}\openi2pd Manual"; Filename: "{win}\hh.exe"; Parameters: """{app}\openi2pd.chm"""; WorkingDir: "{app}"; Comment: "{cm:ManualHint}"
+Name: "{group}\OpenI2Pd"; Filename: "{app}\i2pd.exe"; Comment: "{cm:RouterHint}"
+Name: "{group}\OpenI2Pd TUI"; Filename: "{app}\i2pd-tui.exe"; IconFilename: {#I2Pd_TuiIcon}; Comment: "{cm:ConsoleHint}"; Flags: createonlyiffileexists
+Name: "{group}\OpenI2Pd Mail"; Filename: "{app}\i2pd-mail.exe"; IconFilename: {#I2Pd_MailIcon}; Comment: "{cm:MailHint}"; Flags: createonlyiffileexists
+Name: "{group}\OpenI2Pd IRC"; Filename: "{app}\i2pd-irc.exe"; IconFilename: {#I2Pd_IrcIcon}; Comment: "{cm:IrcHint}"; Flags: createonlyiffileexists
+Name: "{group}\OpenI2Pd Manual"; Filename: "{win}\hh.exe"; Parameters: """{app}\openi2pd.chm"""; WorkingDir: "{app}"; Comment: "{cm:ManualHint}"
 Name: "{group}\Readme"; Filename: "{app}\Readme.txt"; Comment: "{cm:ReadmeHint}"
 
 ; Inno Setup removes its own installed files. Preserve operator files

@@ -1,7 +1,7 @@
 # See the LICENSE file at the top of the project tree for copyright
 # and license details.
 #
-# openi2pd: usr.bin.i2pd-tui.
+# OpenI2Pd: usr.bin.i2pd-tui.
 #
 # AppArmor profile for the packaged ncurses TUI client. It permits
 # terminal I/O, read-only configuration under /etc/i2pd and the default

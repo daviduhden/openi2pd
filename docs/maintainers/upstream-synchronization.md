@@ -5,7 +5,7 @@ and license details.
 
 # Upstream synchronization, attribution and licensing
 
-openi2pd adapts selected changes from the PurpleI2P projects while
+OpenI2Pd adapts selected changes from the PurpleI2P projects while
 maintaining its own C++23 architecture, native interfaces and release
 identity. The detailed upstream comparison and behavior matrix are in
 [upstream sources and maintenance](../upstream-sync.md). This page describes

@@ -1,9 +1,9 @@
 # See the LICENSE file at the top of the project tree for copyright
 # and license details.
 #
-# openi2pd: net-vpn/openi2pd.
+# OpenI2Pd: net-vpn/openi2pd.
 #
-# Local Gentoo overlay ebuild template for openi2pd 4.3.0. The package
+# Local Gentoo overlay ebuild template for OpenI2Pd 4.3.1. The package
 # builds with CMake and Ninja, installs exactly one service definition
 # through the CMake Service component (OpenRC by default, systemd when
 # the USE flag is enabled), preserves the i2pd technical paths and
@@ -13,13 +13,13 @@
 # checksum for this template. Verify the published release archive and
 # generate a local Manifest on a Gentoo host before merging.
 #
-# Maintainer: openi2pd maintainers <daviduhden@users.noreply.github.com>
+# Maintainer: OpenI2Pd maintainers <daviduhden@users.noreply.github.com>
 
 EAPI=8
 
 inherit cmake
 
-DESCRIPTION="C++ I2P router with native TUI, BitTorrent client and tools"
+DESCRIPTION="OpenI2Pd C++ I2P router with native TUI, BitTorrent client and tools"
 HOMEPAGE="https://github.com/daviduhden/openi2pd"
 SRC_URI="https://github.com/daviduhden/openi2pd/releases/download/v${PV}/openi2pd-${PV}-source.tar.gz"
 

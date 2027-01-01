@@ -1,19 +1,19 @@
 # See the LICENSE file at the top of the project tree for copyright
 # and license details.
 #
-# openi2pd: PKGBUILD (Artix Linux s6 service).
+# OpenI2Pd: PKGBUILD (Artix Linux s6 service).
 #
 # Installs the s6-rc source definition from the upstream release
 # archive under Artix's /etc/s6/sv layout. It is a source definition
 # for s6-rc, not a live supervision directory, and is not enabled or
 # started at install time.
 #
-# Maintainer: openi2pd maintainers <daviduhden@users.noreply.github.com>
+# Maintainer: OpenI2Pd maintainers <daviduhden@users.noreply.github.com>
 
 pkgname=openi2pd-s6
 pkgver=4.3.0
 pkgrel=1
-pkgdesc='s6-rc service scripts for openi2pd'
+pkgdesc='s6-rc service scripts for OpenI2Pd'
 arch=('any')
 url='https://github.com/daviduhden/openi2pd'
 license=('BSD-3-Clause')

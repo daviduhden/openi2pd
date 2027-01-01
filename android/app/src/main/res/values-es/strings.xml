@@ -91,7 +91,7 @@ Defines native Android application resources.
 
     <string name="menu_item_battery_optimizations_str">Optimización de batería</string>
     <string name="battery_optimizations_enabled">Optimización de batería activada</string>
-    <string name="battery_optimizations_enabled_dialog">Tu Android está aplicando optimizaciones de batería agresivas a openi2pd, lo que puede provocar que el daemon se cierre sin ninguna otra causa.\n\nAhora se te pedirá permiso para desactivarlas.</string>
+    <string name="battery_optimizations_enabled_dialog">Tu Android está aplicando optimizaciones de batería agresivas a OpenI2Pd, lo que puede provocar que el daemon se cierre sin ninguna otra causa.\n\nAhora se te pedirá permiso para desactivarlas.</string>
     <string name="os_version_does_not_support_battery_optimizations_show_os_dialog_api">La versión de Android de este dispositivo no permite mostrar el diálogo de optimización de batería para aplicaciones.</string>
 
     <string name="tunnels_reloading">Recargando la configuración de túneles…</string>
@@ -336,7 +336,7 @@ Defines native Android application resources.
     <string name="mail_empty">Buzón vacío</string>
     <string name="mail_received">De %1$s\nAsunto · %2$s\n\n%3$s</string>
     <string name="about_title">Acerca de</string>
-    <string name="about_intro">Un router I2P nativo para Android, creado con la identidad visual de openi2pd.</string>
+    <string name="about_intro">Un router I2P nativo para Android, creado con la identidad visual de OpenI2Pd.</string>
     <string name="about_version_label">Versión</string>
     <string name="about_version_format">%1$s (compilación %2$d)</string>
     <string name="about_abi_label">ABI del dispositivo</string>
@@ -345,7 +345,7 @@ Defines native Android application resources.
     <string name="about_build_release">Compilación de versión</string>
     <string name="about_data_directory_label">Directorio de datos</string>
     <string name="about_license_label">Licencia</string>
-    <string name="about_license_summary">openi2pd se distribuye bajo la licencia BSD 3-Clause. Los avisos de copyright y atribución del proyecto original i2pd-android se conservan en el código fuente y en los archivos de licencia.</string>
+    <string name="about_license_summary">OpenI2Pd se distribuye bajo la licencia BSD 3-Clause. Los avisos de copyright y atribución del proyecto original i2pd-android se conservan en el código fuente y en los archivos de licencia.</string>
     <string name="about_repository_label">Repositorio de código fuente</string>
     <string name="about_data_unavailable">No disponible</string>
     <string name="data_dir_status_pending">El directorio de datos del router está pendiente de validación acotada.</string>
@@ -384,7 +384,7 @@ Defines native Android application resources.
     <string name="pref_dynamic_unavailable">Este dispositivo no admite colores dinámicos.</string>
     <string name="pref_dynamic_paused">Desactiva el contraste alto para usar colores dinámicos.</string>
     <string name="pref_contrast">Contraste alto</string>
-    <string name="pref_contrast_summary">Resalta el texto, los controles y los contornos con la paleta de openi2pd.</string>
+    <string name="pref_contrast_summary">Resalta el texto, los controles y los contornos con la paleta de OpenI2Pd.</string>
     <string name="pref_protect">Bloquear capturas de pantalla</string>
     <string name="pref_protect_summary">Pide a Android que bloquee las capturas en las pantallas y los diálogos de la aplicación. Las notificaciones y otras aplicaciones quedan fuera de esta protección. El correo siempre está protegido.</string>
     <string name="pref_network_guidance">Los cambios de red se aplican al volver a iniciar el router. Mantén activados al menos una versión de IP y un transporte.</string>
@@ -1166,10 +1166,10 @@ Defines native Android application resources.
     <string name="torrent_inbox_empty">No se encontraron documentos torrent utilizables</string>
     <string name="torrent_inbox_review">Elige un torrent para importar (hasta 8 visibles)</string>
     <string name="torrent_magnet_none">No hay trackers aptos en esta página</string>
-    <string name="setup_title">Configurar openi2pd</string>
+    <string name="setup_title">Configurar OpenI2Pd</string>
     <string name="setup_step">Paso %1$d de %2$d</string>
     <string name="setup_welcome_title">Un router privado en tu dispositivo</string>
-    <string name="setup_welcome_body">openi2pd ejecuta el router I2P localmente sin cuenta ni consola web. El tráfico permanece en este dispositivo y en sus pares I2P elegidos. Revisa los pasos siguientes para elegir permisos opcionales y el comportamiento en segundo plano.</string>
+    <string name="setup_welcome_body">OpenI2Pd ejecuta el router I2P localmente sin cuenta ni consola web. El tráfico permanece en este dispositivo y en sus pares I2P elegidos. Revisa los pasos siguientes para elegir permisos opcionales y el comportamiento en segundo plano.</string>
     <string name="setup_permissions_title">Permisos opcionales</string>
     <string name="setup_permissions_body">Las notificaciones muestran el estado del servicio en primer plano. En Android 17 y versiones posteriores, el acceso a la red local permite que UPnP configure la pasarela. Ambos permisos son opcionales; el router puede funcionar sin ellos.</string>
     <string name="setup_permission_notifications">Notificaciones</string>

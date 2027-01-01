@@ -5,7 +5,7 @@ and license details.
 
 # openi2pd-dinit (Artix Linux)
 
-Data-only dinit service package for openi2pd. It depends on `openi2pd` and
+Data-only dinit service package for OpenI2Pd. It depends on `openi2pd` and
 `dinit>=0.19`, conflicts with the other `init-openi2pd` providers and with
 the upstream `i2pd` dinit package, and installs only:
 
@@ -25,14 +25,18 @@ and `dinitctl stop i2pd` according to the installed Artix dinit setup.
 
 ## Local validation and use
 
+The artifact names below show the expected 4.3.1 build after the
+post-publication version bump; the tracked recipe remains pinned to the
+4.3.0 source archive until then.
+
 ```sh
 cd contrib/artix/openi2pd-dinit
 makepkg --printsrcinfo > /tmp/openi2pd-dinit.SRCINFO
 diff -u .SRCINFO /tmp/openi2pd-dinit.SRCINFO
 namcap PKGBUILD
 makepkg --syncdeps --cleanbuild
-namcap openi2pd-dinit-4.2.0-1-any.pkg.tar.zst
-sudo pacman -U ./openi2pd-dinit-4.2.0-1-any.pkg.tar.zst
+namcap openi2pd-dinit-4.3.1-1-any.pkg.tar.zst
+sudo pacman -U ./openi2pd-dinit-4.3.1-1-any.pkg.tar.zst
 sudo pacman -Rns openi2pd-dinit
 ```
 
@@ -40,7 +44,8 @@ Validate in an Artix `artools`/`artix-chroot` clean chroot or disposable
 environment; these files do not build, install or start services locally.
 Upgrade by rebuilding for a new `pkgver`/`pkgrel` and installing with
 `pacman -U`. Update `pkgver`, source URL and `sha256sums` from the official
-release asset for a new release, keep the upstream `contrib/dinit/i2pd`
+release asset after publication for a new release while keeping the tracked
+4.3.0 pin until then, keep the upstream `contrib/dinit/i2pd`
 path synchronized, and regenerate `.SRCINFO` with
 `makepkg --printsrcinfo > .SRCINFO`. No AUR or repository publication is
 implied.

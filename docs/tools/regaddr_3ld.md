@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: regaddr 3ld.
+OpenI2Pd: regaddr 3ld.
 
 Documents project documentation.
 

@@ -1,4 +1,4 @@
-openi2pd OpenBSD port template
+OpenI2Pd OpenBSD port template
 ==============================
 
 This directory is a template for the external OpenBSD `net/i2pd` ports

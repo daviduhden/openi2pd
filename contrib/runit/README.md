@@ -2,9 +2,9 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: README.
+OpenI2Pd: README.
 
-Documents the runit service tree for the openi2pd router.
+Documents the runit service tree for the OpenI2Pd router.
 
 -->
 

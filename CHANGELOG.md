@@ -7,6 +7,33 @@ openi2pd: Changelog.
 
 # Changelog
 
+## 4.3.1 — 2027-01-01
+
+- **Display name.** Use the exact visible product name `OpenI2Pd` across
+  CLI/TUI/mail/IRC/Windows text, terminal marks, accessible SVG titles,
+  manual pages, desktop/AppStream entries, PE metadata, installer labels,
+  Android labels and all four localized catalogs/Fastlane metadata, Sass
+  service descriptions and current documentation while preserving lowercase
+  technical identifiers, executables, package/artifact/path/URL names,
+  services, IPC/protocol formats, Android IDs/actions/storage/signing, the
+  legacy `open-i2pd` token and historical records. Canonical vector wordmark
+  artwork and `logo-original.png` remain unchanged.
+- **Version and packaging metadata.** Advance product, Android, manual,
+  `i2pdctl`, Windows resource source and distribution recipes to 4.3.1;
+  Android uses `versionName "4.3.1"`, base `versionCode 4030100` with
+  arm64-v8a `4030103`, x86_64 `4030104` and universal `4030105`. Keep
+  Arch/Artix/Homebrew/RPM source pins on the verified 4.3.0 archive until
+  the post-publication metadata write uses the real 4.3.1 digest, and
+  update the release-preparation recovery baseline to v4.3.0.
+- **Validation maintenance since 4.3.0.** Include the post-4.3.0
+  deterministic visual/Android device/Windows PE validation workflows,
+  tests and script fixes, optional packaging validation-lane prerequisite
+  fixes and Android shortcut device-test corrections. Extend
+  `validation.yml` `visual-assets` to render the canonical GitHub social
+  preview SVG to a 1280×640 PNG artifact in Actions for manual upload.
+  No I2P 0.9.71/network 2/worker IPC 8/TUI protocol 1/ABI or dependency
+  floor changes.
+
 ## 4.3.0 — 2027-01-01
 
 - **Native Unix applications.** Add optional `i2pd-mail` (POP3, read-only
@@ -194,10 +221,13 @@ openi2pd: Changelog.
   storage reads. Restore address book metadata and entries together.
 
 See the [release notes](docs/releases/4.3.0.md) for upgrade instructions,
-checksum verification and known limits. Publication is pending; no signed
-`v4.3.0` tag, commit, artifact digest, checksum or fresh CI result is
-claimed until the manual validation campaign completes, and no branding or
-device visual verification is claimed for the candidate changes.
+checksum verification and known limits. Published 2027-01-01 as
+stable/latest from signed annotated tag `v4.3.0` (object
+`f10597a4aa577bb576b607ceaa308306e1ce0616`) on validated main commit
+`089cd1795af0a3ed90bff25fcda3a1b0bda32d08`; all 18 required manual
+workflows passed on that commit and all 104 public assets were verified.
+Residual manual visual/PE-resource/installer, device-only Android and
+optional-lane checks remain pending and are not claimed as runtime evidence.
 
 ## 4.2.0 — 2026-12-27
 

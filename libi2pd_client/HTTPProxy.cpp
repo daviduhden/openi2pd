@@ -147,7 +147,7 @@ namespace proxy
 	static constexpr std::string_view pageHead
 		= "<head>\r\n"
 		  "  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\r\n"
-		  "  <title>openi2pd HTTP proxy</title>\r\n"
+		  "  <title>OpenI2Pd HTTP proxy</title>\r\n"
 		  "  <style type=\"text/css\">\r\n"
 		  "    body { font: 100%/1.5em sans-serif; margin: 0; padding: 1.5em; background: #F7FAFC; color: #162737; "
 		  "}\r\n"

@@ -167,10 +167,16 @@ a TUI client.
   `docs/assets/branding/guidelines/` may require coordinator/validator-owner
   allowlist alignment. `tools/scripts/sync-branding-assets.sh` is the safe
   canonical-to-mirror workflow; static-only sessions inspect and do not run
-  helpers, validators, renderers or generators locally. Social preview rasters
-  are not generated locally and no tracking/external badge/font services are
-  added. Keep `docs/design/`, `assets/branding/guidelines/` and
-  `docs/assets/branding/guidelines/` copies byte-identical.
+  helpers, validators, renderers or generators locally. Social-preview
+  raster generation occurs only in authorized CI, never locally or in
+  static-only sessions, and upload requires explicit authorization; no
+  tracking/external badge/font services are added. Current visible labels and
+  docs use exact `OpenI2Pd` while technical filenames/IDs, package/script
+  names and historical records retain existing spelling; never global-replace
+  lowercase `openi2pd`; supplied vector wordmark/logo artwork and
+  `logo-original.png` remain unchanged. Keep `docs/design/`,
+  `assets/branding/guidelines/` and `docs/assets/branding/guidelines/` copies
+  byte-identical.
 
 Check cgo flags on the joined build command in its named step. A
 comment or another step cannot establish that the link requires the

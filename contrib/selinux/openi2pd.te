@@ -1,7 +1,7 @@
 # See the LICENSE file at the top of the project tree for copyright
 # and license details.
 #
-# openi2pd: SELinux targeted policy module.
+# OpenI2Pd: SELinux targeted policy module.
 #
 # Confines the router core, its Linux privilege-separation workers and
 # the interactive TUI. The core retains legacy network and state-write

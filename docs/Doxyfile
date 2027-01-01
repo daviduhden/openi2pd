@@ -1,7 +1,7 @@
 # See the LICENSE file at the top of the project tree for copyright
 # and license details.
 #
-# openi2pd: Doxyfile.
+# OpenI2Pd: Doxyfile.
 #
 # Doxygen configuration for the C++ API with recursive scanning, HTML output
 # under docs/generated and LaTeX output disabled.
@@ -41,7 +41,7 @@ DOXYFILE_ENCODING      = UTF-8
 # title of most generated pages and in a few other places.
 # The default value is: My Project.
 
-PROJECT_NAME           = "openi2pd"
+PROJECT_NAME           = "OpenI2Pd"
 
 # The PROJECT_NUMBER tag can be used to enter a project or revision number. This
 # could be handy for archiving the generated documentation or if some version

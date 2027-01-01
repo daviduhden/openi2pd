@@ -733,7 +733,7 @@ ok( $server_port > 0, 'fake I2PControl server is listening' );
     is( $code, 1, 'unavailable URL exits 1' );
     my $unavailable = qr/ I2PControl\ URL\ is\ unavailable\. /x;
     my $advice =
-      qr/ Check\ your\ openi2pd\ settings\ and\ network\ connection\. /x;
+      qr/ Check\ your\ OpenI2Pd\ settings\ and\ network\ connection\. /x;
     like(
         $out,
         qr/ $unavailable [ ] $advice /x,

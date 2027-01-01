@@ -1,18 +1,18 @@
 # See the LICENSE file at the top of the project tree for copyright
 # and license details.
 #
-# openi2pd: PKGBUILD (Artix Linux dinit service).
+# OpenI2Pd: PKGBUILD (Artix Linux dinit service).
 #
 # Installs only the dinit service description from the upstream
 # release archive under Artix's /etc/dinit.d layout. The service is not
 # enabled or started at install time and requires dinit 0.19 or newer.
 #
-# Maintainer: openi2pd maintainers <daviduhden@users.noreply.github.com>
+# Maintainer: OpenI2Pd maintainers <daviduhden@users.noreply.github.com>
 
 pkgname=openi2pd-dinit
 pkgver=4.3.0
 pkgrel=1
-pkgdesc='dinit service scripts for openi2pd'
+pkgdesc='dinit service scripts for OpenI2Pd'
 arch=('any')
 url='https://github.com/daviduhden/openi2pd'
 license=('BSD-3-Clause')

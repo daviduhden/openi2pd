@@ -1,3 +1,11 @@
+i2pd (4.3.1-1) unstable; urgency=medium
+
+  * Prepare OpenI2Pd 4.3.1 with the visible product name OpenI2Pd while the
+    package, service, configuration and data names remain i2pd and i2pd-tui.
+    Restart the service after upgrading.
+
+ -- David Uhden Collado <david@uhden.dev>  Fri, 01 Jan 2027 12:00:00 +0000
+
 i2pd (4.3.0-1) unstable; urgency=medium
 
   * Upgrade i2pd and i2pd-tui together. Existing service and data paths,

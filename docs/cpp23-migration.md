@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: cpp23 migration.
+OpenI2Pd: cpp23 migration.
 
 Documents project documentation.
 

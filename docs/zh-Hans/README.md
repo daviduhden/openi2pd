@@ -3,15 +3,15 @@ See the LICENSE file at the top of the project tree for copyright
 and license details.
 -->
 
-# openi2pd 快速入门
+# OpenI2Pd 快速入门
 
 [English](../user-guide/getting-started.md) · [Español](../es/README.md) · [Русский](../ru/README.md) · 简体中文
 
-openi2pd 让应用通过本机上的 I2P 路由器接入 I2P 网络。每个应用都需要单独配置。下文链接指向英文详细指南。
+OpenI2Pd 让应用通过本机上的 I2P 路由器接入 I2P 网络。每个应用都需要单独配置。下文链接指向英文详细指南。
 
 ## 安装和启动
 
-请按[安装指南](../user-guide/install.md)选择适合系统的 openi2pd 软件包。如果终端客户端单独打包，请一并安装。确认设备能上网，系统时间准确。
+请按[安装指南](../user-guide/install.md)选择适合系统的 OpenI2Pd 软件包。如果终端客户端单独打包，请一并安装。确认设备能上网，系统时间准确。
 
 如果已安装系统服务，请按[服务管理指南](../service-management.md)操作。在使用项目所提供的 systemd 单元的 Linux 系统上，运行 `sudo systemctl start i2pd.service`，再用 `systemctl status i2pd.service` 确认服务已启动。管理员可运行 `sudo -u i2pd i2pd-tui --service --lang zh-Hans` 打开控制台。
 

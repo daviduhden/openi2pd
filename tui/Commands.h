@@ -151,7 +151,7 @@ inline constexpr auto Registry = std::to_array<Command> ({
 	{ Action::DescribeKey, "describe-key", "key", "Describe the next key" },
 	{ Action::DescribeCommand, "describe-command", "describe", "Command reference", Scope::Local, Argument::Command },
 	{ Action::Wizard, "open-quick-start", "welcome", "Getting started" },
-	{ Action::About, "show-about", "about", "About openi2pd" },
+	{ Action::About, "show-about", "about", "About OpenI2Pd" },
 	{ Action::Refresh, "refresh-current-view", "refresh", "Refresh view", Scope::Local, Argument::Absent, 'r' },
 	{ Action::Palette, "switch-view", "palette", "Command palette" },
 	{ Action::CommandLine, "execute-command", "", "Enter a command" },

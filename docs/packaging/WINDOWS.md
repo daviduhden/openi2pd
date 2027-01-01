@@ -68,11 +68,11 @@ shortcut even if the installer language changes.
 
 | Shortcut | Purpose |
 |---|---|
-| **openi2pd** | Start the router with the current user's configuration. |
-| **openi2pd TUI** | Connect to the running router through the user's local named pipe. |
-| **openi2pd Mail** | Open `i2pd-mail.exe` when the optional client is installed. |
-| **openi2pd IRC** | Open `i2pd-irc.exe` when the optional client is installed. |
-| **openi2pd Manual** | Open the installed English manual in Windows HTML Help. |
+| **OpenI2Pd** | Start the router with the current user's configuration. |
+| **OpenI2Pd TUI** | Connect to the running router through the user's local named pipe. |
+| **OpenI2Pd Mail** | Open `i2pd-mail.exe` when the optional client is installed. |
+| **OpenI2Pd IRC** | Open `i2pd-irc.exe` when the optional client is installed. |
+| **OpenI2Pd Manual** | Open the installed English manual in Windows HTML Help. |
 | **Readme** | Open the installed project overview. |
 
 The TUI, Mail and IRC entries use `createonlyiffileexists`, so an optional
@@ -94,7 +94,7 @@ tooling; when a distinct file exists, the matching `I2PD_APP_ICON_*` macro
 selects it in the resource script and the installer installs and prefers it.
 Until then, each client's shortcut falls back to the `i2pd.exe` icon (the
 router and Setup keep using `Win32/openi2pd.ico`). The visible product name is
-`openi2pd` while the installer directory `Open I2Pd`, AppID and
+`OpenI2Pd` while the installer directory `Open I2Pd`, AppID and
 `setup_open-i2pd_v...` artifact prefix remain frozen upgrade identities.
 Follow the
 [brand guidelines](../design/BRAND-GUIDELINES.md) and
@@ -178,7 +178,7 @@ unverified CHM.
 absolute path as `/dI2Pd_Manual` to `ISCC.exe`. `win_installer.iss`
 fails to compile unless `I2Pd_Manual`, `I2Pd_TextVer` and `I2Pd_Ver`
 are all defined. Inno Setup installs the CHM next to `i2pd.exe` and
-adds the Start menu **openi2pd Manual** shortcut; uninstall removes
+adds the Start menu **OpenI2Pd Manual** shortcut; uninstall removes
 the installed manual and shortcut. The CHM can contain compiler
 metadata, so identical topic inputs do not by themselves prove
 byte-identical CHM files. See

@@ -37,7 +37,7 @@ and port with these defaults. An update can retain different settings.
 | Application that explicitly supports SAM | SAM | `127.0.0.1:7656` | Disabled |
 
 1. Keep the listener on `127.0.0.1` for use on this device. Enable only the
-   services you need. If openi2pd asks for a restart, finish active work
+   services you need. If OpenI2Pd asks for a restart, finish active work
    first. Check **Network → Client services** for the running state.
 2. Enter the matching proxy type, host and port in the client. Configure it
    to pass names to the proxy and disable direct fallback for I2P

@@ -24,9 +24,12 @@ intentional release change:
 The current published stable release is 4.3.0, signed annotated tag `v4.3.0`
 (object `f10597a4aa577bb576b607ceaa308306e1ce0616`) on commit
 `089cd1795af0a3ed90bff25fcda3a1b0bda32d08`, recorded in
-[the 4.3.0 release notes](../releases/4.3.0.md). The previous release was
-4.2.0, recorded in [the 4.2.0 release notes](../releases/4.2.0.md). A version
-string in `version.h`, a changelog entry or a readiness page is not a
+[the 4.3.0 release notes](../releases/4.3.0.md). The next maintenance
+release, 4.3.1, is in preparation; no `v4.3.1` tag, published asset,
+checksum or fresh exact-SHA validation result exists yet, as recorded in
+[the pending 4.3.1 release notes](../releases/4.3.1.md). The previous release
+was 4.2.0, recorded in [the 4.2.0 release notes](../releases/4.2.0.md). A
+version string in `version.h`, a changelog entry or a readiness page is not a
 published release. Name a version as stable, supported or fixed only when the
 matching immutable tag and verified assets exist, or when the fix is on
 `main` as described by the security policy. Keep future candidate changelog
@@ -45,7 +48,7 @@ from the product version:
 | Internal worker IPC | 8 | Versioned typed frame; mixing worker binaries across incompatible versions is unsupported. TUI protocol is version 1. |
 | Configuration and persisted formats | Per format | Add migrations only with explicit backward/rollback analysis. |
 | Android application ID | `dev.uhden.i2pd` | Namespace is `dev.uhden.i2pd.router`; changing the ID creates a separate installation. |
-| Android version code | Base 4030000; arm64-v8a split 4030003 for 4.3.0 | Must be strictly above every published build for the same application ID and ABI. Retain the production signing certificate. |
+| Android version code | Base 4030100; arm64-v8a split 4030103 for 4.3.1 (published 4.3.0 used base 4030000 and arm64-v8a split 4030003) | Must be strictly above every published build for the same application ID and ABI. Retain the production signing certificate. |
 | Service and path names | `i2pd`, `i2pd.conf`, `~/.i2pd`, `/var/lib/i2pd` | Keep existing service/data paths for package upgrades and state compatibility. |
 
 ## Tags, branches and release identity

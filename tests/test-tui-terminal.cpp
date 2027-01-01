@@ -970,7 +970,7 @@ static void TestThemeCapabilities ()
 static void TestBranding ()
 {
 	using namespace i2p::tui;
-	assert (branding::ProductName == "openi2pd");
+	assert (branding::ProductName == "OpenI2Pd");
 	assert (branding::BrandStatement == "Private routing for the I2P network.");
 	assert (branding::BrandStatement.size () <= 40);
 	assert (branding::Logo (true, false) == branding::AsciiLogo);
@@ -987,20 +987,20 @@ static void TestBranding ()
 		   "|  |   o   |  |\n"
 		   "|  '-------'  |\n"
 		   "'-------------'\n"
-		   "   openi2pd");
+		   "   OpenI2Pd");
 	assert (branding::UnicodeLogo
 		== "╭─────────────╮\n"
 		   "│  ╭───────╮  │\n"
 		   "│  │   ●   │  │\n"
 		   "│  ╰───────╯  │\n"
 		   "╰─────────────╯\n"
-		   "   openi2pd");
-	assert (branding::CompactAscii == "[o] openi2pd");
-	assert (branding::CompactUnicode == "◆ openi2pd");
+		   "   OpenI2Pd");
+	assert (branding::CompactAscii == "[o] OpenI2Pd");
+	assert (branding::CompactUnicode == "◆ OpenI2Pd");
 
 	auto checkAscii = [] (std::string_view mark, int expectedLines, int expectedColumns)
 	{
-		assert (!mark.empty () && mark.find ("openi2pd") != mark.npos);
+		assert (!mark.empty () && mark.find ("OpenI2Pd") != mark.npos);
 		assert (mark.find ('\x1b') == mark.npos && mark.find ('?') == mark.npos);
 		int lines = 1, columns = 0, widest = 0;
 		for (const unsigned char byte : mark)
@@ -1026,7 +1026,7 @@ static void TestBranding ()
 
 	auto checkUnicode = [] (std::string_view mark, int expectedLines, int expectedColumns)
 	{
-		assert (!mark.empty () && mark.find ("openi2pd") != mark.npos);
+		assert (!mark.empty () && mark.find ("OpenI2Pd") != mark.npos);
 		assert (mark.find ('\x1b') == mark.npos);
 		int lines = 1, columns = 0, widest = 0;
 		for (size_t offset = 0; offset < mark.size ();)
@@ -1347,7 +1347,7 @@ static void TestColumnBudget ()
 	// The invariant behind the fix: the fitting prefix never exceeds the
 	// budget when measured in columns, and it stops only where the next
 	// unit would not fit.
-	const std::string_view samples[] = { "openi2pd TUI", cyrillic, wide, combining, "Espa\xC3\xB1ol",
+	const std::string_view samples[] = { "OpenI2Pd TUI", cyrillic, wide, combining, "Espa\xC3\xB1ol",
 		"T\xC3\xBCrk\xC3\xA7"
 		"e",
 		"\xE4\xB8\xAD"

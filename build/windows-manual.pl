@@ -2,7 +2,7 @@
 # See the LICENSE file at the top of the project tree for copyright
 # and license details.
 #
-# openi2pd: Windows compiled HTML Help generator.
+# OpenI2Pd: Windows compiled HTML Help generator.
 #
 # Renders the canonical roff manuals under man/ with mandoc, builds the
 # HTML Help project and CHM with hhc/7-Zip, and verifies that the
@@ -341,7 +341,7 @@ sub write_navigation {
     for my $key ( sort keys %{$pages} ) {
         push @{ $section{ $pages->{$key}{section} } }, $key;
     }
-    my $title = "openi2pd $version Manual";
+    my $title = "OpenI2Pd $version Manual";
     my $home =
       "<h1>$title</h1>\n<p>Command and administration reference.</p>\n";
     my $contents =
@@ -448,10 +448,10 @@ Error log file=manual.log
 Full-text search=Yes
 Index file=manual.hhk
 Language=0x409 English (United States)
-Title=openi2pd $version Manual
+Title=OpenI2Pd $version Manual
 
 [WINDOWS]
-Manual="openi2pd $version Manual","manual.hhc","manual.hhk","index.html","index.html",,,,,0x23520,240,0x104e,[0,0,900,690],,,,,,,0
+Manual="OpenI2Pd $version Manual","manual.hhc","manual.hhk","index.html","index.html",,,,,0x23520,240,0x104e,[0,0,900,690],,,,,,,0
 
 [FILES]
 HHP

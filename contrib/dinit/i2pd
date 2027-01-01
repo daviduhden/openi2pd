@@ -1,7 +1,7 @@
 # See the LICENSE file at the top of the project tree for copyright
 # and license details.
 #
-# openi2pd: i2pd.
+# OpenI2Pd: i2pd.
 #
 # Native dinit service description that supervises i2pd as a native
 # foreground process. i2pd logs to stdout; dinit appends that output to

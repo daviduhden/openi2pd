@@ -27,20 +27,21 @@ same release archive. The base package ships
 repository); their pacman hooks create the `i2pd` account and private
 directories without systemd.
 
-The stable recipe selects 4.3.0 and points to the verified published
-source archive after the post-publication metadata update. Use the Git
+The stable recipe targets 4.3.1 while the checked-in recipe remains pinned
+to the verified published 4.3.0 source archive until the post-publication
+metadata update runs after verified 4.3.1 release publication. Use the Git
 variant to package a reviewed commit from `main`. Install one init package alongside the router.
 The project does not operate a binary repository. See the
 [Pacman guide](PACMAN.md) for the common package checks.
 
 ## Names, conflicts and Artix conventions
 
-The openi2pd packaging uses `openi2pd` package names with `provides` and
+The OpenI2Pd packaging uses `openi2pd` package names with `provides` and
 `conflicts` fields against the upstream naming. The current Artix archive
 convention uses a base package named `i2pd` with init packages
 `i2pd-{openrc,runit,s6,dinit}` and `init-i2pd` provide/conflict markers.
-The openi2pd recipes keep the `openi2pd` names and declare conflicts and
-provides so pacman cannot install openi2pd and upstream `i2pd` (or two init
+The OpenI2Pd recipes keep the `openi2pd` names and declare conflicts and
+provides so pacman cannot install OpenI2Pd and upstream `i2pd` (or two init
 variants) over the same `/usr/bin/i2pd`, `/etc/i2pd` and service paths.
 The exact `provides=()`/`conflicts=()` values, including any
 `init-i2pd` compatibility marker, are defined in each checked-in
@@ -166,7 +167,8 @@ sudo rc-service i2pd stop
 
 Replace `openi2pd-openrc` and the commands with the runit, s6 or dinit
 variant for that test. Exact package filenames come from
-`makepkg --packagelist`.
+`makepkg --packagelist`; 4.3.1 target filenames use 4.3.1 after the
+post-publication metadata update, without a pre-seeded digest.
 
 ## Validation status and limits
 

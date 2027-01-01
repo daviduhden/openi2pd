@@ -2,7 +2,7 @@
 # See the LICENSE file at the top of the project tree for copyright
 # and license details.
 #
-# openi2pd: i2pd.
+# OpenI2Pd: i2pd.
 #
 # OpenBSD rc.d script that runs i2pd as _i2pd with packaged config,
 # tunnel and certificate paths. It delegates start/stop/status/reload to

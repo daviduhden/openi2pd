@@ -580,3 +580,14 @@ jobs:
             exit 1
           fi
           printf 'Rendered and checked %d tracked SVG assets\n' "$rendered"
+          mkdir -p "$GITHUB_WORKSPACE/branding-renders"
+          rsvg-convert --width 1280 --height 640 --output branding-renders/social-preview.png assets/branding/github/social-preview.svg
+          test -s branding-renders/social-preview.png
+          pngcheck -q branding-renders/social-preview.png
+      - name: Upload social preview render
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: github-social-preview
+          path: branding-renders/social-preview.png
+          if-no-files-found: error
+          retention-days: 14

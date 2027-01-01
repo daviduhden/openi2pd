@@ -119,7 +119,7 @@ function(i2pd_require_banner output flag optional)
       "${BINARY} ${flag} exited 0 without printing the version banner. "
       "Captured output:\n${output}")
   endif()
-  if(NOT output MATCHES "openi2pd version [0-9]+\\.[0-9]+")
+  if(NOT output MATCHES "OpenI2Pd version [0-9]+\\.[0-9]+")
     message(FATAL_ERROR
       "${BINARY} ${flag} printed an answer without the version banner (a "
       "truncated write). Captured output:\n${output}")
@@ -131,7 +131,7 @@ i2pd_require_banner("${version_output}" --version ${captured_banner_optional})
 
 include("${CMAKE_CURRENT_LIST_DIR}/../build/cmake_modules/Version.cmake")
 set_version("${CMAKE_CURRENT_LIST_DIR}/../libi2pd/version.h" product)
-string(FIND "${version_output}" "openi2pd version ${product} " banner)
+string(FIND "${version_output}" "OpenI2Pd version ${product} " banner)
 if(NOT version_output STREQUAL "" AND banner EQUAL -1)
   message(FATAL_ERROR "Unexpected product version, expected ${product}")
 endif()
@@ -156,8 +156,13 @@ if(NOT help_output STREQUAL "" AND NOT help_output MATCHES "Show this message")
     "${BINARY} --help did not render the option table (the 'help' option "
     "description is missing). Captured output:\n${help_output}")
 endif()
+if(NOT help_output STREQUAL "" AND NOT help_output MATCHES "Show OpenI2Pd version")
+  message(FATAL_ERROR
+    "${BINARY} --help did not use the OpenI2Pd display name for '--version'. "
+    "Captured output:\n${help_output}")
+endif()
 
 message(STATUS "i2pd: --version and --help terminated with a successful exit status")
-if(version_output MATCHES "openi2pd version" AND help_output MATCHES "Show this message")
+if(version_output MATCHES "OpenI2Pd version" AND help_output MATCHES "Show OpenI2Pd version")
   message(STATUS "i2pd: the version banner and the option table were captured")
 endif()

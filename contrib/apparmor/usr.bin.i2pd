@@ -1,7 +1,7 @@
 # See the LICENSE file at the top of the project tree for copyright
 # and license details.
 #
-# openi2pd: usr.bin.i2pd.
+# OpenI2Pd: usr.bin.i2pd.
 #
 # AppArmor profile for the packaged i2pd daemon. It permits the
 # configuration, data, log, pid and runtime paths used by the service

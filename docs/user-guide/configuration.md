@@ -3,8 +3,8 @@ See the LICENSE file at the top of the project tree for copyright
 and license details.
 -->
 
-openi2pd configuration
-==================
+OpenI2Pd configuration
+======================
 
 Use `i2pd.conf` for the router and its built-in listeners. Define individual
 client and server tunnels in [tunnels.conf](tunnels.md). Start with an
@@ -635,7 +635,7 @@ artifact contents are never logged.
 Option                                 | Description
 -------------------------------------- | --------------------------------------
 upnp.enabled                           | Enable or disable UPnP. Default false for the CLI and true for the Windows GUI and Android app when UPnP is available. Android builds ship `upnp.enabled = true`; Android 17+ also requires the local-network runtime permission.
-upnp.name                              | Name openi2pd appears in UPnP forwardings list. (default: openi2pd)
+upnp.name                              | Name OpenI2Pd appears in UPnP forwardings list. (default: openi2pd)
 
 ### Cryptography
 

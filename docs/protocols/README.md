@@ -21,7 +21,7 @@ The I2P project maintains the following wire specifications.
 - [I2CP](https://i2p.net/en/docs/specs/i2cp/)
 - [SU3](https://i2p.net/en/docs/specs/su3/)
 
-## Following a message through openi2pd
+## Following a message through OpenI2Pd
 
 1. An application uses [SAM or I2CP](../interoperability/clients.md) to
    reach its local router. Streaming and datagrams carry application data.

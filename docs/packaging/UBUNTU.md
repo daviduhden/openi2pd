@@ -18,10 +18,12 @@ separate `i2pd-tui` package. Development sources also support
 [optional build profiles](DEBIAN.md#optional-build-profiles) for Mail and
 IRC. Verify the selected build dependencies in your Ubuntu release.
 
-Use local packages built for your Ubuntu release. The project does not
-operate a PPA or apt repository. Earlier container tests covered package
-operations and payload checks. Booted service startup, upgrades and
-AppArmor enforcement still require separate testing.
+Use local packages built for your Ubuntu release. The 4.3.1 packaging
+preparation targets the `4.3.1-1` revision while `4.3.0-1` remains the
+latest published revision. The project does not operate a PPA or apt
+repository. Earlier container tests covered package operations and payload
+checks. Booted service startup, upgrades and AppArmor enforcement still
+require separate testing.
 
 ## Ubuntu releases and toolchain notes
 
@@ -95,7 +97,7 @@ fallback. See [AppArmor profiles](APPARMOR.md) and
 [Service management](../service-management.md).
 
 Ubuntu's `unattended-upgrades` and phased apt updates manage system packages
-from Ubuntu repositories; they do not upgrade a locally installed openi2pd
+from Ubuntu repositories; they do not upgrade a locally installed OpenI2Pd
 package unless a package source is configured, and no such source exists.
 Local `.deb` upgrades must be performed explicitly and paired with the
 matching `i2pd-tui` version.
@@ -120,8 +122,8 @@ Debian policy and must be revalidated per Ubuntu release.
 Ubuntu may ship an upstream PurpleI2P `i2pd` package in its archive. It has
 the same package name `i2pd` and may install the same `/usr/bin/i2pd`,
 service and `/etc/i2pd` paths, so it is not an automatic update path for
-openi2pd and the two packages must not be installed side by side. Before
-installing a locally built openi2pd package, inspect the current state:
+OpenI2Pd and the two packages must not be installed side by side. Before
+installing a locally built OpenI2Pd package, inspect the current state:
 
 ```sh
 apt-cache policy i2pd i2pd-tui
@@ -131,8 +133,8 @@ dpkg -s i2pd 2>/dev/null | grep -E '^(Version|Maintainer|Homepage):'
 
 Stop the existing router, back up `/etc/i2pd` and `/var/lib/i2pd` privately,
 remove the conflicting distribution package only after reviewing its
-service and conffiles, then install the matching local openi2pd `.deb`
-files. Do not add an Ubuntu archive version as openi2pd support evidence;
+service and conffiles, then install the matching local OpenI2Pd `.deb`
+files. Do not add an Ubuntu archive version as OpenI2Pd support evidence;
 upstream packages do not provide the fork's C++23, TUI, torrent or security
 changes.
 
@@ -142,7 +144,7 @@ The local build and install commands are the common Debian ones:
 
 ```sh
 dpkg-buildpackage -us -uc -b
-sudo apt install ./i2pd_4.3.0-1_amd64.deb ./i2pd-tui_4.3.0-1_amd64.deb
+sudo apt install ./i2pd_4.3.1-1_amd64.deb ./i2pd-tui_4.3.1-1_amd64.deb
 sudo systemctl status i2pd
 sudo service i2pd status
 ```

@@ -9,13 +9,15 @@ openi2pd package and service matrix.
 Use with `SKILL.md`. This is a static inventory; package/service execution is
 manual GitHub Actions CI only. All multi-distribution packaging is
 Implemented / static, Pending CI compilation and Pending CI tests; the
-published 4.1.0 artifacts are historical validated evidence.
+published 4.1.0 artifacts are historical validated evidence. 4.3.0 is the
+latest published release; 4.3.1 preparation is in progress with no published
+4.3.1 packaging validation or results yet.
 
 ## Package surfaces
 
 | Surface | Files | Notes |
 |---|---|---|
-| Debian/Devuan/Ubuntu source package | `debian/` | common package revision `4.3.0-1`; debhelper-compat 13; `3.0 (quilt)` non-native with `Files-Excluded: debian`; `i2pd` + `i2pd-tui`; `I2PD_SERVICE_MANAGER=none`; direct static sysusers/tmpfiles install (no `dh_installsysusers --no-scripts`/`dh_installtmpfiles`); standard `dh_installsystemd` snippets; `dpkg-statoverride` guards; collision-safe preinst certificate move; nonrecursive purge preserving admin `/etc/i2pd` files; SysV fallback for Devuan; Ubuntu `.ddeb` debug symbols |
+| Debian/Devuan/Ubuntu source package | `debian/` | common prepared package revision `4.3.1-1` (4.3.0 latest published; no 4.3.1 package validation yet); debhelper-compat 13; `3.0 (quilt)` non-native with `Files-Excluded: debian`; `i2pd` + `i2pd-tui`; `I2PD_SERVICE_MANAGER=none`; direct static sysusers/tmpfiles install (no `dh_installsysusers --no-scripts`/`dh_installtmpfiles`); standard `dh_installsystemd` snippets; `dpkg-statoverride` guards; collision-safe preinst certificate move; nonrecursive purge preserving admin `/etc/i2pd` files; SysV fallback for Devuan; Ubuntu `.ddeb` debug symbols |
 | Static Debian bundle | `contrib/static/debian/`, `contrib/static/package.sh` | separate manifests; `3.0 (native)`; `Recommends: ca-certificates, logrotate`; bundled notices/copyright; `SOURCE_DATE_EPOCH`-aware changelog date; may omit AppArmor/SELinux (pending decision) |
 | AppArmor | `contrib/apparmor/usr.bin.i2pd`, `contrib/apparmor/usr.bin.i2pd-tui`, `docker-i2pd` | router/TUI profiles and container sample; `dh_apparmor` router/TUI loads; optional `apparmor`; anchored `mixr`, narrow ancestor dirs, `ssl_certs`, `/var/lib/i2pd/ rwk`, owner-scoped TUI `~/.i2pd` config/socket (no arbitrary home import/export), container `/home/i2pd/data/ rw` + ancestor reads, comment-stripped complain/unconfined/permissive/dontaudit rejection |
 | Arch Linux | `contrib/arch/openi2pd/`, `contrib/arch/openi2pd-git/` | `PKGBUILD`/`.SRCINFO`/README; CMake/Ninja; systemd/sysusers/tmpfiles; split payload; `openi2pd` names conflict/provide upstream `i2pd`; doc package preserves NOTICE/LICENSE; official container `NoExtract` for docs/man/info checked via package ownership; no AUR/repo publication |
@@ -24,7 +26,7 @@ published 4.1.0 artifacts are historical validated evidence.
 | RPM | `contrib/rpm/i2pd.spec`, `i2pd-git.spec`, `i2pd.rpmlintrc`, `source.sha256`, `README.md` | Fedora 44/45/Rawhide + Atomic; subpackages `i2pd`, `i2pd-tui`, `i2pd-tools`, `i2pd-selinux`, `i2pd-doc`; `%cmake`/Ninja; sysusers/tmpfiles as `i2pd.conf`; `%check` temporary `OPENSSL_CONF` enabling `rh-allow-sha1-signatures = yes` for legacy DSA-SHA1 fixtures; source digest verified relative to `%{SOURCE0}`; rpmlint technical-name/logrotate filters; SELinux policy with `Requires(postun)`, preserved module-install failure status, non-destructive `bzip2 -c`, pinned port-label equivalence; check both manifest filename and digest before unpacking; no `/var` payload/ghost or `/usr/etc`; Mock timeout/log capture |
 | SELinux | `contrib/selinux/openi2pd.{te,if,fc}`, `README.md` | targeted policy; core/worker/TUI domains; per-service port types and five booleans; worker `/proc/self/attr/exec` transitions; `openi2pd_core_state_writes=false` retains always-on lock/pidfile/TUI-socket authority statically but awaits enforcing validation; custom labels/ports via `semanage`; Fedora base `kerberos_port_t`/`jboss_management_port_t` exception and bootc label limitation documented |
 | Homebrew | `contrib/homebrew/Formula/openi2pd.rb`, `README.md` | Linux-only tap `daviduhden/homebrew-openi2pd`; release source SHA-256; canonical `etc/i2pd`/`share/i2pd`/`var/lib/i2pd` paths only; `--tap-formula` metadata check; `brew services`; `deny_network_access!`; no macOS/bottles yet; seven historical style offenses corrected statically, validation pending CI |
-| Gentoo/Portage template | `contrib/gentoo/` (`metadata/layout.conf`, `profiles/repo_name`, `net-vpn/openi2pd/{metadata.xml,openi2pd-4.3.0.ebuild}`, `acct-{group,user}/i2pd/`) | Local unpublished overlay template; EAPI 8, CMake/Ninja, `KEYWORDS=""`, `IUSE="systemd"`, OpenRC default or systemd through one `I2PD_SERVICE_MANAGER`, `!net-vpn/i2pd`; no Manifest/checksum; host `emerge`/`pkgcheck` validation pending |
+| Gentoo/Portage template | `contrib/gentoo/` (`metadata/layout.conf`, `profiles/repo_name`, `net-vpn/openi2pd/{metadata.xml,openi2pd-4.3.1.ebuild}`, `acct-{group,user}/i2pd/`) | Local unpublished overlay template; EAPI 8, CMake/Ninja, `KEYWORDS=""`, `IUSE="systemd"`, OpenRC default or systemd through one `I2PD_SERVICE_MANAGER`, `!net-vpn/i2pd`; no Manifest/checksum; host `emerge`/`pkgcheck` validation pending |
 | Nix/NixOS templates | `contrib/nix/openi2pd.nix`, `contrib/nix/nixos-module.nix`, `README.md` | Local-source package and disabled-by-default `services.openi2pd` module; preserves `i2pd.service`, `i2pd` account/paths, `Type=exec`, `KillMode=mixed`, 660 s stop, `0700` state/runtime/log dirs; sets canonical `OPENI2PD_RESTART=systemd-v1`, exit status `75`, restart limits and compatible hardening (`RestrictAddressFamilies`, `ProtectKernelLogs`, `MemoryDenyWriteExecute`, namespace/clock/hostname/module/CGroup/SUID/realtime locks, empty capability set); omits `PrivateDevices` and `SystemCallFilter`; no fetcher/hash/lockfile or `/etc`/`/var` ownership; host evaluation/VM validation pending |
 | GNU Guix templates | `contrib/guix/openi2pd.scm`, `contrib/guix/openi2pd-service.scm`, `README.md` | `cmake-build-system` + explicit `-GNinja`, local-file source, no base32 origin/lockfile; Shepherd service preserves `i2pd` identity/paths, `SIGINT`/660 s grace with documented process-group caveat, no `/etc`/`/var` package ownership; host `guix build`/`guix system` validation pending |
 | Windows packaging contract | `docs/packaging/WINDOWS.md`, `build/windows-runtime.sh`, `build/build_mingw.cmd`, `build/win_installer.iss`, `build/windows-manual/` | Maintained Windows 10+ x86_64 ZIP/Inno Setup contract; required compiled `openi2pd.chm`; runtime licence staging with `PACKAGES`/`SHA256SUMS`; `%APPDATA%\i2pd` preservation via `uninsneveruninstall`; no runtime downloads or `i2pdctl` in helper/installer; installer/upgrade validation pending |
@@ -90,6 +92,12 @@ auto-start on package installation.
 
 Preserve:
 
+- display name: use exact `OpenI2Pd` in current visible labels, localized
+  desktop/Windows strings, store metadata, man-page visible prose and
+  documentation; technical package/file/ID names below and `OPENI2PD_*`
+  variables keep existing spelling; never global-replace lowercase
+  `openi2pd`; historical records retain original spelling; supplied vector
+  wordmark/logo artwork and `logo-original.png` remain unchanged;
 - binaries: `i2pd`, `i2pd-tui`, native tools and `i2pdctl`;
 - config: `/etc/i2pd/i2pd.conf`, `tunnels.conf`; `/etc/default/i2pd` for
   SysV; Homebrew prefix `etc/i2pd`;

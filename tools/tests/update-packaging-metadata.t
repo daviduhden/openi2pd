@@ -263,6 +263,9 @@ sub make_fixture {
 #define I2PD_VERSION_MICRO $micro
 #define I2PD_VERSION_PATCH 7
 #define I2PD_VERSION MAKE_VERSION (I2PD_VERSION_MAJOR, I2PD_VERSION_MINOR, I2PD_VERSION_MICRO)
+#define I2PD_PRODUCT_DISPLAY_NAME "OpenI2Pd"
+#define I2PD_PRODUCT_IDENTIFIER "openi2pd"
+#define I2PD_PRODUCT_VERSION I2PD_VERSION
 #define I2P_VERSION_MAJOR 0
 #define I2P_VERSION_MINOR 9
 #define I2P_VERSION_MICRO 70
@@ -313,7 +316,7 @@ PORT
 .\\" fixture
 .Dd January 8, 2025
 .Dt $upper 1
-.Os openi2pd $version
+.Os OpenI2Pd $version
 .Sh NAME
 .Nm $page
 MAN
@@ -476,6 +479,30 @@ my $unknown_43 = make_fixture( '4.3.0', $NEW_SHA, '4.2.0' );
 is( $code, 1, '4.3 unknown digest cannot authorize a version gap' );
 like( $err, qr/expected[ ]openi2pd-4[.]3[.]0-source/x,
     '4.3 archive mismatch' );
+my $published_430 =
+  'bd49a6ab6289d3bd563976fc7b5216290132bba692a315dfc6c4d5ec6837d38a';
+my $transition_431 = make_fixture( '4.3.1', $published_430, '4.3.0' );
+( $code, $out, $err ) = invoke( '--check', '--tree', $transition_431->{tree},
+    '--version', '4.3.1', '--tap-formula', $transition_431->{tap} );
+is( $code, 0, '4.3.1 candidate permits only the verified 4.3.0 archive' );
+( $code, $out, $err ) = invoke( '--write', '--tree', $transition_431->{tree},
+    '--version', '4.3.1', '--source-sha256', $published_430 );
+is( $code, 1, 'cannot relabel the 4.3.0 digest for 4.3.1' );
+like(
+    $err,
+    qr/cannot[ ]reuse[ ]the[ ]4[.]3[.]0[ ]source[ ]digest/x,
+    '4.3.1 digest refusal'
+);
+is(
+    read_file("$transition_431->{tree}/contrib/rpm/source.sha256"),
+    "$published_430  openi2pd-4.3.0-source.tar.gz\n",
+    'refused 4.3.1 write preserves predecessor manifest'
+);
+my $unknown_431 = make_fixture( '4.3.1', $NEW_SHA, '4.3.0' );
+( $code, $out, $err ) = invoke( '--check', '--tree', $unknown_431->{tree} );
+is( $code, 1, '4.3.1 unknown digest cannot authorize a version gap' );
+like( $err, qr/expected[ ]openi2pd-4[.]3[.]1-source/x,
+    '4.3.1 archive mismatch' );
 my $first_formula = "$first->{tree}/contrib/homebrew/Formula/openi2pd.rb";
 my $first_rpm     = "$first->{tree}/contrib/rpm/i2pd.spec";
 my $first_header  = "$first->{tree}/libi2pd/version.h";
@@ -666,6 +693,21 @@ like(
 );
 unlike( $new_header, qr/1[.]2[.]3/x,
     'old product version removed from header' );
+like(
+    $new_header,
+    qr/^\#define[ ]I2PD_PRODUCT_DISPLAY_NAME[ ]"OpenI2Pd"$/xm,
+    'product display name untouched'
+);
+like(
+    $new_header,
+    qr/^\#define[ ]I2PD_PRODUCT_IDENTIFIER[ ]"openi2pd"$/xm,
+    'product identifier untouched'
+);
+like(
+    $new_header,
+    qr/^\#define[ ]I2PD_PRODUCT_VERSION[ ]I2PD_VERSION$/xm,
+    'product version alias untouched'
+);
 my $repository_url = 'https://github.com/daviduhden/openi2pd';
 my $releases_url   = "$repository_url/releases/download";
 my $rpm_source     = 'v%{version}/openi2pd-%{version}-source.tar.gz';
@@ -746,7 +788,7 @@ like(
 
 for my $page (qw(i2pd i2pd-tui i2pd-mail i2pd-irc i2pdctl openi2pd-tools)) {
     my $manual = read_file("$write_tree/man/$page.1");
-    like( $manual, qr/^\.Os[ ]openi2pd[ ]1[.]2[.]4$/xm,
+    like( $manual, qr/^\.Os[ ]OpenI2Pd[ ]1[.]2[.]4$/xm,
         "$page manual updated" );
     like( $manual, qr/^\.Dd[ ]January[ ]8,[ ]2025$/xm, "$page .Dd preserved" );
 }
@@ -1286,10 +1328,11 @@ update-packaging-metadata.t - static fixture regressions for packaging metadata
 Creates temporary repository fixtures and invokes
 F<tools/scripts/update-packaging-metadata.pl> with the current Perl
 interpreter. Covers help/usage exits, matching checks, version/checksum/formula
-mismatches, strict F<version.h> parsing, read-only check behavior, complete
-write updates, tap formula synchronization, changelog preservation and
-idempotence, optional formula version lines, permissions, invalid operands and
-pre-write validation.
+mismatches, strict F<version.h> parsing, published predecessor transitions
+through 4.3.1/4.3.0 and refusal to relabel old digests, read-only check
+behavior, complete write updates, tap formula synchronization, changelog
+preservation and idempotence, optional formula version lines, permissions,
+invalid operands and pre-write validation.
 
 =head1 OUTPUT AND EXIT STATUS
 

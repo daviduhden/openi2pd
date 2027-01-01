@@ -2,12 +2,13 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: interoperability protocols.
+OpenI2Pd: interoperability protocols.
 -->
 
 # Protocol support and limits
 
-The table describes code paths in the openi2pd 4.3.0 release.
+The table describes code paths in the OpenI2Pd 4.3.0 release and the
+unchanged 4.3.1 maintenance candidate.
 Each row names a separate question for a mixed network. See the
 [wire specifications](../protocols/README.md) and [validation status](validation.md).
 

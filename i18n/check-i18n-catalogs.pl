@@ -120,8 +120,12 @@ sub protected_literals {
     if ( $key =~ / \b ON \b .* \b OFF \b /x ) {
         push @tokens, 'ON', 'OFF';
     }
+    # The display name OpenI2Pd must stay verbatim in translated product
+    # strings. Lowercase openi2pd remains protected for technical paths
+    # such as .openi2pd-state and .openi2pd-mail.part.
     for my $literal (
-        'public|private', '[save]', 'history-on', 'history-off', 'openi2pd',
+        'public|private', '[save]', 'history-on', 'history-off',
+        'OpenI2Pd', 'openi2pd',
         q{'close'}, q{'ask'}, q{'minimize'}, q{'exit'}
       )
     {
@@ -141,7 +145,7 @@ sub protected_literal_present {
           ? 1
           : 0;
     }
-    if ( $literal =~ / \A (?: YES | SHUTDOWN | RESTART | ON | OFF | openi2pd ) \z /x ) {
+    if ( $literal =~ / \A (?: YES | SHUTDOWN | RESTART | ON | OFF | OpenI2Pd | openi2pd ) \z /x ) {
         return $value =~ / (?<![A-Za-z0-9_]) \Q$literal\E (?![A-Za-z0-9_]) /x
           ? 1
           : 0;
@@ -684,9 +688,10 @@ in a key or value, or a non-empty key has an empty translation;
 =item *
 
 a protocol command word or option syntax that the UI asks the operator to type
-(C<YES>, C<SHUTDOWN>, C<RESTART>, C<ON>/C<OFF>, an option such as C<--lang>, or
+(C<YES>, C<SHUTDOWN>, C<RESTART>, C<ON>/C<OFF>, an option such as C<--lang>),
 the prompt literals C<public|private>, C<[save]>, C<history-on> and
-C<history-off>) was changed in a translation;
+C<history-off>, the visible product name C<OpenI2Pd>, or a technical
+C<.openi2pd-*> token was changed in a translation;
 
 =item *
 
@@ -716,8 +721,9 @@ C<ASK_TEXT> operands are harvested together with its direct C<tr> calls.
 =item *
 
 a Windows tray command lacks a translated label, exceeds its UTF-16
-buffer or has a missing or duplicate keyboard mnemonic. The product name
-and quoted C<close> configuration values stay unchanged in every locale.
+buffer or has a missing or duplicate keyboard mnemonic. The visible
+product name C<OpenI2Pd>, technical C<.openi2pd-*> tokens and quoted
+C<close> configuration values stay unchanged in every locale.
 
 =back
 

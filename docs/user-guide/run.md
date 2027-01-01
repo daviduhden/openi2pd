@@ -3,7 +3,7 @@ See the LICENSE file at the top of the project tree for copyright
 and license details.
 -->
 
-# Running openi2pd
+# Running OpenI2Pd
 
 ## Start, stop and reload
 

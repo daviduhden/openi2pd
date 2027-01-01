@@ -100,7 +100,7 @@ void Projections ()
 
 void State ()
 {
-	const std::string snapshot = "protocol=1\nrouter.version=4.3.0\nrouter.i2p_version=0.9.71\nrouter.netid=2\n"
+	const std::string snapshot = "protocol=1\nrouter.version=4.3.1\nrouter.i2p_version=0.9.71\nrouter.netid=2\n"
 		"router.uptime=21\nconnections.count=2\nrouter.floodfill=0\nrouter.bandwidth_limit=48\n"
 		"transport.online=1\ntransport.ntcp2=1\ntransport.ssu2=0\nrouter.accepts_tunnels=1\n"
 		"network.v4=1\nnetwork.v6=0\nnetwork.status4=OK\nnetwork.status6=Unknown\n"

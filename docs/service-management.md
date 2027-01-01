@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: service management.
+OpenI2Pd: service management.
 
 Documents the native init-system definitions, Debian package integration and
 the runtime paths, signals and logging used by the router service.
@@ -257,8 +257,8 @@ writable under `ProtectSystem=strict`. Enabling `privsep.log` has the same
 requirement: isolated logging rejects a foreground/stdout sink, so remove
 `--log=stdout` and select `log = file` or `log = syslog`, or set
 `privsep.log = false`. `SyslogIdentifier=open-i2pd` is a frozen compatibility
-identifier for journal filters; the product name remains `openi2pd` and the
-unit is `i2pd.service`.
+identifier for journal filters; the product display name is `OpenI2Pd` and
+the unit is `i2pd.service`.
 
 The [rotation procedure](administration/README.md#rotate-a-unix-log)
 depends on the owner of the file. The packaged Linux

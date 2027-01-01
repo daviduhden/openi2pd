@@ -2,9 +2,9 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: README.
+OpenI2Pd: README.
 
-Documents the OpenRC service integration for the openi2pd router.
+Documents the OpenRC service integration for the OpenI2Pd router.
 
 -->
 

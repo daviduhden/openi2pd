@@ -1,14 +1,14 @@
 # See the LICENSE file at the top of the project tree for copyright
 # and license details.
 #
-# openi2pd: PKGBUILD (Artix Linux git).
+# OpenI2Pd: PKGBUILD (Artix Linux git).
 #
 # Rolling git snapshot for Artix without a systemd dependency. The
-# split package mirrors openi2pd and provides/conflicts with it;
+# split package mirrors OpenI2Pd and provides/conflicts with it;
 # service definitions are supplied by the separate -openrc, -runit,
 # -s6 and -dinit packages.
 #
-# Maintainer: openi2pd maintainers <daviduhden@users.noreply.github.com>
+# Maintainer: OpenI2Pd maintainers <daviduhden@users.noreply.github.com>
 
 pkgbase=openi2pd-git
 pkgname=('openi2pd-git' 'openi2pd-git-tui' 'openi2pd-git-tools' 'openi2pd-git-doc')
@@ -156,7 +156,7 @@ package_openi2pd-git() {
 }
 
 package_openi2pd-git-tui() {
-  pkgdesc='ncurses TUI client for the openi2pd-git router'
+  pkgdesc='ncurses TUI client for the OpenI2Pd git router'
   depends=(
     "openi2pd-git=${pkgver}-${pkgrel}"
     'glibc'
@@ -174,7 +174,7 @@ package_openi2pd-git-tui() {
 }
 
 package_openi2pd-git-tools() {
-  pkgdesc='Auxiliary key, RouterInfo and i2pdctl tools for openi2pd-git'
+  pkgdesc='Auxiliary key, RouterInfo and i2pdctl tools for OpenI2Pd git'
   depends=(
     'boost-libs'
     'glibc'
@@ -196,7 +196,7 @@ package_openi2pd-git-tools() {
 }
 
 package_openi2pd-git-doc() {
-  pkgdesc='Documentation and branding assets for openi2pd-git'
+  pkgdesc='Documentation and branding assets for OpenI2Pd git'
   arch=('any')
   provides=("openi2pd-doc=${pkgver}")
   conflicts=('openi2pd-doc')

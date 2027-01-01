@@ -127,8 +127,14 @@ tests or compilers `-fsyntax-only`.
   validated adaptation.
 - Provide localized accessible names for meaningful icon controls in all four
   languages; mark decorative icons decorative; never encode state only in
-  icon color/shape/animation. Keep 48 dp Android targets, 24 CSS px pointer
-  target minimum and 3:1 non-text contrast.
+  icon color/shape/animation; use exact `OpenI2Pd` in accessible names, SVG
+  accessible titles and current visible labels. Keep technical icon
+  filenames/IDs, package/desktop/AppStream filenames and existing `OpenI2Pd`
+  identifiers unchanged; never global-replace lowercase `openi2pd`; preserve
+  historical records' original spelling; keep supplied vector wordmark/logo
+  artwork and `logo-original.png` unchanged (terminal live-text marks and SVG
+  accessible titles use `OpenI2Pd`). Keep 48 dp Android targets, 24 CSS px
+  pointer target minimum and 3:1 non-text contrast.
 - Screenshot/store/release metadata must not use icons as tracking or claim
   device rendering from static checks.
 
@@ -156,7 +162,7 @@ tests or compilers `-fsyntax-only`.
 - `icon-small.svg` is a 64×64 compact symbol for small-size identity, distinct
   from the 24×24 action-icon grid.
 - ReactOS/FreeDOS have no release iconography or validated adaptation;
-  FreeDOS may use only the lowercase `openi2pd` text or
+  FreeDOS may use only the `OpenI2Pd` ASCII live-text identity or
   `terminal/compact-ascii.txt`.
 - Static SVG checks do not prove optical alignment, launcher masking,
   notification legibility, themed-icon tinting, shortcut rendering or

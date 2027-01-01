@@ -29,7 +29,7 @@ use Time::HiRes ();
 
 Getopt::Long::Configure(qw(no_auto_abbrev no_ignore_case permute));
 
-my $VERSION = '4.3.0';
+my $VERSION = '4.3.1';
 
 my $DEFAULT_URL      = 'https://127.0.0.1:7650/';
 my $DEFAULT_PASSWORD = 'itoopie';
@@ -1199,7 +1199,7 @@ sub _run_cli {
 
         if ( $error eq '__UNAVAILABLE__' ) {
             print "Error: I2PControl URL is unavailable. "
-              . "Check your openi2pd settings and network connection.\n";
+              . "Check your OpenI2Pd settings and network connection.\n";
             return 1;
         }
 
@@ -1215,7 +1215,7 @@ exit _run_cli() unless caller;
 
 =head1 NAME
 
-i2pdctl - command-line client for the openi2pd I2PControl service
+i2pdctl - command-line client for the OpenI2Pd I2PControl service
 
 =head1 SYNOPSIS
 

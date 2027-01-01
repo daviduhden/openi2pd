@@ -8,9 +8,9 @@ Documents project documentation.
 
 -->
 
-# openi2pd color tokens
+# OpenI2Pd color tokens
 
-This file is the canonical color source for openi2pd. Platform files must
+This file is the canonical color source for OpenI2Pd. Platform files must
 reference these values rather than introducing independent brand hex codes.
 
 ## Core logo palette

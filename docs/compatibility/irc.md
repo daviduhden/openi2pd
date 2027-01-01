@@ -36,11 +36,11 @@ reports.
 
 | Endpoints | Required observations |
 |---|---|
-| Native client via openi2pd to a controlled IRC server | Connect, negotiate a subset, exchange UTF-8, join, change mode, rename, leave, reconnect and close. Replace the listener during connect and require refusal. |
+| Native client via OpenI2Pd to a controlled IRC server | Connect, negotiate a subset, exchange UTF-8, join, change mode, rename, leave, reconnect and close. Replace the listener during connect and require refusal. |
 | [Android IRC](../user-guide/irc/android.md) via the built-in router | Compare one foreground connection, registration, fragmented reads and command refusals with the terminal. Stop the view and retire the binding before reconnecting. No OTR, automatic reconnect or multi-network session. |
 | Independent client via Java I2PTunnel to the same service | Establish a baseline for registration, prefixes, tags, control filtering and the wire size seen by the server. |
 | Native client via an explicitly trusted Java tunnel | Repeat both roles using the exact local and remote port mapping. Confirm that native route attestation is unavailable. |
-| Other client via openi2pd | Compare ordinary IRC, CTCP ACTION, DCC rejection and both server registration methods. |
+| Other client via OpenI2Pd | Compare ordinary IRC, CTCP ACTION, DCC rejection and both server registration methods. |
 | Mixed routers and independent OTRv3 clients | Compare fingerprints out of band. Exchange long and short messages both ways, interrupt a fragmented reply, change identity and nickname, disconnect and require a fresh session. Verify no private plaintext on the wire under required or verified-only policies. |
 
 The `test-irc-protocol`, `test-irc-session`, `test-irc-isolated`, `test-irc-workspace`,

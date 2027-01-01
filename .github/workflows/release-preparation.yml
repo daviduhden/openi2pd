@@ -5,7 +5,7 @@
 #
 # Manual-only pre-publication checks for a main-branch candidate:
 # validate release metadata, reproduce a deterministic source archive
-# with BUILDINFO and SHA256SUMS, and exercise upgrades from v4.2.0 and
+# with BUILDINFO and SHA256SUMS, and exercise upgrades from v4.3.0 and
 # crash recovery in a loopback-only network namespace. long_soak selects a
 # thirty-minute daemon hold; otherwise the recovery driver holds for
 # sixty seconds. This workflow creates artifacts and evidence only; it
@@ -115,16 +115,16 @@ jobs:
             -DCMAKE_CXX_COMPILER=g++-13 -DI2PD_BUILD_TUI=OFF -DBUILD_TESTING=OFF \
             -DI2PD_BUILD_TOOLS=OFF -DI2PD_WARNINGS_AS_ERRORS=ON
           cmake --build build-soak --target i2pd --parallel 2
-      - name: Check out the published v4.2.0 commit
+      - name: Check out the published v4.3.0 commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          ref: 083c2f2357a6ffb9a871787410053f7f80e20a60
+          ref: 089cd1795af0a3ed90bff25fcda3a1b0bda32d08
           path: source-baseline
           persist-credentials: false
-      - name: Build the v4.2.0 upgrade baseline
+      - name: Build the v4.3.0 upgrade baseline
         run: |
           set -euo pipefail
-          test "$(git -C source-baseline rev-parse HEAD)" = 083c2f2357a6ffb9a871787410053f7f80e20a60
+          test "$(git -C source-baseline rev-parse HEAD)" = 089cd1795af0a3ed90bff25fcda3a1b0bda32d08
           cmake -S source-baseline/build -B build-baseline -G Ninja -DCMAKE_BUILD_TYPE=Debug \
             -DCMAKE_CXX_COMPILER=g++-13 -DI2PD_BUILD_TUI=OFF -DBUILD_TESTING=OFF \
             -DI2PD_BUILD_TOOLS=OFF -DI2PD_WARNINGS_AS_ERRORS=ON

@@ -1,7 +1,7 @@
 # See the LICENSE file at the top of the project tree for copyright
 # and license details.
 #
-# openi2pd: control.
+# OpenI2Pd: control.
 #
 # Debian source and binary package metadata for the router and its separate
 # ncurses TUI, built with CMake/Ninja and C++23. Local build profiles
@@ -57,8 +57,8 @@ Pre-Depends: ${misc:Pre-Depends}, init-system-helpers (>= 1.54~)
 Depends: ${shlibs:Depends}, ${misc:Depends}, ${perl:Depends}, adduser
 Recommends: ca-certificates, logrotate, openssl
 Suggests: apparmor, i2pd-tui, libio-socket-ssl-perl
-Description: C++ I2P router (openi2pd)
- openi2pd is an independent fork of i2pd, a full-featured C++ implementation of
+Description: C++ I2P router (OpenI2Pd)
+ OpenI2Pd is an independent fork of i2pd, a full-featured C++ implementation of
  an I2P client. I2P (Invisible Internet Protocol) is a universal anonymous
  network layer. All communications over I2P are anonymous and end-to-end
  encrypted, participants don't reveal their real IP addresses.
@@ -76,8 +76,8 @@ Depends: ${shlibs:Depends}, ${misc:Depends}, i2pd (= ${binary:Version})
 Breaks: i2pd (<< 2.61.0-3)
 Replaces: i2pd (<< 2.61.0-3)
 Suggests: apparmor
-Description: ncurses TUI for the openi2pd router
- Local terminal user interface for monitoring and controlling the openi2pd
+Description: ncurses TUI for the OpenI2Pd router
+ Local terminal user interface for monitoring and controlling the OpenI2Pd
  router over its local IPC channel. This package contains the i2pd-tui
  binary, its manual page, the desktop entry, the AppStream metadata, the
  hicolor icons and the optional AppArmor profile. It does not contain a
@@ -91,7 +91,7 @@ Suggests: i2pd (= ${binary:Version})
 Conflicts: i2pd-mail-openpgp
 Description: terminal mail client for I2P
  Read and compose mail over local I2P tunnels. The interactive client
- checks the selected listeners with a personal openi2pd router by default.
+ checks the selected listeners with a personal OpenI2Pd router by default.
  This variant runs without an OpenPGP provider.
 
 Package: i2pd-mail-openpgp
@@ -116,7 +116,7 @@ Suggests: i2pd (= ${binary:Version})
 Conflicts: i2pd-irc-otr
 Description: terminal IRC client for I2P
  Join channels and chat over local I2P tunnels. The interactive client
- checks a dedicated IRC listener with a personal openi2pd router by
+ checks a dedicated IRC listener with a personal OpenI2Pd router by
  default. This variant has no Off-the-Record messaging support.
 
 Package: i2pd-irc-otr

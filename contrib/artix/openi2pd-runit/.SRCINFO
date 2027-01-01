@@ -1,5 +1,5 @@
 pkgbase = openi2pd-runit
-	pkgdesc = runit service scripts for openi2pd
+	pkgdesc = runit service scripts for OpenI2Pd
 	pkgver = 4.3.0
 	pkgrel = 1
 	url = https://github.com/daviduhden/openi2pd

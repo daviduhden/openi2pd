@@ -4,12 +4,12 @@ and license details.
 
 openi2pd: brand guidelines.
 
-Official visual identity manual for openi2pd.
+Official visual identity manual for OpenI2Pd.
 -->
 
-# openi2pd brand guidelines
+# OpenI2Pd brand guidelines
 
-This manual defines the official visual identity for **openi2pd**. It covers
+This manual defines the official visual identity for **OpenI2Pd**. It covers
 the canonical assets under `assets/branding/`, their documentation mirror under
 `docs/assets/branding/`, and the rules for Android, the terminal interface,
 desktop packaging, documentation, GitHub and experimental platforms.
@@ -22,7 +22,7 @@ See [design system](DESIGN-SYSTEM.md), [iconography](ICONOGRAPHY.md) and
 
 ## Philosophy
 
-openi2pd is a native C++23 I2P router for people who want private,
+OpenI2Pd is a native C++23 I2P router for people who want private,
 verifiable networking without a browser administration console or a JVM. The
 identity should feel calm, technical, trustworthy and accessible. It is a
 project identity, not a promotional campaign: clarity and restraint take
@@ -32,33 +32,50 @@ The geometric emblem uses three interlaced chevrons representing the layers of
 an I2P network path, white nodes marking participating routers and a central
 arch representing an encrypted tunnel endpoint. The mark is abstract. It does
 not depict a particular transport, protocol, cryptographic algorithm or
-device. The lowercase wordmark reads `openi2pd` and keeps the technical
-heritage of the `i2pd` ecosystem legible without claiming to be the upstream
-PurpleI2P project.
+device. The supplied vector wordmark artwork draws lowercase `openi2pd`
+letterforms and keeps the technical heritage of the `i2pd` ecosystem legible
+without claiming to be the upstream PurpleI2P project. Human-readable product
+naming uses `OpenI2Pd`; the supplied artwork geometry remains unchanged in this
+maintenance release.
 
 ## Official name, casing and naming
 
-The product name is always **`openi2pd`**: all lowercase, no space, no
-capitalized `O` and no hyphen. The name is not translated in any locale.
+The official product display name is **`OpenI2Pd`** (`O-p-e-n-I-2-P-d`):
+capital `O`, lowercase `pen`, capital `I`, digit `2`, capital `P`, lowercase
+`d`; no space, no hyphen and no alternate casing. The name is not translated
+in any locale. Use exact `OpenI2Pd` in current human-readable prose,
+documentation, UI labels, desktop/Windows/Store metadata, installer labels and
+live terminal text.
 
 | Context | Official form | Notes |
 |---|---|---|
-| Product, project, UI and prose | `openi2pd` | Never `Openi2pd`, `OpenI2PD`, `Open i2pd` or `open-i2pd` in visible identity. |
+| Product, project, UI, docs and live terminal text | `OpenI2Pd` | Official display name; never `OpenI2pd`, `Openi2pd`, `OpenI2PD`, `Open i2pd` or lowercase `openi2pd` in visible identity. |
+| Canonical wordmark artwork | Supplied vector paths (lowercase letterforms) | Graphic artwork, not live text. Do not retype, re-typeset, re-case, redesign or modify the supplied vector paths or `logo-original.png` in this maintenance release. |
 | Router executable | `i2pd` | Frozen technical identifier; keep for compatibility. |
-| Terminal client executable | `i2pd-tui` | Frozen technical identifier. |
-| Optional native clients | `i2pd-mail`, `i2pd-irc` | Frozen executable names; visible prose can say "openi2pd Mail" and "openi2pd IRC". |
-| Package, service and state names | `i2pd`, `i2pd.service`, `i2pd.conf`, `/etc/i2pd`, `/var/lib/i2pd` | Preserved technical and migration-sensitive identifiers. Distribution names such as Arch `openi2pd` are documented separately in packaging guides. |
-| Android application label | `openi2pd` | Displayed label; application ID remains `dev.uhden.i2pd`. |
+| Terminal client executable | `i2pd-tui` | Frozen technical identifier; visible label is `OpenI2Pd TUI`. |
+| Optional native clients | `i2pd-mail`, `i2pd-irc` | Frozen executable names; visible labels are `OpenI2Pd Mail` and `OpenI2Pd IRC`. |
+| Package, service and state names | `i2pd`, `i2pd.service`, `i2pd.conf`, `/etc/i2pd`, `/var/lib/i2pd` | Preserved technical and migration-sensitive identifiers. Distribution package, artifact, URL and filename IDs such as `openi2pd`, `openi2pd.desktop`, `openi2pd.svg`, `openi2pd.ico` and repository URLs remain lowercase technical identifiers; Arch `openi2pd` is documented separately in packaging guides. |
+| Existing technical style and CMake identifiers | `OpenI2Pd` (for example `PROJECT_NAME`, `OpenI2PdAndroid`, `TextAppearance.OpenI2Pd.*`, `ThemeOverlay.OpenI2Pd.*`, `Widget.OpenI2Pd.*`) | Preserve existing technical and CMake identifier spelling; do not rename targets, resources or style identifiers for display casing. |
+| Android application label | `OpenI2Pd` | Displayed label; application ID remains `dev.uhden.i2pd`. |
+| Man pages, CLI, TUI and About live text | `OpenI2Pd` | Live text uses `OpenI2Pd`; executable names such as `i2pd`, `i2pd-tui` and `i2pdctl` remain technical identifiers. |
 | Protocol and crypto names | `I2P`, `NTCP2`, `SSU2`, `I2NP`, `netDb`, `LeaseSet`, `SAM`, `I2CP` | Never rebranded. |
+| Historical records | Original spelling | Preserve historical release notes, changelogs, prior tags/artifacts and audit/provenance records as written; do not rewrite history. |
 
 The spelling `open-i2pd` is a frozen technical token, not a product name. It
 appears only in technical identifiers such as the syslog identity, the Android
 app-specific data directory and log tag, the retained Windows installer
 directory and setup artifact naming, and the legacy packaging artwork
-filename. See `docs/REBRANDING.md` for the complete boundary. Renaming any frozen identifier requires a separate migration plan.
+filename. Lowercase `openi2pd` likewise remains a frozen technical identifier
+for filenames, paths, package/artifact/URL IDs, token keys and existing
+technical identifiers, not a visible product name. See `docs/REBRANDING.md`
+for the complete boundary. Renaming any frozen identifier requires a separate
+migration plan.
 
-The wordmark is graphic artwork, not live text. Do not retype or re-typeset it
-with a different font, tracking or case.
+The supplied canonical wordmark/logo artwork is a vector graphic, not live
+text. Its path data currently draws lowercase letterforms; do not retype,
+re-typeset, re-case, redesign or modify that geometry in this maintenance
+release. SVG accessible `<title>` metadata uses `OpenI2Pd` without changing
+the artwork geometry, and `logo-original.png` remains byte-unchanged.
 
 ## Brand personality
 
@@ -70,7 +87,7 @@ with a different font, tracking or case.
 - **Calm and readable.** Use clear surfaces, restrained color and generous
   clear space. Avoid glow, noise, heavy gradients and decorative animation.
 - **Open and attributable.** Preserve upstream i2pd provenance, licenses and
-  technical names while identifying this fork as openi2pd.
+  technical names while identifying this fork as OpenI2Pd.
 - **Accessible.** Every use must remain legible with high contrast, large text,
   monochrome output and reduced motion. Color is never the only cue.
 
@@ -195,9 +212,10 @@ pairs; new pairs require their own calculation.
 
 ## Typography and fallbacks
 
-openi2pd does not bundle or download a webfont and does not depend on a
+OpenI2Pd does not bundle or download a webfont and does not depend on a
 runtime font for the logo or icons. All wordmarks and brand glyphs are vector
-paths.
+paths; the supplied wordmark artwork keeps its existing lowercase path
+geometry and is never retyped to change display casing.
 
 - **Documentation and desktop prose:** use the platform system UI stack, for
   example `system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif`.
@@ -249,13 +267,13 @@ into a primary brand surface. No runtime icon-font dependency is allowed.
 
 ## Terminal and TUI rules
 
-The terminal identity is the lowercase text token `openi2pd`; the bitmap or
-vector symbol is not rendered as a terminal image. The optional text assets
+The terminal identity uses live text `OpenI2Pd`; the bitmap or vector symbol
+is not rendered as a terminal image. The optional text assets
 `terminal/ascii-logo.txt`, `terminal/unicode-logo.txt`,
 `terminal/compact-ascii.txt` and `terminal/compact-unicode.txt` are canonical
-text marks for startup/about or documentation contexts. They must never
-displace functional status text or rely on Unicode box-drawing support where
-the terminal cannot render it.
+text marks for startup/about or documentation contexts and use `OpenI2Pd` in
+their visible text. They must never displace functional status text or rely on
+Unicode box-drawing support where the terminal cannot render it.
 
 - Respect the user's color capability: truecolor (24-bit), 256-color, 16-color,
   8-color and monochrome fallback strategies are required. Do not emit raw
@@ -267,7 +285,8 @@ the terminal cannot render it.
 - The TUI supports `auto`, `dark`, `light`, `contrast`, `mono`, `terminal` and
   `compact` choices. `COLORFGBG` is a heuristic, not a guarantee; bars and
   selected rows need explicit readable pairs.
-- Optional `i2pd-mail` and `i2pd-irc` clients follow the same terminal
+- Optional `OpenI2Pd Mail` (`i2pd-mail`) and `OpenI2Pd IRC` (`i2pd-irc`)
+  clients follow the same terminal
   accessibility rules and never ship a bitmap logo. `i2pd-irc` uses the
   `Theme` abstraction; `i2pd-mail` uses direct terminal attributes and
   monochrome-safe marks. They do not require a separate visual identity.
@@ -289,7 +308,7 @@ not fetch assets or fonts at runtime.
 - **Monochrome/themed icon:** provide the monochrome layer for Android 13+
   themed icons; it must remain legible as a single tintable shape.
 - **Toolbar and About:** use the symbol or horizontal lockup at documented
-  sizes, with the app name `openi2pd` and no stretched or recolored mark.
+  sizes, with the app name `OpenI2Pd` and no stretched or recolored mark.
   The About screen preserves license and attribution text.
 - **Notifications and Quick Settings tile:** use a monochrome notification or
   tile icon derived from the symbol with the required transparent padding;
@@ -313,10 +332,10 @@ The exact resource paths and pending device checks are in
 ## Optional application family
 
 Native mail (`i2pd-mail`) and IRC (`i2pd-irc`) clients are optional
-applications available through 4.3.0 opt-in build profiles, not part of the
-default packages or older 4.2.0 packages. Visible prose
-may use "openi2pd Mail" and "openi2pd IRC", while executables and protocol
-offer strings keep their technical names.
+applications available through 4.3.1 opt-in build profiles, not part of the
+default packages or older 4.2.0/4.3.0 packages. Visible prose and labels use
+`OpenI2Pd Mail` and `OpenI2Pd IRC`, while executables and protocol offer
+strings keep their technical names.
 
 The canonical application icon family under
 `assets/branding/icons/app/openi2pd-*.svg` covers router, TUI, CLI, torrents,
@@ -328,23 +347,29 @@ or Windows release support unless validated separately.
 
 ## Desktop, Windows and packaging
 
-- The Linux desktop entry keeps `Icon=openi2pd`; packages install the
+- The Linux desktop entry keeps `Icon=openi2pd`; its translated `Name` and
+  `Comment` labels use `OpenI2Pd`. Packages install the
   canonical symbol as the `openi2pd` hicolor icon and may install raster
   derivatives for sizes that need them.
 - `contrib/artwork/open-i2pd-icon.svg` is a byte-identical legacy-filename
   copy of `assets/branding/symbol.svg`; `contrib/artwork/openi2pd-256.png` is
-  the 256×256 hicolor derivative.
+  the 256×256 hicolor derivative. Android's application label, man/CLI/TUI
+  live text and About screens use `OpenI2Pd` where text is live.
 - The Windows executable and installer icon is `Win32/openi2pd.ico` with
   16, 24, 32, 48, 64, 128 and 256 px entries derived from the symbol.
   Per-executable VERSIONINFO resources exist for `i2pd`, `i2pd-tui`,
   `i2pd-mail` and `i2pd-irc`; distinct `openi2pd-{tui,mail,irc}.ico` binaries
   remain pending generation from the canonical application SVGs, so the
   installer uses a documented fallback to `i2pd.exe` until those files exist.
-- Start menu labels use `openi2pd`, `openi2pd TUI`, `openi2pd Mail`,
-  `openi2pd IRC`, `openi2pd Manual` and `Readme`; optional Mail/IRC shortcuts
-  are created only when their executables exist. The installer directory `Open I2Pd`, AppID and
-  `setup_open-i2pd_v...` artifact prefix are frozen technical identifiers; do
-  not rename them without an install/upgrade migration.
+- Windows PE `ProductName`, `CompanyName` and `FileDescription` resources use
+  `OpenI2Pd`. The installer application name, publisher and group label use
+  `OpenI2Pd` (publisher: `OpenI2Pd contributors`), and its localized hints
+  and Start menu labels use `OpenI2Pd`, `OpenI2Pd TUI`, `OpenI2Pd Mail`,
+  `OpenI2Pd IRC`, `OpenI2Pd Manual` and `Readme`; optional Mail/IRC shortcuts
+  are created only when their executables exist. The installer directory
+  `Open I2Pd`, AppID and `setup_open-i2pd_v...` artifact prefix are frozen
+  technical identifiers; do not rename them without an install/upgrade
+  migration.
 - Preserve `i2pd.service`, `i2pd.conf`, `/etc/i2pd`, `i2pd` binary names and
   package state paths. Distribution package names and conflicts are documented
   in the packaging guides.
@@ -361,17 +386,19 @@ or Windows release support unless validated separately.
 - MkDocs uses a light-on-dark logo asset on the navy sidebar so the normal
   dark-text lockup never sinks into the background. The favicon and social
   source stay canonical assets.
-- The repository social preview source is
+- The repository social preview source is the canonical vector
   `assets/branding/github/social-preview.svg` at 1280×640. Follow
   `docs/design/SOCIAL-PREVIEW.md` for safe areas, manual upload and
-  validation.
+  validation. Authorized manual CI may render that SVG into a downloadable
+  `github-social-preview` artifact; never rasterize it locally in a
+  static-only session.
 - Avoid badge bloat. Prefer text links and local static assets. Never embed
   third-party tracking pixels, counters, remote shields, external fonts or
   animated decorations in docs, README or package metadata.
-- Documentation figures and screenshots must use current openi2pd branding
+- Documentation figures and screenshots must use current OpenI2Pd branding
   where replaced, must not expose private identities, paths, keys, tokens or
   personal data, and must not present stale upstream PurpleI2P screenshots as
-  current openi2pd UI. Inherited upstream tutorial media is listed in the
+  current OpenI2Pd UI. Inherited upstream tutorial media is listed in the
   `docs/REBRANDING.md`.
 
 ## Experimental ReactOS and FreeDOS constraints
@@ -381,7 +408,7 @@ artwork, package or runtime claim. Do not add platform branding, desktop
 icons, color requirements or UI mockups that imply support.
 
 For a future FreeDOS remote client, the only permitted identity adaptation is
-plain ASCII text: the lowercase `openi2pd` name and, where space allows, the
+plain ASCII text: the `OpenI2Pd` name and, where space allows, the
 compact ASCII mark from `terminal/compact-ascii.txt`. Do not require Unicode
 box drawing, ANSI color, truecolor, bitmap logos, proportional fonts or
 mouse/icon assets. Preserve ASCII degradation without changing stored UTF-8
@@ -396,8 +423,10 @@ Do not:
   shadows, outlines, drop shadows or background textures;
 - remove, duplicate or rearrange nodes, chevrons or the central arch;
 - place the wordmark over the symbol or put the mark inside another logo;
-- substitute `i2pd`, `PurpleI2P`, `open-i2pd` or an alternate casing for the
-  product name in visible identity;
+- substitute `i2pd`, `PurpleI2P`, `open-i2pd`, lowercase `openi2pd` or another
+  casing such as `OpenI2pd`, `OpenI2PD` or `Open i2pd` for the product display
+  name in visible identity (technical identifiers and supplied artwork are
+  separate);
 - place a normal dark-wordmark lockup on a navy or black surface, or a light
   lockup on a white surface, without a contrast plate;
 - use a screenshot, app icon or badge as the primary logo;
@@ -426,7 +455,7 @@ assistive technology, contrast measurement and device checks in manual CI.
 ## Provenance and licensing
 
 - `assets/branding/logo-original.png` is the supplied reference artwork for
-  the openi2pd identity. Keep it byte-unchanged; its C2PA/generative-origin
+  the OpenI2Pd identity. Keep it byte-unchanged; its C2PA/generative-origin
   metadata and pinned SHA-256 are part of the provenance record.
 - Vector masters in `assets/branding/` are normalized Bézier reconstructions
   derived from that artwork. They are distributed with the project under the
@@ -452,7 +481,9 @@ assistive technology, contrast measurement and device checks in manual CI.
    consume semantic tokens, never independent brand hex values.
 3. Keep SVG masters as real vector geometry: paths and a `viewBox`, with no
    embedded raster image, data URI, font, text, script or remote reference.
-   Do not autotrace pixels into thousands of polygons.
+   Do not autotrace pixels into thousands of polygons. SVG accessible
+   `<title>` metadata uses `OpenI2Pd`; never alter the supplied wordmark or
+   logo path geometry to change casing.
 4. Update `docs/branding/assets.md`, the asset inventory and derived-resource
    maps when assets change. Add static checks where practical and record
    visual or device validation separately as pending until it runs in manual
@@ -461,9 +492,10 @@ assistive technology, contrast measurement and device checks in manual CI.
    expanded canonical inventory and recursive mirror equality, SVG vector/
    security constraints and palette fills, aliases and pinned digests,
    palette/design-token JSON/CSS exports, platform palette literals and
-   localized desktop/Windows launcher strings per its source; it does not
-   render SVG, inspect raster pixels or prove Android, TUI, desktop, MkDocs,
-   store or social-preview rendering.
+   localized desktop/Windows launcher strings (including exact `OpenI2Pd`
+   visible labels and frozen technical identifiers) per its source; it does
+   not render SVG, inspect raster pixels or prove Android, TUI, desktop,
+   MkDocs, store or social-preview rendering.
 6. New variants require review against this manual, palette contrast checks,
    asset provenance and the platform owner skills. No agent may self-approve
    visual validation or publish store/social media without the coordinator's

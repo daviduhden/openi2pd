@@ -1,9 +1,9 @@
 ;; See the LICENSE file at the top of the project tree for copyright
 ;; and license details.
 ;;
-;; openi2pd: i2pd.scm.
+;; OpenI2Pd: i2pd.scm.
 ;;
-;; Native GNU Shepherd service definition for the openi2pd router. Shepherd
+;; Native GNU Shepherd service definition for the OpenI2Pd router. Shepherd
 ;; starts the foreground process as the i2pd account, supervises it and
 ;; respawns it with a delay. The router logs through syslog so that Shepherd
 ;; never creates a root-owned log file before dropping privileges.
@@ -67,6 +67,6 @@
    ;; provision name, for example:
    ;;   #:requirement '(network)
    #:requirement '()
-   #:documentation "openi2pd anonymity network router"))
+   #:documentation "OpenI2Pd anonymity network router"))
 
 (register-services (list i2pd-service))

@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: security policy.
+OpenI2Pd: security policy.
 
 Documents responsible vulnerability disclosure and supported versions.
 -->
@@ -12,17 +12,18 @@ Documents responsible vulnerability disclosure and supported versions.
 ## Supported versions
 
 Security fixes are developed and integrated on the `main` branch. The
-latest published stable release is `4.2.0`; `4.3.0` is the current
-release candidate pending final validation and publication. No `v4.3.0`
-tag or release artifacts exist yet. Candidate hardening, branding,
-accessibility and storage changes remain pending the validation campaign,
-including manual visual and device checks.
+latest published stable release is `4.3.0`; `4.3.1` is the maintenance
+release candidate in preparation, pending final validation and publication.
+No `v4.3.1` tag or release artifacts exist yet. Subsequent security and
+validation changes on `main` remain pending the validation campaign,
+including manual visual, Windows and device checks.
 
 | Version / branch | Security updates |
 | --- | --- |
 | `main` | Yes. Development and security fixes land on `main`. |
-| `v4.2.0` | Current published stable release. Fixes ship as new immutable `vX.Y.Z` tags on `main`. |
-| `v4.1.0` and older versions or tags | No. This repository does not maintain older release lines or version branches. |
+| `4.3.1` (preparation) | Maintenance candidate on `main`; security fixes are integrated on `main`. No `v4.3.1` tag or release artifacts exist yet. |
+| `v4.3.0` | Latest published stable release. Fixes ship as new immutable `vX.Y.Z` tags on `main`. |
+| `v4.2.0` and older versions or tags | No. This repository does not maintain older release lines or version branches. |
 
 Stable versions are identified by immutable annotated `vX.Y.Z` tags on
 validated `main` commits. No release or version branches are maintained.
@@ -62,7 +63,7 @@ definitions. The threat model and subsystem security notes are indexed in
 The project depends on external components such as Boost, OpenSSL/LibreSSL,
 zlib, MiniUPnPc, ncurses, Gradle, Android Gradle Plugin, AndroidX, Material,
 and vcpkg packages. Report vulnerabilities in those projects to their upstream
-maintainers. If the issue also affects how openi2pd pins, packages, or
+maintainers. If the issue also affects how OpenI2Pd pins, packages, or
 configures a dependency, report it privately to this repository as well. The
 maintained dependency floors are listed in
 [`docs/dependencies.md`](https://github.com/daviduhden/openi2pd/blob/main/docs/dependencies.md).

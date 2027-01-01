@@ -90,6 +90,16 @@ renderers, Gradle, ncurses or compilers `-fsyntax-only`.
   Platform code uses semantic `--oi-*`, Android theme attributes, `ThemeRole`
   or equivalent role names. Approximate ANSI/8/16-color values are documented
   approximations, not brand tokens.
+- Display-name policy: use exact `OpenI2Pd` in current human-readable
+  documentation, visible labels, localized strings/store metadata and
+  accessibility text. Technical identifiers and tokens (for example
+  `ThemeOverlay.OpenI2Pd.*`, `Widget.OpenI2Pd.*`, `OpenI2PdAndroid`, paths,
+  package/file/CMake/IPC names and `OPENI2PD_*` variables) keep existing
+  spelling; never global-replace lowercase `openi2pd`; historical records
+  retain original spelling. Keep the supplied canonical vector wordmark/logo
+  artwork and `logo-original.png` unchanged (no vector-wordmark redesign or
+  retyping in this release); live terminal text marks and SVG accessible
+  titles use `OpenI2Pd`.
 - Keep all four role sets complete: `light`, `dark`, `high-contrast` and
   `oled`. `palette.css` exposes the explicit variant blocks as
   `:root[data-theme="high-contrast"]` and `:root[data-theme="oled"]`.

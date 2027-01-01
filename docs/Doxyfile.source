@@ -5,7 +5,7 @@
 # This deliberately uses a small configuration rather than inheriting the
 # legacy Doxyfile 1.8.8 options, some of which newer Doxygen versions removed.
 
-PROJECT_NAME           = openi2pd
+PROJECT_NAME           = OpenI2Pd
 OUTPUT_DIRECTORY       = docs/generated/source-api
 INPUT                  = libi2pd libi2pd_client privsep daemon tui tools android/app/src/main/cpp
 FILE_PATTERNS          = *.h *.hpp *.c *.cpp

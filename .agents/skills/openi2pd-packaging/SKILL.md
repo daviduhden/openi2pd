@@ -171,7 +171,9 @@ Ask for exact paths and package names. Do not let them run `dpkg-buildpackage`,
   manifests, direct static sysusers/tmpfiles install (do not pass
   `--no-scripts` to `dh_installsysusers` or call `dh_installtmpfiles`), and
   standard `dh_installsystemd` snippets while preserving non-systemd SysV
-  support. `debian/` serves Debian, Devuan and Ubuntu revision `4.3.0-1`.
+  support. `debian/` serves Debian, Devuan and Ubuntu revision `4.3.1-1`
+  prepared in the current tree; 4.3.0 is the latest published release and
+  4.3.1 preparation has no published packaging validation results yet.
   Arch/Artix stable recipes, the Linux Homebrew formula and
   `contrib/rpm/source.sha256` were updated to the verified published 4.3.0
   archive digest by metadata run `53097192859`; post-release commit
@@ -256,18 +258,27 @@ Windows clients are bundled until that evidence exists.
 
 ## Known issues and decisions
 
-- Packaging artwork (2026-12-31, static): install icons derived from the
+- Packaging artwork (2027-01-01, static): install icons derived from the
   canonical `assets/branding/symbol.svg` under the established names
   (`openi2pd` desktop/hicolor ID, `openi2pd.svg`, 256 px derivative,
   `Win32/openi2pd.ico` with 16/24/32/48/64/128/256 entries and
   `contrib/artwork/open-i2pd-icon.svg` as the byte-identical legacy filename
-  copy). Keep visible product/labels `openi2pd`, `openi2pd TUI`,
-  `openi2pd Manual` and `Readme`, while preserving frozen technical identities
-  (`i2pd` binaries/units/config/state paths, installer directory `Open I2Pd`,
-  AppID, `setup_open-i2pd_v...` artifact prefix and `SyslogIdentifier=open-i2pd`).
-  Do not introduce independent brand hex values or edit canonical artwork
-  during packaging changes; follow `openi2pd-branding` and the brand/iconography
-  docs and treat desktop/installer visual checks as pending manual validation.
+  copy). Keep current visible product labels `OpenI2Pd`, `OpenI2Pd TUI`,
+  `OpenI2Pd Manual` and `Readme`, man-page visible prose, localized
+  desktop/Windows launcher strings and store metadata in exact `OpenI2Pd`;
+  preserve frozen technical identities (`i2pd` binaries/units/config/state
+  paths, installer directory `Open I2Pd`, AppID, `setup_open-i2pd_v...`
+  artifact prefix and `SyslogIdentifier=open-i2pd`). Package names/revisions,
+  file paths, desktop/AppStream/hicolor IDs, `OPENI2PD_*` variables and
+  existing `OpenI2Pd` technical identifiers keep their existing spelling;
+  never global-replace lowercase `openi2pd`. Historical packaging records,
+  prior tags and artifacts retain original spelling. Keep the supplied
+  canonical vector wordmark/logo artwork and `logo-original.png` unchanged (no
+  vector-wordmark retyping in this release); terminal live-text marks and SVG
+  accessible titles use `OpenI2Pd`. Do not introduce independent brand hex
+  values or edit canonical artwork during packaging changes; follow
+  `openi2pd-branding` and the brand/iconography docs and treat
+  desktop/installer visual checks as pending manual validation.
 
 Review the four canonical manuals in `tests/check-packaging.cmake`
 separately from alias stubs. The Windows MSYS2 job needs the verified
@@ -818,7 +829,8 @@ of manager startup and of the existing start-limit settings.
   (`$I2PD_USER`), group (`$I2PD_GROUP`) and exact `0700`/`700` mode instead
   of accepting it; keep `debian/i2pd.init` (symlink) identical. SELinux
   guide installation examples must match the current candidate package
-  version (4.3.0 currently), not obsolete earlier RPM examples.
+  version (4.3.1 preparation; 4.3.0 latest published), not obsolete earlier
+  RPM examples.
 - `check_irc_example` in `tests/check-packaging.cmake` must parse the
   commented example format (optional leading whitespace and one optional `#`
   per line before `[section]`/keys), reject duplicate keys/sections and

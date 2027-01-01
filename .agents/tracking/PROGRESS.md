@@ -10,6 +10,56 @@ Documents project documentation.
 
 # Progress log
 
+## January 1, 2027 — OpenI2Pd 4.3.1 display-name and release preparation (static)
+
+- Reconnaissance completed through eight read-only specialists (core/TUI/CLI,
+  Android, branding assets, docs/agents, packaging/installers, versioning,
+  CI/publication, protected identifiers) and implementation integrated
+  through eight exclusive-path writers. All subagents returned and were
+  integrated before commit; only static inspection and manual edits ran.
+- Standardized the exact visible display name `OpenI2Pd` across CLI/help/
+  version, daemon banner, HTTP proxy title, TUI/terminal live text, optional
+  mail/IRC headers/guards, Windows desktop/PE metadata and installer labels,
+  manual pages, `i2pdctl` diagnostics/POD, Android app label/localized
+  strings/Fastlane titles, desktop/AppStream labels, RPM/Debian/OpenBSD/
+  Gentoo/Nix/Guix/Arch/Artix/Homebrew/static service and package prose,
+  current public docs and agent/skills policy. Preserved technical
+  identifiers: executables/tools, package/artifact/path/URL/workflow names,
+  `.openi2pd-*`, `OPENI2PD_*`, `open-i2pd`, syslog/UPnP realm/value, Android
+  `dev.uhden.i2pd`/namespace/actions/preferences/storage/signing, existing
+  `OpenI2Pd` style/CMake identifiers, historical release records, all SVG
+  path geometry, byte-identical mirrors/aliases and `logo-original.png`
+  SHA-256 `9e8dc2d7a8e330112f28011ebfe993871a01e9cd8be70c8cb85cb29c0d76112f`.
+- Advanced product metadata to 4.3.1 (`libi2pd/version.h`, man/i2pdctl,
+  Windows resources, RPM/Arch/Artix/OpenBSD/Gentoo/Nix/Guix, Debian
+  `4.3.1-1`); Android uses `versionName "4.3.1"`, base `4030100`, splits
+  `4030103`/`4030104`/`4030105`. Added the `4.3.1 -> 4.3.0` published-source
+  predecessor rule in updater/inventory/checkers/tests, refused predecessor
+  digest reuse, moved release-preparation baseline to v4.3.0 `089cd1795`, and
+  kept Arch/Artix/Homebrew/RPM `source.sha256` pins on verified 4.3.0 until
+  post-publication metadata write. No I2P 0.9.71/network 2/worker IPC 8/TUI
+  protocol 1/ABI/dependency floor changes.
+- Extended `.github/workflows/validation.yml` `visual-assets` to render
+  `assets/branding/github/social-preview.svg` at 1280×640 with `rsvg-convert`
+  in GitHub Actions, check it with `pngcheck`, and upload the
+  `github-social-preview` artifact for explicit manual upload; no local
+  renderer added. Updated Homebrew validation workflow to expect the prior
+  4.3.0 banner before publication and `OpenI2Pd version 4.3.1` after
+  publication.
+- Prepared `docs/releases/4.3.1.md`, `RELEASE.md`, `CHANGELOG.md`,
+  `ChangeLog`, `docs/releases/RELEASE-CHECKLIST.md`, security/roadmap/
+  versioning/Android-signing/current docs and policy/skills/tracking,
+  including honest scope of the seven post-4.3.0 commits (publication/
+  post-publication records, deterministic visual/Android device/Windows PE
+  validation workflows/tests/scripts and static prerequisite fixes; no
+  router protocol/runtime behavior change). Corrected stale 4.3.0/4.3.1
+  candidate wording to 4.3.0 latest published / 4.3.1 candidate pending.
+- Static-only status: no local build, configure, test, validator, script,
+  generator, renderer or workflow dispatch was executed. `VALIDATION-4538`
+  tracks the pending full manual exact-SHA campaign, artifact verification,
+  signed `v4.3.1` tag/release publication, post-publication metadata write/
+  tap sync and CI-rendered social-preview artifact download.
+
 ## January 1, 2027 — openi2pd 4.3.0 exact-SHA validation and publication
 
 - Completed the 4.3.0 branding/accessibility release and resolved the final

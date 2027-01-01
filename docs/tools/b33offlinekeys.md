@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: b33offlinekeys.
+OpenI2Pd: b33offlinekeys.
 
 Documents project documentation.
 

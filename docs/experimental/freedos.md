@@ -30,7 +30,7 @@ or DOSBox validation is performed or claimed.
   terminal in principle, but no DOS terminal backend exists and the project
   deliberately does not add PDCurses to the Windows backend. Any future front
   end uses plain ASCII text with monochrome fallback and no Unicode/color/
-  bitmap identity requirement; only the lowercase `openi2pd` name and
+  bitmap identity requirement; only the exact `OpenI2Pd` name and
   optional `assets/branding/terminal/compact-ascii.txt` are permitted. No
   FreeDOS visual adaptation is validated; see the
   [brand guidelines](../design/BRAND-GUIDELINES.md#experimental-reactos-and-freedos-constraints).

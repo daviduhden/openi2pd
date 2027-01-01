@@ -2,7 +2,7 @@
 # See the LICENSE file at the top of the project tree for copyright
 # and license details.
 #
-# openi2pd: check packaging inventory.
+# OpenI2Pd: check packaging inventory.
 #
 # Compile-free, read-only structural validation of the maintained
 # Debian, Devuan, Ubuntu, RPM, Homebrew, OpenBSD, AppArmor, Arch,
@@ -116,7 +116,7 @@ sub usage_text {
     return <<'USAGE';
 usage: check-packaging-inventory.pl [--root ROOT] [--help]
 
-Read-only, compile-free validation of the maintained openi2pd packaging
+Read-only, compile-free validation of the maintained OpenI2Pd packaging
 inventory. Missing files, malformed fields, mismatched versions, stale
 .SRCINFO metadata, unsafe AppArmor rules and broken packaging documentation
 links are reported with exit status 1. The checker writes nothing.
@@ -1729,6 +1729,13 @@ sub validate_rpm {
               )
             {
                 $archive_version = '4.2.0';
+            }
+            if (   $version eq '4.3.1'
+                && $sha eq
+'bd49a6ab6289d3bd563976fc7b5216290132bba692a315dfc6c4d5ec6837d38a'
+              )
+            {
+                $archive_version = '4.3.0';
             }
             add_error( $RPM_SOURCE_SHA,
 "source version $checksum_version does not match $archive_version"
@@ -3763,7 +3770,7 @@ sub validate_nix {
             'lib.mkIf cfg.enable',
             'package = lib.mkOption',
             'systemd.services.i2pd',
-            'description = "openi2pd I2P router"',
+            'description = "OpenI2Pd I2P router"',
             'wantedBy = [ "multi-user.target" ]',
             'users.groups.i2pd',
             'users.users.i2pd',
@@ -4098,8 +4105,8 @@ sub validate_man_and_cli {
         my $relative = "man/$page.1";
         my $text     = read_required($relative);
         next unless defined $text;
-        my @versions = $text =~ /^\.Os[ \t]+openi2pd[ \t]+(\S+)[ \t]*$/mgx;
-        add_error( $relative, 'missing or duplicate .Os openi2pd version' )
+        my @versions = $text =~ /^\.Os[ \t]+OpenI2Pd[ \t]+(\S+)[ \t]*$/mgx;
+        add_error( $relative, 'missing or duplicate .Os OpenI2Pd version' )
           unless @versions == 1;
         if ( @versions == 1 ) {
             add_error( $relative,
@@ -4233,8 +4240,13 @@ sub validate_appstream_metadata {
     if ( defined $desktop ) {
         for my $required (
             [ qr/^Type=Application\s*$/mx, 'Type=Application' ],
-            [ qr/^Exec=i2pd-tui\s*$/mx,     'Exec=i2pd-tui' ],
-            [ qr/^Icon=openi2pd\s*$/mx,     'Icon=openi2pd' ],
+            [ qr/^Name=OpenI2Pd TUI\s*$/mx, 'Name=OpenI2Pd TUI' ],
+            [
+                qr/^Comment=Monitor and control the running OpenI2Pd router in a terminal\s*$/mx,
+                'Comment=Monitor and control the running OpenI2Pd router in a terminal'
+            ],
+            [ qr/^Exec=i2pd-tui\s*$/mx, 'Exec=i2pd-tui' ],
+            [ qr/^Icon=openi2pd\s*$/mx, 'Icon=openi2pd' ],
           )
         {
             add_error( $DESKTOP_ENTRY,
@@ -4257,8 +4269,8 @@ sub validate_appstream_metadata {
         '<id>dev.uhden.i2pd</id>',
         '<metadata_license>FSFAP</metadata_license>',
         '<project_license>BSD-3-Clause</project_license>',
-        '<name>',
-        '<summary>',
+        '<name>OpenI2Pd TUI</name>',
+        '<summary>Monitor and control the running OpenI2Pd router in a terminal</summary>',
         '<description>',
         '</description>',
         "<launchable type=\"desktop-id\">$desktop_id</launchable>",
@@ -4379,11 +4391,12 @@ rejects Python sources or invocations, inline interpreter source, GNU make
 and hidden network downloads, fabricated hashes, Manifests, distinfo and
 lockfiles in maintained packaging files.
 
-For the 4.3.0 candidate, the verified 4.2.0 source digest pins Homebrew
-and Pacman to the published 4.2.0 archive while the current RPM specs,
-Debian changelog, platform templates and product files follow 4.3.0.
+For the 4.3.1 candidate, the verified 4.3.0 source digest pins Homebrew
+and Pacman to the published 4.3.0 archive while the current RPM specs,
+Debian changelog, platform templates and product files follow 4.3.1.
 An archive with a different digest must match the product version.
-The earlier 4.2.0/4.1.0 transition remains accepted for its fixtures.
+The earlier 4.3.0/4.2.0 and 4.2.0/4.1.0 transitions remain accepted for
+their fixtures.
 
 Missing files are reported as diagnostics with exit status 1 so partially
 assembled trees fail with clear paths rather than an execution error. The

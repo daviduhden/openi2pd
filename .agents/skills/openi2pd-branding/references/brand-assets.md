@@ -19,7 +19,7 @@ documentation mirror is `docs/assets/branding/`.
 | Symbol variants | `symbol-{light,dark,monochrome,monochrome-light}.svg`, `symbol-high-contrast.svg`, `icon-small.svg`, `icon-distribution.svg` | Compact headers, favicons, launcher/package generation |
 | Icon families | `icons/app/openi2pd-{router,tui,cli,torrents,mail,irc}.svg` (64×64 navy plate, canonical symbol geometry, additive badge), `icons/scalable/*.svg` (48 semantic icons), `icons/monochrome/*.svg` (48 matching tintable icons) | Desktop/docs actions, status/notification/tile icons, platform adaptation sources; Android action/shortcut drawables may be Material-style adaptations rather than direct exports; app badges are additive |
 | Tokens | `colors.md`, `colors/palette.json`, `colors/palette.css`, `design-tokens.json` | Four theme sets (`light`, `dark`, `high-contrast`, `oled`), platform palettes, docs `--oi-*` color and `--oi-font-*` typography CSS, design tooling |
-| GitHub art | `github/banner.svg`, `github/social-preview.svg` | README banner and manual social preview upload source |
+| GitHub art | `github/banner.svg`, `github/social-preview.svg` | README banner and social-preview source; raster generation only in authorized CI, explicit authorization for upload |
 | Terminal text | `terminal/{ascii-logo,unicode-logo,compact-ascii,compact-unicode}.txt` | Optional TUI/docs text identity with ASCII fallback; `tui/Branding.h` mirrors the lines without the final newline |
 | Guidelines | `guidelines/{BRAND-GUIDELINES,DESIGN-SYSTEM,ICONOGRAPHY}.md` | Byte-identical canonical copies of `docs/design/` pages |
 | Supplied reference | `logo-original.png` | Untouched provenance reference with C2PA/generative-origin metadata and pinned SHA-256 |
@@ -56,9 +56,17 @@ The eleven added semantic icons in both `scalable/` and `monochrome/` are
   summary/description text in English, Spanish, Russian and Simplified Chinese;
   validate it with the packaging/manual CI `appstreamcli` lane, not locally.
 - `debian/copyright` attributes `assets/branding/*` and
-  `docs/assets/branding/*` to David Uhden Collado and openi2pd project
-  contributors under BSD-3-Clause, noting the artwork is openi2pd-provided and
+  `docs/assets/branding/*` to David Uhden Collado and OpenI2Pd project
+  contributors under BSD-3-Clause, noting the artwork is OpenI2Pd-provided and
   not upstream i2pd assets.
+- Display-name policy: current human-readable text, localized metadata and
+  accessible labels use exact `OpenI2Pd`; technical identifiers, filenames,
+  package names and existing `OpenI2Pd` identifiers keep their spelling and
+  are never global-replaced; historical records retain original spelling.
+  Keep the supplied canonical vector wordmark/logo artwork and
+  `logo-original.png` unchanged (no redesign or wordmark retyping in this
+  release); terminal live-text marks and SVG accessible titles use
+  `OpenI2Pd`. Social-preview raster generation occurs only in authorized CI.
 
 ## Validation ownership
 

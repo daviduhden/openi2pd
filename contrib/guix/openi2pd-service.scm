@@ -1,7 +1,7 @@
 ;; See the LICENSE file at the top of the project tree for copyright
 ;; and license details.
 ;;
-;; openi2pd: GNU Guix System service template.
+;; OpenI2Pd: GNU Guix System service template.
 ;;
 ;; Extends shepherd-root-service-type with the preserved i2pd service
 ;; identity, i2pd account/group and paths. The service is not enabled by
@@ -47,7 +47,7 @@
         (data-directory (openi2pd-configuration-data-directory config))
         (run-directory (openi2pd-configuration-run-directory config)))
     (shepherd-service
-     (documentation "Run the openi2pd I2P router in the foreground.")
+     (documentation "Run the OpenI2Pd I2P router in the foreground.")
      (provision '(i2pd))
      (requirement '(networking user-processes))
      (respawn? #t)
@@ -86,7 +86,7 @@
          (name "i2pd")
          (group "i2pd")
          (system? #t)
-         (comment "openi2pd router")
+         (comment "OpenI2Pd router")
          (home-directory (openi2pd-configuration-data-directory config))
          (create-home-directory? #f)
          (shell (file-append shadow "/sbin/nologin")))))
@@ -139,4 +139,4 @@
           (service-extension account-service-type openi2pd-accounts)
           (service-extension activation-service-type openi2pd-activation)))
    (default-value (openi2pd-configuration))
-   (description "Run the openi2pd I2P router as the i2pd service account.")))
+   (description "Run the OpenI2Pd I2P router as the i2pd service account.")))

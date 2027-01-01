@@ -1,18 +1,18 @@
 # See the LICENSE file at the top of the project tree for copyright
 # and license details.
 #
-# openi2pd: PKGBUILD (Artix Linux runit service).
+# OpenI2Pd: PKGBUILD (Artix Linux runit service).
 #
 # Installs only the runit service tree from the upstream release
 # archive under Artix's /etc/runit/sv layout. No service link is
 # created and the service is not started at install time.
 #
-# Maintainer: openi2pd maintainers <daviduhden@users.noreply.github.com>
+# Maintainer: OpenI2Pd maintainers <daviduhden@users.noreply.github.com>
 
 pkgname=openi2pd-runit
 pkgver=4.3.0
 pkgrel=1
-pkgdesc='runit service scripts for openi2pd'
+pkgdesc='runit service scripts for OpenI2Pd'
 arch=('any')
 url='https://github.com/daviduhden/openi2pd'
 license=('BSD-3-Clause')

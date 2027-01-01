@@ -3,7 +3,7 @@ See the LICENSE file at the top of the project tree for copyright
 and license details.
 -->
 
-# Build and test openi2pd
+# Build and test OpenI2Pd
 
 This guide is for building the source tree locally. Run desktop commands from
 the repository root. The CMake source directory is `build/`. Use a different

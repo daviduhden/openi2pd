@@ -56,7 +56,7 @@ Use with `SKILL.md`. `assets/branding/colors.md` is the numeric source;
 | Android | `values/colors.xml`, `values-night/colors.xml`, `values/appearance.xml` overlays, theme attrs and vector tints | Palette literals canonical; `brand_surface_container` is `#DCE7EF`/`#273746`; high-contrast and OLED overlays map to canonical sets |
 | TUI | `tui/Theme.h` semantic roles plus `contrast`/`mono`/`terminal`/`compact` behavior | No raw `COLOR_*` in views; `FromHex(0x...)` values canonical; no palette slot redefinition |
 | HTTP info page | `libi2pd_client/HTTPProxy.cpp` | Inline color literals canonical |
-| Packaging/Windows | Desktop entry, `contrib/artwork/`, `Win32/openi2pd.ico`, `Win32/Resource{Tui,Mail,Irc}.rc2`, installer labels | Frozen identities, ico sizes, PE VERSIONINFO, localized shortcut strings; distinct per-app ICOs pending with `i2pd.exe` fallback |
+| Packaging/Windows | Desktop entry, `contrib/artwork/`, `Win32/openi2pd.ico`, `Win32/Resource{Tui,Mail,Irc}.rc2`, installer labels | Frozen technical identities and filenames, ico sizes, PE VERSIONINFO; current visible/localized shortcut and installer labels use exact `OpenI2Pd`; distinct per-app ICOs pending with `i2pd.exe` fallback |
 
 ## Pending manual checks
 

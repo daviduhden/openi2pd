@@ -6,7 +6,7 @@ and license details.
 # Administering a router
 
 Use this guide for an installed router. For a personal instance, see
-[running openi2pd](../user-guide/run.md). For a new host, first choose
+[running OpenI2Pd](../user-guide/run.md). For a new host, first choose
 an [installation method](../user-guide/install.md#supported-platforms).
 The executable and service names retain the spelling `i2pd`.
 

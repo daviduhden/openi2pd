@@ -75,20 +75,21 @@ set can be baked into an image or layered with `rpm-ostree`:
 The preserved technical identifiers are the same as for the traditional RPM:
 `i2pd`, `i2pd-tui`, `i2pd-tools`, `i2pd-selinux`, `i2pd-doc`, `i2pd.service`,
 `/etc/i2pd`, `/var/lib/i2pd`, `/run/i2pd`, `/var/log/i2pd` and
-`/usr/share/i2pd`. The product name `openi2pd` remains the visible identity,
+`/usr/share/i2pd`. The product name `OpenI2Pd` remains the visible identity,
 but the `/etc/openi2pd`/`/var/lib/openi2pd` alternative paths are intentionally
 not introduced; changing persisted paths requires a separate migration.
 
 ## rpm-ostree: install, override, rebase and rollback
 
-Use `rpm-ostree` from a non-root account with `sudo`. Layer the published or
-locally built 4.3.0 RPMs and reboot into the new deployment:
+Use `rpm-ostree` from a non-root account with `sudo`. Layer the locally built
+4.3.1 target RPMs (or the published 4.3.0 RPMs until 4.3.1 publication) and
+reboot into the new deployment:
 
 ```sh
-sudo rpm-ostree install ./i2pd-4.3.0-1.fc44.x86_64.rpm \
-  ./i2pd-tui-4.3.0-1.fc44.x86_64.rpm \
-  ./i2pd-tools-4.3.0-1.fc44.x86_64.rpm \
-  ./i2pd-doc-4.3.0-1.fc44.noarch.rpm
+sudo rpm-ostree install ./i2pd-4.3.1-1.fc44.x86_64.rpm \
+  ./i2pd-tui-4.3.1-1.fc44.x86_64.rpm \
+  ./i2pd-tools-4.3.1-1.fc44.x86_64.rpm \
+  ./i2pd-doc-4.3.1-1.fc44.noarch.rpm
 sudo systemctl reboot
 ```
 
@@ -102,7 +103,7 @@ than layering a second copy. `override replace` substitutes the base package
 with the locally built replacement:
 
 ```sh
-sudo rpm-ostree override replace ./i2pd-4.3.0-1.fc44.x86_64.rpm
+sudo rpm-ostree override replace ./i2pd-4.3.1-1.fc44.x86_64.rpm
 sudo rpm-ostree status
 sudo systemctl reboot
 ```
@@ -142,11 +143,11 @@ image:
 
 ```dockerfile
 FROM quay.io/fedora/fedora-bootc:44
-COPY i2pd-4.3.0-1.fc44.x86_64.rpm \
-     i2pd-tui-4.3.0-1.fc44.x86_64.rpm \
-     i2pd-tools-4.3.0-1.fc44.x86_64.rpm \
-     i2pd-doc-4.3.0-1.fc44.noarch.rpm \
-     i2pd-selinux-4.3.0-1.fc44.noarch.rpm /tmp/rpms/
+COPY i2pd-4.3.1-1.fc44.x86_64.rpm \
+     i2pd-tui-4.3.1-1.fc44.x86_64.rpm \
+     i2pd-tools-4.3.1-1.fc44.x86_64.rpm \
+     i2pd-doc-4.3.1-1.fc44.noarch.rpm \
+     i2pd-selinux-4.3.1-1.fc44.noarch.rpm /tmp/rpms/
 RUN dnf install -y --setopt=install_weak_deps=False \
       /tmp/rpms/i2pd-*.rpm \
     && dnf clean all \
@@ -169,7 +170,7 @@ enabled. If your policy requires signed local packages, obtain trusted
 signed RPMs before proceeding.
 
 ```sh
-sudo podman build -t localhost/openi2pd-bootc:4.3.0 .
+sudo podman build -t localhost/openi2pd-bootc:4.3.1 .
 ```
 
 Choose the operation that fits your deployment.
@@ -285,7 +286,7 @@ unvalidated until dedicated multi-deployment VM tests pass.
   in a container without the SELinux policy store does not provide the
   intended confinement. `i2pd-selinux` is the policy subpackage name; do not
   confuse the package name with the policy module name `openi2pd` or the
-  product name openi2pd. Do not author `/usr/etc` defaults or write `/usr`
+  product name OpenI2Pd. Do not author `/usr/etc` defaults or write `/usr`
   at runtime; no `/var` package payload or SELinux ghost entry is intended.
 - The [4.3.0 Fedora run](https://github.com/daviduhden/openi2pd/actions/runs/53075895259)
   on `089cd1795` built RPMs and compiled the policy; the Fedora VM/Atomic jobs

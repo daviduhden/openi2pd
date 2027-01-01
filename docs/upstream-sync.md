@@ -5,7 +5,7 @@ and license details.
 
 # Upstream sources and maintenance
 
-openi2pd adapts selected changes from the `openssl` branch of
+OpenI2Pd adapts selected changes from the `openssl` branch of
 [PurpleI2P/i2pd](https://github.com/PurpleI2P/i2pd/tree/2b9d7aec32d0db5d69321db43e1a155d03f56479).
 The source review through December 30, 2026 ends at
 `2b9d7aec32d0db5d69321db43e1a155d03f56479`. This revision identifies

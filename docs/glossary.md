@@ -3,7 +3,7 @@ See the LICENSE file at the top of the project tree for copyright
 and license details.
 -->
 
-# I2P and openi2pd glossary
+# I2P and OpenI2Pd glossary
 
 ## Core concepts
 
@@ -20,7 +20,7 @@ and license details.
   activity.
 - A **client tunnel** maps a local TCP listener to a remote I2P destination
   and port. A **server tunnel** maps a local service to an I2P destination for
-  inbound clients. In openi2pd, both are configured as named sections in
+  inbound clients. In OpenI2Pd, both are configured as named sections in
   `tunnels.conf`.
 - An **eepsite** is a website hosted inside I2P, commonly through an HTTP
   server tunnel that forwards to a local web server. Users reach it through an
@@ -67,7 +67,7 @@ and license details.
   `floodfillauto` and requires bandwidth, uptime, reachability and peer
   conditions. Hidden routers cannot join automatically.
 - A **tunnel** is a one-way encrypted path through a sequence of routers. An
-  application tunnel in openi2pd is a configured local mapping that uses these
+  application tunnel in OpenI2Pd is a configured local mapping that uses these
   paths.
 - The **tunnel gateway** is the first router in a tunnel. For inbound tunnels
   it is listed in the LeaseSet; for outbound tunnels it is the originating
@@ -118,7 +118,7 @@ and license details.
   Internet. The exit operator adds another party to the route and can observe
   requests leaving I2P.
 
-## Running and administering openi2pd
+## Running and administering OpenI2Pd
 
 - The **TUI** is `i2pd-tui`, a terminal client that connects to a running
   router over a local IPC socket or named pipe. It is interactive and is not a
@@ -128,7 +128,7 @@ and license details.
   monitors and restarts worker processes. It is distinct from a human release
   or validation reviewer, who reviews changes and release evidence.
 - **Privilege separation** restricts the resources each process may access.
-  Separate threads alone share process privileges. openi2pd's isolated
+  Separate threads alone share process privileges. OpenI2Pd's isolated
   workers are opt-in and platform-dependent; the router core still retains
   network access, persistent writes and long-term keys.
 - **Command line modes**: in the 4.3.0 release, `i2pd-tui --query`,

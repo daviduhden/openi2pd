@@ -1,5 +1,5 @@
 pkgbase = openi2pd-openrc
-	pkgdesc = OpenRC init script for openi2pd
+	pkgdesc = OpenRC init script for OpenI2Pd
 	pkgver = 4.3.0
 	pkgrel = 1
 	url = https://github.com/daviduhden/openi2pd

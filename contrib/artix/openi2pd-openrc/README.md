@@ -5,7 +5,7 @@ and license details.
 
 # openi2pd-openrc (Artix Linux)
 
-Data-only OpenRC service package for openi2pd. It depends on `openi2pd` and
+Data-only OpenRC service package for OpenI2Pd. It depends on `openi2pd` and
 `openrc`, conflicts with the other `init-openi2pd` providers and with the
 upstream `i2pd` OpenRC package, and installs only:
 
@@ -27,14 +27,18 @@ modes on start.
 
 ## Local validation and use
 
+The artifact names below show the expected 4.3.1 build after the
+post-publication version bump; the tracked recipe remains pinned to the
+4.3.0 source archive until then.
+
 ```sh
 cd contrib/artix/openi2pd-openrc
 makepkg --printsrcinfo > /tmp/openi2pd-openrc.SRCINFO
 diff -u .SRCINFO /tmp/openi2pd-openrc.SRCINFO
 namcap PKGBUILD
 makepkg --syncdeps --cleanbuild
-namcap openi2pd-openrc-4.2.0-1-any.pkg.tar.zst
-sudo pacman -U ./openi2pd-openrc-4.2.0-1-any.pkg.tar.zst
+namcap openi2pd-openrc-4.3.1-1-any.pkg.tar.zst
+sudo pacman -U ./openi2pd-openrc-4.3.1-1-any.pkg.tar.zst
 sudo pacman -Rns openi2pd-openrc
 ```
 
@@ -43,7 +47,8 @@ environment for package validation; no package build, chroot run or service
 start is performed by these files. Upgrade by rebuilding for a new
 `pkgver`/`pkgrel` and installing with `pacman -U`; `/etc/conf.d/i2pd` is in
 `backup` for normal `.pacnew` handling. For a new release update `pkgver`,
-source URL and `sha256sums` from the official asset, keep the copied
+source URL and `sha256sums` from the official asset after publication while
+keeping the tracked 4.3.0 pin until then, keep the copied
 upstream paths synchronized, and regenerate `.SRCINFO` with
 `makepkg --printsrcinfo > .SRCINFO`. AUR/repository publication is not
 implied.

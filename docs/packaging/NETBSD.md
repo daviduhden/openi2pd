@@ -6,7 +6,7 @@ and license details.
 # NetBSD portability status
 
 NetBSD is **not supported** as a release platform. The development tree
-has no openi2pd pkgsrc package. Distribution remains **Blocked**.
+has no OpenI2Pd pkgsrc package. Distribution remains **Blocked**.
 Source review only. Build and runtime tests are pending.
 
 ## Development build

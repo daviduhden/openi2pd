@@ -402,6 +402,8 @@ foreach(required IN ITEMS
     "<id>dev.uhden.i2pd</id>"
     "<metadata_license>FSFAP</metadata_license>"
     "<project_license>BSD-3-Clause</project_license>"
+    "<name>OpenI2Pd TUI</name>"
+    "<summary>Monitor and control the running OpenI2Pd router in a terminal</summary>"
     "<launchable type=\"desktop-id\">openi2pd.desktop</launchable>"
     "<icon type=\"stock\">openi2pd</icon>"
     "<binary>i2pd-tui</binary>"
@@ -414,6 +416,11 @@ assert_absent("${appstream_metadata}" "<screenshots"
   "AppStream metadata must not invent screenshots")
 assert_absent("${appstream_metadata}" "<image"
   "AppStream metadata must not embed images")
+assert_contains("${desktop_entry}" "Name=OpenI2Pd TUI"
+  "desktop entry must use the OpenI2Pd display name")
+assert_contains("${desktop_entry}"
+  "Comment=Monitor and control the running OpenI2Pd router in a terminal"
+  "desktop entry must use the OpenI2Pd visible description")
 assert_contains("${desktop_entry}" "Exec=i2pd-tui"
   "desktop entry must launch i2pd-tui")
 assert_contains("${desktop_entry}" "Icon=openi2pd"
@@ -1447,10 +1454,10 @@ assert_contains("${rpm_rpmlintrc}" "logrotate-log-dir-not-packaged"
   "RPM rpmlint filters must document the runtime log directory exception")
 assert_absent("${rpm_rpmlintrc}" "spelling-error"
   "RPM descriptions must avoid technical spellings instead of an unused filter")
-assert_contains("${rpm}" "Summary:       Terminal TUI for the openi2pd router"
-  "RPM TUI summary must avoid a technical spelling error")
-assert_contains("${rpm_git}" "Summary:       Terminal TUI for the openi2pd router"
-  "Git RPM TUI summary must avoid a technical spelling error")
+assert_contains("${rpm}" "Summary:       Terminal TUI for the OpenI2Pd router"
+  "RPM TUI summary must use the OpenI2Pd display name")
+assert_contains("${rpm_git}" "Summary:       Terminal TUI for the OpenI2Pd router"
+  "Git RPM TUI summary must use the OpenI2Pd display name")
 read_file("${PROJECT_ROOT}/contrib/rpm/source.sha256" rpm_source_checksum)
 string(STRIP "${rpm_source_checksum}" rpm_source_checksum_stripped)
 assert_contains("${rpm}" "NR != 1 || NF != 2 || $2 != source"
@@ -1472,6 +1479,10 @@ if(_version STREQUAL "4.3.0" AND _rpm_source_digest STREQUAL
     "23693e28c34145a35689c4b5aca848095f22ec30347a81df55da2f90fac42cd1")
   set(_archive_version "4.2.0")
 endif()
+if(_version STREQUAL "4.3.1" AND _rpm_source_digest STREQUAL
+    "bd49a6ab6289d3bd563976fc7b5216290132bba692a315dfc6c4d5ec6837d38a")
+  set(_archive_version "4.3.0")
+endif()
 if(NOT rpm_source_checksum_stripped STREQUAL
     "${_rpm_source_digest}  openi2pd-${_archive_version}-source.tar.gz")
   message(FATAL_ERROR "RPM source digest and archive version disagree")
@@ -1491,7 +1502,7 @@ assert_contains("${rpm_git}" "archive/%{git_hash}/openi2pd-%{git_hash}.tar.gz"
   "Snapshot source and package revision must agree")
 foreach(page IN ITEMS i2pd i2pd-tui i2pd-mail i2pd-irc i2pdctl openi2pd-tools)
   read_file("${PROJECT_ROOT}/man/${page}.1" manual)
-  assert_contains("${manual}" ".Os openi2pd ${_version}" "Manual product version")
+  assert_contains("${manual}" ".Os OpenI2Pd ${_version}" "Manual product version")
   # Windows HTML Help treats mandoc section-order warnings as fatal.
   # FILES is optional (i2pdctl uses ENVIRONMENT instead).
   string(FIND "${manual}" "\n.Sh FILES\n" files_pos)
@@ -1513,9 +1524,23 @@ assert_contains("${resource}" "PRODUCTVERSION I2PD_VERSION_MAJOR,I2PD_VERSION_MI
   "Windows product version must be independent of the wire version")
 assert_contains("${resource}" "VALUE \"OriginalFilename\", \"i2pd.exe\""
   "Windows executable original filename must match i2pd.exe")
-assert_contains("${resource}" "VALUE \"ProductName\", \"openi2pd\""
-  "Windows product identity must remain openi2pd")
+assert_contains("${resource}" "VALUE \"CompanyName\", \"OpenI2Pd\""
+  "Windows company identity must use the OpenI2Pd display name")
+assert_contains("${resource}" "VALUE \"ProductName\", \"OpenI2Pd\""
+  "Windows product identity must remain OpenI2Pd")
 read_file("${PROJECT_ROOT}/build/win_installer.iss" installer)
+foreach(visible_label IN ITEMS
+    "#define I2Pd_AppName \"OpenI2Pd\""
+    "#define I2Pd_Publisher \"OpenI2Pd contributors\""
+    "DefaultGroupName=OpenI2Pd"
+    "Name: \"{group}\\OpenI2Pd\";"
+    "Name: \"{group}\\OpenI2Pd TUI\";"
+    "Name: \"{group}\\OpenI2Pd Mail\";"
+    "Name: \"{group}\\OpenI2Pd IRC\";"
+    "Name: \"{group}\\OpenI2Pd Manual\";")
+  assert_contains("${installer}" "${visible_label}"
+    "Windows installer must use the OpenI2Pd visible label")
+endforeach()
 assert_absent("${installer}" "filesandordirs; Name: {app}" "Preserve unrelated user files")
 
 file(STRINGS "${PROJECT_ROOT}/build/win_installer.iss" user_files REGEX "^Source: .*DestDir: [{]userappdata[}]")

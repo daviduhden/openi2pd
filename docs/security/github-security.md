@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: GitHub security integration.
+OpenI2Pd: GitHub security integration.
 
 Documents repository security features, local configuration and
 administrator checks.
@@ -11,7 +11,8 @@ administrator checks.
 # GitHub security integration
 
 This page explains the repository's public security configuration for the
-published `v4.3.0` release (the latest published stable release) and the
+latest published `v4.3.0` release and the `v4.3.1` maintenance candidate in
+preparation (no `v4.3.1` tag or release artifacts exist yet), and the
 parts a maintainer or repository administrator must verify
 on GitHub. Repository settings are not stored in Git and can change without
 a commit; verify them directly on the repository rather than treating this

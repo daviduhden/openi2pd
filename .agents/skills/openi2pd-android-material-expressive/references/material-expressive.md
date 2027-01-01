@@ -20,7 +20,7 @@ normative visual references; `openi2pd-android` owns lifecycle/JNI/SAF.
 | Notification/tile | `ic_logo_monochrome.xml` / monochrome symbol derivative | Single tintable silhouette, transparent padding; not a color bitmap |
 | Static shortcuts | `res/xml/shortcuts.xml`, `android.app.shortcuts` metadata, `values*/strings.xml` labels | Five entries (`home`, `torrents`, `mail`, `irc`, `settings`); localized short/long labels all four locales; reuse existing tinted drawables (`ic_dashboard`, `ic_transfers`, `ic_mail`, `ic_irc`, `ic_settings`); `MainActivity` consumes/routes `OPEN_*` actions once with rotation/setup handling |
 | App widget | none | No home-screen app widget exists; `Widget.OpenI2Pd.*` names are Material component styles, not app widgets |
-| Store metadata | `android/fastlane/metadata/android/{en-US,es-ES,ru-RU,zh-CN}/` | `openi2pd` title unchanged, factual descriptions, sanitized current screenshots |
+| Store metadata | `android/fastlane/metadata/android/{en-US,es-ES,ru-RU,zh-CN}/` | exact `OpenI2Pd` title unchanged, factual descriptions, sanitized current OpenI2Pd screenshots |
 
 ## Appearance contract
 

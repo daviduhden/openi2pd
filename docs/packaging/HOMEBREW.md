@@ -4,23 +4,26 @@ and license details.
 
 openi2pd: packaging/HOMEBREW.
 
-Documents the Linux-only Homebrew/Linuxbrew formula and tap for openi2pd.
+Documents the Linux-only Homebrew/Linuxbrew formula and tap for OpenI2Pd.
 
 -->
 
 # Homebrew on Linux
 
-The Homebrew tap for openi2pd is
+The Homebrew tap for OpenI2Pd is
 <https://github.com/daviduhden/homebrew-openi2pd>. The formula is
 **Linux-only** and is intended for Homebrew on Linux (Linuxbrew), including
 the standard `/home/linuxbrew/.linuxbrew` prefix and x86_64/arm64 Linux hosts.
 
 Check the version in the tap with `brew info daviduhden/openi2pd/openi2pd`
-before upgrading. The [4.3.0 release](../releases/4.3.0.md) and the tap
-update are separate steps. The project formula and the synchronized tap
-target the verified 4.3.0 source archive; post-publication formula
-validation passed on both Linux architectures. No prebuilt bottles are
-published.
+before upgrading. The [4.3.0 release](../releases/4.3.0.md) remains the
+latest published release and the tap update remains a separate step. The
+4.3.1 preparation targets the next release, while the checked-in project
+formula and synchronized tap remain pinned to the verified 4.3.0 source
+archive until the post-publication metadata update runs after verified
+4.3.1 release publication; do not pre-seed an unverified digest. For 4.3.0,
+post-publication formula validation passed on both Linux architectures. No
+prebuilt bottles are published.
 The Linux formula builds from source. See the [packaging overview](README.md),
 [compatibility matrix](COMPATIBILITY.md),
 [reproducibility notes](REPRODUCIBILITY.md) and
@@ -46,7 +49,9 @@ For 4.3.0, the
 [`contrib/homebrew/Formula/openi2pd.rb`](https://github.com/daviduhden/openi2pd/blob/main/contrib/homebrew/Formula/openi2pd.rb)
 formula uses `openi2pd-4.3.0-source.tar.gz` with SHA-256
 `bd49a6ab6289d3bd563976fc7b5216290132bba692a315dfc6c4d5ec6837d38a`.
-It requires `:linux` and has no
+The checked-in formula remains at this verified 4.3.0 pin until the
+post-publication metadata update for 4.3.1 after verified release
+publication. It requires `:linux` and has no
 macOS support. Until bottles are published, a normal install builds from
 source; to force that path explicitly use
 `brew install --build-from-source daviduhden/openi2pd/openi2pd`.

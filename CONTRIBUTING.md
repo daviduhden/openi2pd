@@ -3,7 +3,7 @@ See the LICENSE file at the top of the project tree for copyright
 and license details.
 -->
 
-# Contributing to openi2pd
+# Contributing to OpenI2Pd
 
 Start with a small, reproducible problem or a focused improvement. Check
 [current priorities](ROADMAP.md) and discuss new dependencies, protocol

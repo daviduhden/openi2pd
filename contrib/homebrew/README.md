@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: Homebrew formula.
+OpenI2Pd: Homebrew formula.
 
 Documents the Linux-only Homebrew formula, tap mirroring and update procedure.
 -->
@@ -10,7 +10,7 @@ Documents the Linux-only Homebrew formula, tap mirroring and update procedure.
 # Homebrew formula
 
 `contrib/homebrew/Formula/openi2pd.rb` is a Linux-only Homebrew formula for
-openi2pd. It builds the router with its native ncursesw TUI, BitTorrent client
+OpenI2Pd. It builds the router with its native ncursesw TUI, BitTorrent client
 and auxiliary tools from the published release source asset.
 
 ## Platform support

@@ -5,7 +5,7 @@ and license details.
 
 # Developer guide
 
-For a first build, follow [Build and test openi2pd](../development/README.md).
+For a first build, follow [Build and test OpenI2Pd](../development/README.md).
 For a code change, read [How the router works](../architecture.md) and
 the [contribution guide](https://github.com/daviduhden/openi2pd/blob/main/CONTRIBUTING.md).
 

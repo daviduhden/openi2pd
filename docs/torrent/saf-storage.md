@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: Android document grants and torrent payload storage.
+OpenI2Pd: Android document grants and torrent payload storage.
 -->
 
 # Android SAF payload storage

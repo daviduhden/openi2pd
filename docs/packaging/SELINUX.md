@@ -4,7 +4,7 @@ and license details.
 
 openi2pd: packaging/SELINUX.
 
-Documents the openi2pd SELinux policy, its domains, paths, ports and
+Documents the OpenI2Pd SELinux policy, its domains, paths, ports and
 booleans, and enforcing-mode operation.
 
 -->
@@ -153,7 +153,7 @@ installed explicitly from the locally built RPM set described in
 [Fedora RPM packages](FEDORA.md):
 
 ```sh
-sudo dnf install ./i2pd-selinux-4.3.0-1.fc44.noarch.rpm
+sudo dnf install ./i2pd-selinux-4.3.1-1.fc44.noarch.rpm
 ```
 
 Containers and minimal images that do not provide the SELinux policy base

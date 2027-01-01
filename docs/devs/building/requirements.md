@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: requirements.
+OpenI2Pd: requirements.
 
 Documents project documentation.
 
@@ -10,7 +10,7 @@ Documents project documentation.
 
 # Build requirements
 
-openi2pd supports Linux, OpenBSD, Windows 10+ and Android 10+ as release
+OpenI2Pd supports Linux, OpenBSD, Windows 10+ and Android 10+ as release
 targets. FreeBSD, NetBSD and macOS have an opt-in development build enabled
 with `-DI2PD_EXPERIMENTAL_UNIX=ON` and `-DI2PD_SERVICE_MANAGER=none`; they
 have no release package and are not validated release platforms. Solaris and
@@ -18,7 +18,7 @@ other unlisted systems are rejected by the top-level CMake entry point. Use
 upstream i2pd for unsupported platforms. See the
 [platform summary](../../compatibility/supported-platforms.md).
 
-openi2pd requires:
+OpenI2Pd requires:
 
 * A C++23 compiler: GCC 13+, Clang 17+, or MSVC 19.35 (VS 2022 17.5)+. See
   [C++23 migration](../../cpp23-migration.md) for the language rationale and

@@ -11,9 +11,11 @@ The latest published stable release is **4.3.0**. Read the
 [4.3.0 release notes](../releases/4.3.0.md) for the branding/accessibility
 refresh, Android storage migration, platform hardening and optional native
 mail/IRC clients; manual visual, PE-resource/installer and device-only
-Android checks remain pending. Run `i2pd --version` to check an installed
-binary. Fixes are delivered through new immutable `vX.Y.Z` tags on `main`;
-older release lines are not maintained.
+Android checks remain pending. The next maintenance release, 4.3.1, is in
+preparation and is not yet published or validated; see the
+[pending 4.3.1 release notes](../releases/4.3.1.md). Run `i2pd --version` to
+check an installed binary. Fixes are delivered through new immutable
+`vX.Y.Z` tags on `main`; older release lines are not maintained.
 See [SECURITY.md](https://github.com/daviduhden/openi2pd/blob/main/SECURITY.md).
 
 ## Does starting the router route every application through I2P?
@@ -70,7 +72,7 @@ transit-tunnel drain of up to ten minutes; `SIGTERM` is a prompt ordered
 shutdown. For a systemd service, use `sudo systemctl stop i2pd.service` (the
 packaged unit sends `SIGINT` and allows 660 seconds). `HUP` or
 `systemctl reload i2pd.service` reloads tunnel configuration only; restart
-after changing the main configuration file. See [running openi2pd](run.md).
+after changing the main configuration file. See [running OpenI2Pd](run.md).
 
 ## Is there still a web console on port 7070?
 

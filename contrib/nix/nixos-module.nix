@@ -1,7 +1,7 @@
 # See the LICENSE file at the top of the project tree for copyright
 # and license details.
 #
-# openi2pd: NixOS module template.
+# OpenI2Pd: NixOS module template.
 #
 # Defines services.openi2pd while preserving the i2pd.service unit name,
 # i2pd account, configuration paths and runtime paths. The service is
@@ -16,13 +16,13 @@ let
 in
 {
   options.services.openi2pd = {
-    enable = lib.mkEnableOption "the openi2pd I2P router";
+    enable = lib.mkEnableOption "the OpenI2Pd I2P router";
 
     package = lib.mkOption {
       type = lib.types.package;
       default = pkgs.openi2pd;
       defaultText = lib.literalExpression "pkgs.openi2pd";
-      description = "openi2pd package built from the local Nix template.";
+      description = "OpenI2Pd package built from the local Nix template.";
     };
   };
 
@@ -35,11 +35,11 @@ in
       home = "/var/lib/i2pd";
       createHome = false;
       shell = "${pkgs.shadow}/bin/nologin";
-      description = "openi2pd router";
+      description = "OpenI2Pd router";
     };
 
     systemd.services.i2pd = {
-      description = "openi2pd I2P router";
+      description = "OpenI2Pd I2P router";
       documentation = [ "man:i2pd(1)" ];
       wantedBy = [ "multi-user.target" ];
       wants = [ "network-online.target" ];

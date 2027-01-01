@@ -1,7 +1,7 @@
 # See the LICENSE file at the top of the project tree for copyright
 # and license details.
 #
-# openi2pd: i2pd.upstart.
+# OpenI2Pd: i2pd.upstart.
 #
 # Native Upstart job that keeps the router in the foreground as the i2pd
 # account. Upstart supervises the main process, applies the private umask and
@@ -21,7 +21,7 @@
 # packaged profile covers this job without a stanza here.
 #
 
-description "openi2pd router"
+description "OpenI2Pd router"
 
 start on runlevel [2345]
 # unmounting-filesystem stops the router before a filesystem that holds its data

@@ -10,22 +10,28 @@ install the app, follow [Check the download](user-guide/android/setup.md#check-t
 
 The [4.3.0 release record](releases/4.3.0.md#public-download-verification)
 establishes the published baseline. Compare any future package with that
-release before offering an update.
+release before offering an update. The next maintenance candidate is 4.3.1;
+its expected version name is `4.3.1` and its expected version codes are base
+`4030100`, arm64-v8a split `4030103`, x86_64 split `4030104` and universal
+`4030105`. These are preparation targets only: no `v4.3.1` tag, APK, signing
+run or validation result exists yet.
 
-| Property | Published 4.3.0 value |
-|---|---|
-| Application ID | `dev.uhden.i2pd` |
-| Production split | `arm64-v8a` |
-| Minimum Android API | 29 |
-| Version name and code | `4.3.0` and `4030003` |
-| Public download | `openi2pd-4.3.0-android-arm64-v8a.apk` |
-| Signing certificate SHA-256 | `7d601c2bdf73a438589234156e85aad24d431e27d030488419f6289e2c30332e` |
+| Property | Published 4.3.0 baseline | Expected 4.3.1 candidate |
+|---|---|---|
+| Application ID | `dev.uhden.i2pd` | `dev.uhden.i2pd` (unchanged) |
+| Production split | `arm64-v8a` | `arm64-v8a` (unchanged) |
+| Minimum Android API | 29 | 29 (unchanged) |
+| Version name and code | `4.3.0` and `4030003` | `4.3.1` and `4030103` (base `4030100`) |
+| Public download | `openi2pd-4.3.0-android-arm64-v8a.apk` | Pending publication |
+| Signing certificate SHA-256 | `7d601c2bdf73a438589234156e85aad24d431e27d030488419f6289e2c30332e` | Same production certificate; pending fresh signed run |
 
 The earlier arm64 version codes were `4020003` for 4.2.0, `4010003` for
 4.1.0 and `4000003` for 4.0.0. Keep the signer consistent and increase the
 version code for each release. Version 4.3.0 uses base versionCode
 `4030000`; splits are `4030003` (arm64-v8a), `4030004` (x86_64) and
-`4030005` (universal). Its signed production APK was produced after
+`4030005` (universal). The 4.3.1 candidate expects base `4030100` with
+splits `4030103` (arm64-v8a), `4030104` (x86_64) and `4030105` (universal).
+The published 4.3.0 signed production APK was produced after
 protected approval in run `53074670621` with the same certificate. The
 release adds static launcher shortcuts, Material 3 high-contrast/OLED
 resources and internal-first router storage migration without changing the

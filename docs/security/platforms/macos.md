@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: macOS security.
+OpenI2Pd: macOS security.
 
 Documents macOS platform isolation.
 

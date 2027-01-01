@@ -129,6 +129,21 @@ branding validators or a build.
 - Keep branding semantic: `assets/branding/colors.md` is the single color
   source. Do not redesign the official geometric mark, replace it with old
   i2pd/PurpleI2P artwork or modify `logo-original.png`.
+- Display-name policy: use exact `OpenI2Pd` in current README/docs prose,
+  man-page visible prose, dialogs/notifications/About/accessibility text,
+  localized strings/store metadata and new release notes/changelog entries.
+  Technical identifiers keep their existing spelling (executables, package
+  names/revisions, paths, services/accounts, CMake/IPC/protocol identifiers,
+  persisted formats, `OPENI2PD_*`, repository/artifact/workflow names,
+  icon/desktop/AppStream IDs, `dev.uhden.i2pd`, `open-i2pd`, Ruby
+  `Openi2pd`/Perl `Openi2pd::` namespaces and existing `OpenI2Pd`
+  identifiers); never global-replace lowercase `openi2pd`. Historical prose,
+  release notes, changelog entries, audit/provenance records, prior tags and
+  artifacts retain original spelling. Keep the supplied canonical vector
+  wordmark/logo artwork and `logo-original.png` unchanged; terminal live-text
+  marks and SVG accessible titles use `OpenI2Pd`. Generate social-preview
+  raster artifacts only in authorized CI, never locally or in static-only
+  sessions.
 - Keep SVG masters real vector geometry; no embedded PNG, runtime font
   dependency or automatic pixel tracing.
 - Use relative links that resolve from the document's directory. Update anchors
@@ -173,7 +188,8 @@ See `openi2pd-portability`.
   `--oi-*` tokens and a contrast plate. Keep MkDocs navigation, markdown
   links, screenshot hygiene (no private data or stale purple i2pd web-console
   imagery; inherited upstream tutorial media is recorded in `REBRANDING.md`),
-  social-preview manual upload guidance, store metadata and release/package
+  authorized-CI social-preview generation and explicit-authorization upload
+  guidance, `OpenI2Pd` display usage, store metadata and release/package
   documentation coherent. `validate-branding.pl` is static and does not render
   art or prove device/docs/store acceptance; its coverage is whatever the
   script source currently implements. The three guideline files under
@@ -342,7 +358,9 @@ available.
 - Documentation stays Markdown/MkDocs-compatible with English as the source. The
   `assets/branding/` tree is mirrored at `docs/assets/branding/`; update both
   and let `validate-branding.pl` compare them. Do not replace the official
-  mark, palette or `openi2pd` name; `open-i2pd` is a frozen technical token.
+  mark, palette or `OpenI2Pd` display name; keep lowercase technical/package
+  identifiers and the frozen `open-i2pd` token unchanged, and never global-
+  replace lowercase `openi2pd`.
 - Upstream pins live in `contrib/upstream/sync.sh`, `docs/upstream-sync.md`,
   `docs/tools/provenance.md`, `tests/interop/check-reference.sh` and
   `FIXTURES.md`; `tests/check-upstream-pins.cmake` keeps them equal.

@@ -3,11 +3,11 @@ See the LICENSE file at the top of the project tree for copyright
 and license details.
 -->
 
-# openi2pd
+# OpenI2Pd
 
-![openi2pd logo](assets/branding/logo-horizontal.svg){: .brand-lockup }
+![OpenI2Pd logo](assets/branding/logo-horizontal.svg){: .brand-lockup }
 
-openi2pd is a native C++23 I2P router for applications that use the I2P
+OpenI2Pd is a native C++23 I2P router for applications that use the I2P
 network. It runs on your machine and only routes traffic for applications
 configured to use its local proxies or tunnels. Start with
 [your first connection](user-guide/getting-started.md), or choose a short
@@ -33,7 +33,10 @@ guide in [Español](es/README.md), [Русский](ru/README.md) or
 The latest published stable release is **4.3.0**. Read the
 [4.3.0 release notes](releases/4.3.0.md) and
 [upgrade steps from 4.2.0](releases/4.3.0.md#upgrading-from-420) before
-upgrading. Optional mail and IRC clients are opt-in build profiles, and
+upgrading. The next maintenance release, 4.3.1, is in preparation and is
+not yet published or validated; see the
+[4.3.1 release notes](releases/4.3.1.md) for its candidate scope. Optional
+mail and IRC clients are opt-in build profiles, and
 package contents vary; expanded terminal command modes, Android mail/IRC
 screens and the branding/accessibility refresh should be checked against
 the installed binaries and package contents. Manual visual,

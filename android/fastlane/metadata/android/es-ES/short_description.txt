@@ -1,1 +1,1 @@
-Router I2P para el proyecto openi2pd
+Router I2P para el proyecto OpenI2Pd

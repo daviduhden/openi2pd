@@ -2,7 +2,7 @@
 # See the LICENSE file at the top of the project tree for copyright and
 # license details.
 #
-# openi2pd: log/run.
+# OpenI2Pd: log/run.
 #
 # runit log service. Create the private log directory as root and hand
 # it to the i2pd account before starting svlogd. The logger is

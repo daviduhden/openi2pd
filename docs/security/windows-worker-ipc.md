@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: windows worker ipc.
+OpenI2Pd: windows worker ipc.
 
 Documents project documentation.
 

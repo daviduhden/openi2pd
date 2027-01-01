@@ -74,11 +74,29 @@ and license details.
 
 ## Visual identity
 
-- The official identity is **openi2pd** (always lowercase, not translated) with
-  the supplied geometric node/tunnel mark. Do not redesign it, replace it with
-  the old i2pd/PurpleI2P artwork, or invent a new brand. The visual manual is
-  `docs/design/BRAND-GUIDELINES.md` with `DESIGN-SYSTEM.md`, `ICONOGRAPHY.md`
-  and `SOCIAL-PREVIEW.md`.
+- The official product display name is **OpenI2Pd** (capital O, lowercase pen,
+  capital I, digit 2, capital P, lowercase d; no space/hyphen; never
+  translated) with the supplied geometric node/tunnel mark. Use exact
+  `OpenI2Pd` in current human-readable interfaces and documentation, including
+  README/docs prose, visible labels, dialogs/notifications/About/accessibility
+  text, localized strings/store metadata, new release notes/changelog entries
+  and man-page prose. Technical identifiers retain their existing spelling:
+  executables/tools (`i2pd`, `i2pd-tui`, `i2pd-mail`, `i2pd-irc`,
+  `tools/i2pdctl`), package names/revisions, configuration/data paths,
+  service/unit/account names, CMake targets/options/namespaces, IPC/protocol
+  identifiers, persisted formats, `OPENI2PD_*` variables,
+  repository/artifact/workflow names, icon/desktop/AppStream IDs,
+  `dev.uhden.i2pd`/namespace/actions/style identifiers, the frozen
+  `open-i2pd` token, Ruby `Openi2pd`/Perl `Openi2pd::` namespaces and existing
+  `OpenI2Pd` technical identifiers. Never global-replace lowercase `openi2pd`;
+  historical prose, release notes, changelog entries, audit/provenance
+  records, prior tags and artifacts retain their original spelling. Keep the
+  supplied canonical vector wordmark/logo artwork and `logo-original.png`
+  unchanged (no vector-wordmark redesign or retyping in this release);
+  terminal live-text marks and SVG accessible titles use `OpenI2Pd`. Do not
+  redesign the mark, replace it with the old i2pd/PurpleI2P artwork, or invent
+  a new brand. The visual manual is `docs/design/BRAND-GUIDELINES.md` with
+  `DESIGN-SYSTEM.md`, `ICONOGRAPHY.md` and `SOCIAL-PREVIEW.md`.
 - Canonical brand assets live under `assets/branding/`; `docs/assets/branding/`
   is a byte-identical documentation mirror synchronized with
   `tools/scripts/sync-branding-assets.sh` only in authorized environments.
@@ -97,18 +115,21 @@ and license details.
   modified; it retains embedded C2PA/generative-origin metadata and its pinned
   SHA-256. Do not claim exclusive human authorship of it. Preserve copyright,
   license, attribution and technical identifiers; `open-i2pd` remains a frozen
-  technical token only.
+  technical token only. Keep the supplied canonical vector wordmark/logo
+  artwork unchanged in this release.
 - Android uses Material 3 Expressive Views/Java 25 with canonical adaptive/
   monochrome/reference icons, system/light/dark/OLED/high-contrast/dynamic
   color rules, accessible labels and no legacy PNG mipmaps. The TUI uses the
-  lowercase text token and semantic roles with `NO_COLOR`, monochrome/contrast
-  cues and 8/16/256/truecolor fallbacks, not a bitmap logo. Optional clients
-  share terminal/app rules and do not invent a separate mark.
+  `OpenI2Pd` live-text token and semantic roles with `NO_COLOR`,
+  monochrome/contrast cues and 8/16/256/truecolor fallbacks, not a bitmap logo.
+  Optional clients share terminal/app rules and do not invent a separate mark.
 - Documentation/GitHub uses the light-on-dark logo on the navy MkDocs sidebar
   or a contrast plate, self-contained `--oi-*` CSS tokens, no external fonts/
-  scripts/tracking/badge bloat, and manual social-preview upload only. Keep
-  screenshots sanitized: no private keys/identities/paths/tokens; do not
-  present inherited purple i2pd web-console media as current openi2pd UI.
+  scripts/tracking/badge bloat; social-preview raster generation occurs only
+  in authorized CI, never locally or in static-only sessions, and upload
+  remains an explicitly authorized maintainer action. Keep screenshots
+  sanitized: no private keys/identities/paths/tokens; do not present inherited
+  purple i2pd web-console media as current OpenI2Pd UI.
 - ReactOS and FreeDOS remain non-validated experimental boundaries with no
   release art; any future FreeDOS client is ASCII-only with no validated visual
   adaptation.

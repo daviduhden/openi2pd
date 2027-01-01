@@ -2,7 +2,7 @@
 # See the LICENSE file at the top of the project tree for copyright
 # and license details.
 #
-# openi2pd: update packaging metadata.
+# OpenI2Pd: update packaging metadata.
 #
 # Synchronize packaging versions and source checksums with
 # libi2pd/version.h after a published release. The default check mode is
@@ -61,7 +61,7 @@ sub usage_text {
     return <<'USAGE';
 usage: update-packaging-metadata.pl [--check|--write] [options]
 
-Check or synchronize openi2pd packaging metadata from libi2pd/version.h.
+Check or synchronize OpenI2Pd packaging metadata from libi2pd/version.h.
 The default mode is --check and never modifies files.
 
 options:
@@ -1926,18 +1926,18 @@ sub transform_man_page {
     my @errors;
     my @mismatches;
     my $updated = $text;
-    my $regex   = qr/^\.Os[ \t]+openi2pd[ \t]+(\S+)[ \t]*$/xm;
+    my $regex   = qr/^\.Os[ \t]+OpenI2Pd[ \t]+(\S+)[ \t]*$/xm;
     my $count   = count_matches( $updated, $regex );
     if ( $count != 1 ) {
-        push @errors, "$label: missing or duplicate .Os openi2pd line";
+        push @errors, "$label: missing or duplicate .Os OpenI2Pd line";
     }
     else {
         my ($old_version) = $updated =~ $regex;
         push @mismatches,
-          "$label: .Os openi2pd version is $old_version, expected $version"
+          "$label: .Os OpenI2Pd version is $old_version, expected $version"
           if $old_version ne $version;
         $updated =~
-          s/^(\.Os[ \t]+openi2pd[ \t]+)\S+([ \t]*)$/${1}${version}${2}/xm;
+          s/^(\.Os[ \t]+OpenI2Pd[ \t]+)\S+([ \t]*)$/${1}${version}${2}/xm;
     }
     return ( $updated, \@errors, \@mismatches );
 }
@@ -2213,6 +2213,10 @@ sub archive_identity {
         '4.3.0' => [
             '4.2.0',
 '23693e28c34145a35689c4b5aca848095f22ec30347a81df55da2f90fac42cd1'
+        ],
+        '4.3.1' => [
+            '4.3.0',
+'bd49a6ab6289d3bd563976fc7b5216290132bba692a315dfc6c4d5ec6837d38a'
         ],
     );
     my ($previous_version, $previous_sha) =
@@ -2637,10 +2641,11 @@ local source entries or empty source arrays. Every recipe's F<pkgver>
 must match the published archive version. Each F<pkgrel> must be a positive
 Arch revision.
 
-During 4.3.0 preparation, C<--check> accepts the pinned 4.2.0 digest
-only with 4.2.0 download metadata. Product files still follow the
-4.3.0 header. C<--write> requires a new digest for 4.3.0. The same
-transition rule covers the earlier 4.2.0/4.1.0 fixture.
+During 4.3.1 preparation, C<--check> accepts the pinned 4.3.0 digest
+only with 4.3.0 download metadata. Product files still follow the
+4.3.1 header. C<--write> requires a new digest for 4.3.1. The same
+transition rule covers the earlier 4.3.0/4.2.0 and 4.2.0/4.1.0
+fixtures.
 
 Stable release sources must be named
 C<openi2pd-X.Y.Z-source.tar.gz>, use the GitHub release URL for the matching
@@ -2654,7 +2659,7 @@ invocation is performed.
 
 =head1 NAME
 
-update-packaging-metadata.pl - check or synchronize openi2pd packaging metadata
+update-packaging-metadata.pl - check or synchronize OpenI2Pd packaging metadata
 
 =head1 SYNOPSIS
 

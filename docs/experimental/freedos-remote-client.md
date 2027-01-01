@@ -18,7 +18,7 @@ FreeDOS CLI/TUI (plain text rendering only)
         | outbound authenticated, encrypted transport
         | (existing SAM TLS + token or I2PControl TLS 1.2 + non-default credential)
         v
-openi2pd gateway / router on a supported host
+OpenI2Pd gateway / router on a supported host
         |
         v
 I2P network
@@ -41,7 +41,7 @@ DOS device and the peer.
 - 80x25 text, monochrome fallback, incremental redraw, compact forms,
   Default/Vi/Emacs key profiles where key combinations survive the DOS
   console, and explicit ASCII degradation without changing stored UTF-8.
-- Plain-text ASCII identity only: the lowercase `openi2pd` name and, where
+- Plain-text ASCII identity only: the exact `OpenI2Pd` name and, where
   space allows, the compact ASCII mark from
   `assets/branding/terminal/compact-ascii.txt`. Do not require Unicode box
   drawing, ANSI/truecolor output, bitmap logos, proportional fonts or mouse

@@ -1,4 +1,4 @@
-openi2pd is a C++ implementation of the I2P anonymity network router. It
+OpenI2Pd is a C++ implementation of the I2P anonymity network router. It
 provides the router daemon, the native terminal client (i2pd-tui), the
 in-process BitTorrent client and the read-only certificate set. The terminal
 client ships a desktop entry, AppStream metadata and hicolor icons. The

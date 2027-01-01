@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: memory safety and concurrency.
+OpenI2Pd: memory safety and concurrency.
 
 Documents ownership, lifetime, shutdown and validation guidance for
 C++23 code.

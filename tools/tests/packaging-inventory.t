@@ -808,7 +808,8 @@ INSTALLER
 # and license details.
 [Desktop Entry]
 Type=Application
-Name=openi2pd TUI
+Name=OpenI2Pd TUI
+Comment=Monitor and control the running OpenI2Pd router in a terminal
 Exec=i2pd-tui
 Icon=openi2pd
 Terminal=true
@@ -823,8 +824,8 @@ and license details.
   <id>dev.uhden.i2pd</id>
   <metadata_license>FSFAP</metadata_license>
   <project_license>BSD-3-Clause</project_license>
-  <name>openi2pd TUI</name>
-  <summary>Fixture summary</summary>
+  <name>OpenI2Pd TUI</name>
+  <summary>Monitor and control the running OpenI2Pd router in a terminal</summary>
   <description>
     <p>Fixture description.</p>
   </description>
@@ -966,7 +967,7 @@ let cfg = config.services.openi2pd; in {
     users.groups.i2pd = { };
     users.users.i2pd = { isSystemUser = true; group = "i2pd"; home = "/var/lib/i2pd"; };
     systemd.services.i2pd = {
-      description = "openi2pd I2P router";
+      description = "OpenI2Pd I2P router";
       wantedBy = [ "multi-user.target" ];
       startLimitIntervalSec = 300;
       startLimitBurst = 5;
@@ -1221,7 +1222,7 @@ APPARMOR
 .\\" fixture
 .Dd January 10, 2025
 .Dt $upper 1
-.Os openi2pd $product
+.Os OpenI2Pd $product
 .Sh NAME
 .Nm $page
 MAN
@@ -1376,6 +1377,23 @@ for my $case (
         $label )
       if $expected;
 }
+my $published_430 =
+  'bd49a6ab6289d3bd563976fc7b5216290132bba692a315dfc6c4d5ec6837d38a';
+for my $case (
+    [ '4.3.0', $published_430, 0, '4.3.1 pinned predecessor' ],
+    [ '4.3.0', $NEW_SHA,       1, '4.3.1 unknown predecessor digest' ],
+    [ '4.3.1', $published_430, 1, '4.3.1 relabeled predecessor' ],
+    [ '4.3.1', $NEW_SHA,       0, '4.3.1 synchronized new archive' ],
+  )
+{
+    my ( $published, $digest, $expected, $label ) = @{$case};
+    my $tree = make_fixture( '4.3.1', $published, $digest );
+    ( $code, $out, $err ) = invoke( '--root', $tree );
+    is( $code, $expected, "inventory transition: $label" );
+    like( $err, literal_pattern( 'source version ', ' does not match' ),
+        $label )
+      if $expected;
+}
 my $before = snapshot_tree($baseline);
 ( $code, $out, $err ) = invoke( '--root', $baseline );
 is( $code, 0,  'baseline fixture passes' );
@@ -1483,6 +1501,38 @@ like(
     'checker cross-checks the desktop stock icon name'
 );
 
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/openi2pd.desktop");
+        $text =~ s/^Name=OpenI2Pd TUI$/Name=openi2pd TUI/mx;
+        write_file( $tree, 'contrib/openi2pd.desktop', $text );
+    }
+);
+is( $exit_code, 1, 'desktop visible name casing mismatch exits 1' );
+like(
+    $stderr,
+    literal_pattern('contrib/openi2pd.desktop', 'Name=OpenI2Pd TUI'),
+    'checker requires the OpenI2Pd desktop display name'
+);
+
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/openi2pd.metainfo.xml");
+        $text =~ s{<name>OpenI2Pd TUI</name>}{<name>openi2pd TUI</name>}x;
+        write_file( $tree, 'contrib/openi2pd.metainfo.xml', $text );
+    }
+);
+is( $exit_code, 1, 'AppStream visible name casing mismatch exits 1' );
+like(
+    $stderr,
+    literal_pattern(
+        'contrib/openi2pd.metainfo.xml', '<name>OpenI2Pd TUI</name>'
+    ),
+    'AppStream checker requires the OpenI2Pd display name'
+);
+
 # Version parity and strict header parsing.
 ( $exit_code, $stdout, $stderr ) = mutated_check(
     sub {
@@ -1512,6 +1562,40 @@ like(
     $stderr,
     literal_pattern( 'libi2pd/version.h', 'duplicate product MAJOR' ),
     'duplicate header declaration diagnostic names the field'
+);
+
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/man/i2pd.1");
+        $text =~ s/^\.Os OpenI2Pd 1[.]2[.]3$/.Os openi2pd 1.2.3/mx;
+        write_file( $tree, 'man/i2pd.1', $text );
+    }
+);
+is( $exit_code, 1, 'man .Os display casing mismatch exits 1' );
+like(
+    $stderr,
+    literal_pattern(
+        'man/i2pd.1', 'missing or duplicate .Os OpenI2Pd version'
+    ),
+    'man checker requires the OpenI2Pd .Os display name'
+);
+
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/nix/nixos-module.nix");
+        $text =~ s/description = "OpenI2Pd I2P router";/description = "openi2pd I2P router";/mx;
+        write_file( $tree, 'contrib/nix/nixos-module.nix', $text );
+    }
+);
+is( $exit_code, 1, 'NixOS service description casing mismatch exits 1' );
+like(
+    $stderr,
+    literal_pattern(
+        'NixOS module contract: description = "OpenI2Pd I2P router"'
+    ),
+    'NixOS module checker requires the OpenI2Pd service description'
 );
 
 # Optional clients, store inputs and per-user profile boundaries.

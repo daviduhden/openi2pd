@@ -2,15 +2,15 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: hacking.
+OpenI2Pd: hacking.
 
 Documents project documentation.
 
 -->
 
-# Hacking on openi2pd
+# Hacking on OpenI2Pd
 
-This document contains notes compiled while working on the openi2pd router codebase.
+This document contains notes compiled while working on the OpenI2Pd router codebase.
 
 ## prerequisites
 
@@ -36,7 +36,7 @@ Notes on multithreading
 
 The `i2p::data::netdb` is a `i2p::data::NetDb` instance processes and dispatches *inbound* i2np messages passed in from transports.
 
-global singleton at `i2p::data::netdb` in the current openi2pd tree
+global singleton at `i2p::data::netdb` in the current OpenI2Pd tree
 
 #### NetDbRequests.h
 
@@ -49,7 +49,7 @@ For Pending RouterInfo/LeaseSet lookup and store requests
 
 `i2p::client::ClientContext` spawns all destinations used by the I2P router including the shared local destination.
 
-global singleton at `i2p::client::context` in the current openi2pd tree
+global singleton at `i2p::client::context` in the current OpenI2Pd tree
 
 
 

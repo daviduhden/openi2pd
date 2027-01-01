@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: tui.
+OpenI2Pd: tui.
 
 Documents project documentation.
 

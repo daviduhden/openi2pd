@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: TUI WINDOWS.
+OpenI2Pd: TUI WINDOWS.
 
 Documents project documentation.
 
@@ -352,7 +352,7 @@ Confirm the revision, toolchain and actual test results in manual CI.
 
 Use an isolated Windows profile and temporary router data for interactive
 review. Keep private data out of screenshots and reports. New documentation
-images must use current openi2pd branding and must not embed private
+images must use current OpenI2Pd branding and must not embed private
 identities, paths, tokens or credentials; inherited upstream tutorial media is
 documented in [the rebranding audit](REBRANDING.md). See the
 [brand guidelines](design/BRAND-GUIDELINES.md) and

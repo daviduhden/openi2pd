@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: fixed router persistence capability.
+OpenI2Pd: fixed router persistence capability.
 Documents the implemented worker and the remaining global separation boundary.
 -->
 # Fixed router persistence worker

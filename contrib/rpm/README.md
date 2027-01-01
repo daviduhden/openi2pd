@@ -40,9 +40,10 @@ belong to manual CI or a maintainer's Fedora/Mock environment.
    ```
 
    Do not run this step or edit the manifest until the exact release source
-   archive exists and its digest has been independently verified. The
-   4.3.0 candidate manifest remains pinned to the published 4.2.0 asset
-   (`openi2pd-4.2.0-source.tar.gz`) until then.
+   archive exists and its digest has been independently verified. During
+   4.3.1 preparation the tracked manifest remains pinned to the published
+   4.3.0 asset (`openi2pd-4.3.0-source.tar.gz`); update it only after the
+   4.3.1 source archive is published and its digest is verified.
 
 3. Update `Version:` in both specs and add a `%changelog` entry. The
    stable `Version:` must match `libi2pd/version.h`; the git spec keeps
@@ -198,10 +199,10 @@ checksum manifest and leaves the published source asset unchanged.
 The stable and git spec `%prep` blocks
 explicitly fail with a clear diagnostic if the source archive lacks
 `contrib/selinux/openi2pd.{te,if,fc}` or `docs/packaging/SELINUX.md`.
-The published 4.2.0 source archive contains both and its post-release
-`source.sha256` matches that archive. The 4.3.0 candidate tracks the
-4.2.0 manifest until the 4.3.0 archive is published and the verified
-metadata update is reviewed; pre-release CI uses a temporary manifest.
+The published 4.3.0 source archive contains both and its post-release
+`source.sha256` matches that archive. The 4.3.1 preparation keeps the
+4.3.0 manifest pinned until the 4.3.1 archive is published and the
+verified metadata update is reviewed; pre-release CI uses a temporary manifest.
 Keep the SELinux subpackage and checksum check enabled. See
 `docs/packaging/FEDORA.md` and `contrib/ci/README.md`. The Mock job uses a
 larger timeout and captures container/mock build logs and an explicit

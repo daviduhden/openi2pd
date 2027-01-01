@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: security overview.
+OpenI2Pd: security overview.
 
 Documents the public security model, operator hardening and reporting
 entry points.
@@ -11,7 +11,7 @@ entry points.
 
 # Security and privacy
 
-openi2pd is an I2P router, not an anonymity guarantee. I2P separates
+OpenI2Pd is an I2P router, not an anonymity guarantee. I2P separates
 application traffic from the public Internet, but starting the router
 does not redirect every program on the device. Accounts, browser
 cookies, fingerprints, application content, malicious peers and a

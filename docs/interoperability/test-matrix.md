@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: interoperability test matrix.
+OpenI2Pd: interoperability test matrix.
 -->
 
 # Differential test matrix
@@ -44,10 +44,10 @@ still cannot be reused as evidence for a different revision.
 
 | Connector | Acceptor | Source port | Destination port |
 |---|---|---:|---:|
-| Java | openi2pd | 31001 | 41001 |
-| openi2pd | Java | 31002 | 41002 |
+| Java | OpenI2Pd | 31001 | 41001 |
+| OpenI2Pd | Java | 31002 | 41002 |
 | Java | Java | 31003 | 41003 |
-| openi2pd | openi2pd | 31004 | 41004 |
+| OpenI2Pd | OpenI2Pd | 31004 | 41004 |
 
 These are SAM stream ports. The I2CP payload exchange uses 1234 and
 2345 in opposite directions. Each SAM direction carries 11 bytes

@@ -26,7 +26,7 @@ struct Screen
 		term::ShowCursor (false);
 		term::Clear ();
 		std::string header (title);
-		if (Ready () && title.find ("openi2pd") == std::string_view::npos)
+		if (Ready () && title.find ("OpenI2Pd") == std::string_view::npos)
 		{
 			auto cells = [] (std::string_view value)
 			{
@@ -39,8 +39,8 @@ struct Screen
 				}
 				return columns;
 			};
-			constexpr std::string_view brand = "openi2pd Mail";
-			constexpr std::string_view compact = "openi2pd";
+			constexpr std::string_view brand = "OpenI2Pd Mail";
+			constexpr std::string_view compact = "OpenI2Pd";
 			const int room = width - 1;
 			const int content = cells (header);
 			const int brandWidth = cells (brand);

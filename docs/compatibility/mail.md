@@ -102,7 +102,7 @@ route trust, privacy and handling an uncertain SMTP outcome.
 
 SusiMail keeps drafts in its local mail cache. The optional desktop
 `--drafts` files (Unix and the statically reviewed Windows client) belong to
-openi2pd. They carry plaintext fields and
+OpenI2Pd. They carry plaintext fields and
 attachment bytes in a private record format. Neither client imports
 the other client's draft store. The saved-draft picker lists only
 validated portable leaf names, local filters accept multiple terms,

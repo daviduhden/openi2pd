@@ -2,12 +2,12 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: README.
+OpenI2Pd: README.
 
-Documents the native dinit service description for the openi2pd router.
+Documents the native dinit service description for the OpenI2Pd router.
 -->
 
-# openi2pd under dinit
+# OpenI2Pd under dinit
 
 `contrib/dinit/i2pd` is the native dinit service description. Select it
 with `-DI2PD_SERVICE_MANAGER=dinit`; CMake installs it unchanged as

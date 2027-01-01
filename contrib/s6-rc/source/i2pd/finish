@@ -2,7 +2,7 @@
 # See the LICENSE file at the top of the project tree for copyright
 # and license details.
 #
-# openi2pd: finish.
+# OpenI2Pd: finish.
 #
 # s6-supervise runs this after the router exits, so it sees both a crash and a
 # requested stop. If the service is still wanted, the five-second pause slows

@@ -1,7 +1,7 @@
 # See the LICENSE file at the top of the project tree for copyright
 # and license details.
 #
-# openi2pd: Nix package template.
+# OpenI2Pd: Nix package template.
 #
 # Local-source package expression. The source and version are caller
 # parameters and default to this checkout and the product version in
@@ -33,7 +33,7 @@
     filter = path: _type:
       !(builtins.elem (baseNameOf path) [ ".git" ".agents" "AGENTS.md" ]);
   }
-, version ? "4.3.0"
+, version ? "4.3.1"
 }:
 
 assert lib.assertMsg (!withOpenpgp || withMail) "withOpenpgp requires withMail";
@@ -98,7 +98,7 @@ stdenv.mkDerivation {
   '';
 
   meta = with lib; {
-    description = "C++ I2P router with native TUI, BitTorrent client and tools";
+    description = "OpenI2Pd C++ I2P router with native TUI, BitTorrent client and tools";
     homepage = "https://github.com/daviduhden/openi2pd";
     license = licenses.bsd3;
     maintainers = [ ];

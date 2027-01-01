@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: Android Binder and JNI contracts.
+OpenI2Pd: Android Binder and JNI contracts.
 -->
 
 # Android JNI status and log snapshots

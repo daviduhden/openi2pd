@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: known interoperability differences.
+OpenI2Pd: known interoperability differences.
 -->
 
 # Known differences

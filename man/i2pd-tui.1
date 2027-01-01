@@ -7,10 +7,10 @@
 .\"
 .Dd December 31, 2026
 .Dt I2PD-TUI 1
-.Os openi2pd 4.3.0
+.Os OpenI2Pd 4.3.1
 .Sh NAME
 .Nm i2pd-tui
-.Nd local administrative console for openi2pd
+.Nd local administrative console for OpenI2Pd
 .Sh SYNOPSIS
 .Nm
 .Op Fl -socket Ar path
@@ -43,7 +43,7 @@ connects to a running
 .Xr i2pd 1
 router on the same host.
 The client reports its product identity as
-.Ql openi2pd i2pd-tui
+.Ql OpenI2Pd i2pd-tui
 in
 .Fl -version
 and
@@ -76,7 +76,7 @@ The minimum size is 40 columns by 6 rows.
 Enlarge the window to read full previews.
 The Welcome, privacy and
 .Ql :about
-surfaces show the openi2pd terminal mark when the window is large enough;
+surfaces show the OpenI2Pd terminal mark when the window is large enough;
 .Fl -ascii
 selects the plain ASCII mark and text fallback.
 .Sh OPTIONS
@@ -181,9 +181,9 @@ or
 .Fl -apply .
 Parse errors or an interrupted write may leave no usable report.
 .It Fl h , Fl -help
-Print openi2pd i2pd-tui usage and exit.
+Print OpenI2Pd i2pd-tui usage and exit.
 .It Fl -version
-Print the openi2pd i2pd-tui version and exit.
+Print the OpenI2Pd i2pd-tui version and exit.
 .El
 .Sh KEYS
 In navigation, use the following keys with the built-in default profile.
@@ -481,4 +481,4 @@ snapshot before retrying.
 .Xr i2pdctl 1
 .Sh AUTHORS
 .An -nosplit
-.An openi2pd
+.An OpenI2Pd

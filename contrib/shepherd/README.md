@@ -2,12 +2,12 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: README.
+OpenI2Pd: README.
 
-Documents the native GNU Shepherd service definition for the openi2pd router.
+Documents the native GNU Shepherd service definition for the OpenI2Pd router.
 -->
 
-# openi2pd under GNU Shepherd
+# OpenI2Pd under GNU Shepherd
 
 `i2pd.scm` defines one native Shepherd service with the `service` constructor,
 registers it with `register-services`, and lets Shepherd start it as the

@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd isolated torrent payload storage.
+OpenI2Pd isolated torrent payload storage.
 
 Describes the implemented process, capability IPC and remaining isolation work.
 -->

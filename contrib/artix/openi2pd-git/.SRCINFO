@@ -47,7 +47,7 @@ pkgname = openi2pd-git
 	backup = etc/logrotate.d/i2pd
 
 pkgname = openi2pd-git-tui
-	pkgdesc = ncurses TUI client for the openi2pd-git router
+	pkgdesc = ncurses TUI client for the OpenI2Pd git router
 	depends = openi2pd-git=4.3.0-1
 	depends = glibc
 	depends = hicolor-icon-theme
@@ -58,7 +58,7 @@ pkgname = openi2pd-git-tui
 	conflicts = openi2pd-tui
 
 pkgname = openi2pd-git-tools
-	pkgdesc = Auxiliary key, RouterInfo and i2pdctl tools for openi2pd-git
+	pkgdesc = Auxiliary key, RouterInfo and i2pdctl tools for OpenI2Pd git
 	depends = boost-libs
 	depends = glibc
 	depends = libgcc
@@ -71,7 +71,7 @@ pkgname = openi2pd-git-tools
 	conflicts = openi2pd-tools
 
 pkgname = openi2pd-git-doc
-	pkgdesc = Documentation and branding assets for openi2pd-git
+	pkgdesc = Documentation and branding assets for OpenI2Pd git
 	arch = any
 	provides = openi2pd-doc=4.3.0
 	conflicts = openi2pd-doc

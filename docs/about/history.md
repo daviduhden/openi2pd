@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: history.
+OpenI2Pd: history.
 
 Documents project documentation.
 
@@ -10,7 +10,7 @@ Documents project documentation.
 
 # History
 
-openi2pd continues the C++ I2P router lineage of i2pd while maintaining a
+OpenI2Pd continues the C++ I2P router lineage of i2pd while maintaining a
 separate release identity and architecture. The maintained tree uses C++23,
 CMake as the primary build system, native ncursesw and Win32 interfaces, and a
 bounded Android Material implementation.

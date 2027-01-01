@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: source documentation.
+OpenI2Pd: source documentation.
 
 Documents the in-source comment conventions and the manual API-doc lane.
 -->

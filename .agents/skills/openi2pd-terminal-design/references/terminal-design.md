@@ -59,7 +59,11 @@ Use with `SKILL.md`. The normative protocol/role table is in
   newline; the TUI About/identity panel renders them with width/layout
   fallback, and `tests/test-tui-terminal.cpp` asserts the exact literals,
   dimensions and no-control/ASCII constraints.
-- Terminal identity is lowercase `openi2pd`; no bitmap logo or external font.
+- Terminal identity is live-text `OpenI2Pd` (exact product display name); no
+  bitmap logo or external font. Technical executable/protocol names remain
+  unchanged; supplied canonical vector wordmark/logo artwork and
+  `logo-original.png` stay unchanged; SVG accessible titles and terminal
+  live-text marks use `OpenI2Pd`; never global-replace lowercase `openi2pd`.
 - Optional `i2pd-irc` uses `tui/Theme.h` with default `auto` initialization
   (honoring `NO_COLOR`) plus shared terminal/input profiles. Optional
   `i2pd-mail` uses shared terminal/input capabilities but its `UiScreen`

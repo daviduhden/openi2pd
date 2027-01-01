@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: unix.
+OpenI2Pd: unix.
 
 Documents project documentation.
 
@@ -190,7 +190,7 @@ doas pkg_add cmake ninja boost miniupnpc ncurses
 doas pkg_add pkgconf libotr libgcrypt gpgme gnupg
 ```
 
-OpenSSL is provided as LibreSSL in base; openi2pd requires LibreSSL 4.0 or
+OpenSSL is provided as LibreSSL in base; OpenI2Pd requires LibreSSL 4.0 or
 newer and Clang 17+ (OpenBSD 7.7+). The default TUI needs wide-character `ncursesw` from
 `devel/ncurses`, and C++23 needs base Clang 17+ or `ports-gcc`. Build with
 CMake/Ninja or with the POSIX make front-end

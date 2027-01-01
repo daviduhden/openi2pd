@@ -5,7 +5,7 @@ and license details.
 
 # Supported platforms
 
-openi2pd distinguishes supported release targets, experimental source ports
+OpenI2Pd distinguishes supported release targets, experimental source ports
 and platforms that are explicitly blocked. A successful source build does not
 imply a published package, service integration or runtime enforcement.
 
@@ -53,7 +53,7 @@ definitions and packaging status are tracked in the
   remote-client-only gate also fails closed until an authenticated remote
   backend exists.
 - **Solaris and other unlisted systems:** rejected by the top-level CMake
-  entry point. Use upstream i2pd for support outside openi2pd's scope.
+  entry point. Use upstream i2pd for support outside OpenI2Pd's scope.
 
 ## Platform-specific feature boundaries
 

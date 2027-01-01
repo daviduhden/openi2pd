@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: interoperability validation status.
+OpenI2Pd: interoperability validation status.
 -->
 
 # Reading interoperability results
@@ -17,7 +17,9 @@ plus exact EOF and the single native refusal. The historical
 [4.2.0 release](../releases/4.2.0.md#release-evidence) run at `083c2f235`
 recorded only `PROXY_PROBE_OK socks-negative reply=2` and remains historical
 evidence for that revision. A result from another release or commit cannot
-establish compatibility for a different revision.
+establish compatibility for a different revision. The 4.3.1 maintenance
+candidate has no fresh exact-revision mixed run yet; the 4.3.0 evidence does
+not validate it.
 
 The current comparison target is `i2p-2.14.1` at
 `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7` (annotated tag

@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1.0.0",
   "source": "assets/branding/colors.md",
-  "description": "openi2pd visual identity design tokens for documentation, TUI, desktop and optional application surfaces, including light, dark, high-contrast and OLED theme sets.",
+  "description": "OpenI2Pd visual identity design tokens for documentation, TUI, desktop and optional application surfaces, including light, dark, high-contrast and OLED theme sets.",
   "colors": {
     "paletteJson": "assets/branding/colors/palette.json",
     "paletteCss": "assets/branding/colors/palette.css",

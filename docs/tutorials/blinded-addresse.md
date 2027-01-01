@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: blinded addresse.
+OpenI2Pd: blinded addresse.
 
 Documents project documentation.
 
@@ -20,7 +20,7 @@ Encrypted LeaseSets are supported only for server tunnels (types: `server`, `htt
 - Signature type must be Red25519 (`signaturetype=11`)
 - Set the I2CP parameter `i2cp.leaseSetType=5` in the tunnel section.
 
-Once the tunnel starts, openi2pd automatically generates blinded keys, encrypts the LeaseSet, and publishes it as an Encrypted LeaseSet2.
+Once the tunnel starts, OpenI2Pd automatically generates blinded keys, encrypts the LeaseSet, and publishes it as an Encrypted LeaseSet2.
 
 ## Example (No Authentication)
 
@@ -40,7 +40,7 @@ i2cp.leaseSetType = 5
 
 Note: comments in `tunnels.conf` must be on their own line. Anything after `=` is read as part of the value, including a trailing `# comment`.
 
-Save the file and reload the tunnel configuration (`kill -HUP $(cat ~/.i2pd/i2pd.pid)` or `systemctl reload i2pd`) or restart openi2pd.
+Save the file and reload the tunnel configuration (`kill -HUP $(cat ~/.i2pd/i2pd.pid)` or `systemctl reload i2pd`) or restart OpenI2Pd.
 
 Note: To access it, you need the b33 address.
 Run `keyinfo -b encrypted.dat` to print the blinded b33 address, or inspect the local destinations in the `i2pd-tui` NetDb view.

@@ -43,7 +43,7 @@ function(expect_policy_refusal label expected)
     message(FATAL_ERROR "command-line policy ${label}: rejected data disclosed")
   endif()
   if(captured MATCHES
-      "Unexpected fatal policy diagnostic|unexpectedly continued|openi2pd version|Boost version")
+      "Unexpected fatal policy diagnostic|unexpectedly continued|OpenI2Pd version|Boost version")
     message(FATAL_ERROR "command-line policy ${label}: refusal was bypassed")
   endif()
   if(NOT child_status STREQUAL "1")

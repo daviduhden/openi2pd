@@ -5,12 +5,12 @@ and license details.
 
 # GNU Guix packaging templates
 
-This directory contains unvalidated GNU Guix templates for openi2pd 4.3.0:
+This directory contains unvalidated GNU Guix templates for OpenI2Pd 4.3.1:
 
 - `openi2pd.scm` defines `(openi2pd-package)` and the exported
   `openi2pd` package variable. It uses `cmake-build-system`, explicit
   Ninja, a caller-supplied source with a local-file default and version
-  `4.3.0`; no base32 hash, fetcher or lockfile is invented.
+  `4.3.1`; no base32 hash, fetcher or lockfile is invented.
 - `openi2pd-service.scm` defines `openi2pd-service-type` extending
   `shepherd-root-service-type`, with the `i2pd` account/group, `/etc/i2pd`
   configuration paths, `0700` state/runtime/log directories, a foreground

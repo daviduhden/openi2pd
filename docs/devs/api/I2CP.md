@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: I2CP.
+OpenI2Pd: I2CP.
 
 Documents project documentation.
 

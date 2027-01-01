@@ -17,14 +17,18 @@ each build, installation, service and upgrade, including untested paths.
 
 ## Choosing a source
 
-For the published 4.3.0 release, Debian, Fedora/RPM, OpenBSD and local
-Gentoo/Guix/Nix templates target 4.3.0, and the Arch/Artix recipes, Linux
-Homebrew formula and RPM `source.sha256` manifest have been updated by the
-post-publication metadata workflow to the verified 4.3.0 source archive.
-Check the recipe URL and digest before comparing results with a local
-checkout. See the [4.3.0 release record](../releases/4.3.0.md) for current
-binaries and [4.2.0](../releases/4.2.0.md) for earlier history. A local template does not establish availability in
-a distribution repository.
+The 4.3.1 preparation targets Debian, Devuan, Ubuntu, Fedora/RPM, OpenBSD
+and the local Gentoo, Guix and Nix templates at 4.3.1. The checked-in
+Arch/Artix recipes, Linux Homebrew formula and RPM `source.sha256` manifest
+remain pinned to the verified published 4.3.0 source archive until the
+post-publication metadata workflow updates them after verified 4.3.1
+release publication; do not pre-seed an unverified 4.3.1 digest. Check the
+recipe URL and digest before comparing results with a local checkout. The
+[4.3.0 release record](../releases/4.3.0.md) remains the latest published
+release with binaries and historical evidence; see the
+[4.3.1 release record](../releases/4.3.1.md) for pending 4.3.1 preparation
+and [4.2.0](../releases/4.2.0.md) for earlier history. A local template does
+not establish availability in a distribution repository.
 
 ## Documentation in packages
 
@@ -44,7 +48,8 @@ release helper does not yet stage those clients.
 
 ## Optional Unix clients
 
-The 4.3.0 release can build [terminal mail](../user-guide/mail/terminal.md)
+The 4.3.1 preparation and the published 4.3.0 release can build
+[terminal mail](../user-guide/mail/terminal.md)
 and [IRC](../user-guide/irc/README.md) independently through opt-in build
 profiles. Each requires wide ncurses. The default packages and the earlier
 4.2.0 release do not include them; check the selected package or build.
@@ -102,7 +107,7 @@ archives, installation tests and reports.
 ## Preserved identifiers and paths
 
 Packaging preserves the established technical identities so existing
-installations remain upgrade-compatible. The product name `openi2pd` remains
+installations remain upgrade-compatible. The product name `OpenI2Pd` remains
 visible in documentation, desktop integration and branding assets. Desktop
 and installer artwork derives from the canonical symbol in `assets/branding/`
 and follows the [brand guidelines](../design/BRAND-GUIDELINES.md),
@@ -134,7 +139,7 @@ paths are intentionally **not** introduced. Renaming persisted paths, unit
 names or account identities requires a separate migration design with an
 upgrade and rollback test; a packaging change must not perform that rename
 implicitly. Distribution packages named `i2pd` from other projects are not
-automatically an update path for openi2pd; review local conflicts before
+automatically an update path for OpenI2Pd; review local conflicts before
 installing. Gentoo, Nix/NixOS and GNU Guix templates preserve the same
 `i2pd` paths and account/service identities; their service definitions never
 enable or start the router on installation. `i2pcontrol.passwd` is a hashed
@@ -183,7 +188,8 @@ never include them in logs, reports or package payloads.
   `openi2pd-git` packages.
 - `contrib/artix/` contains the Artix packages with OpenRC, runit, s6 and
   dinit init variants. Choose one matching prefix for all files from the
-  [release downloads](https://github.com/daviduhden/openi2pd/releases/tag/v4.3.0).
+  published [4.3.0 release downloads](https://github.com/daviduhden/openi2pd/releases/tag/v4.3.0);
+  4.3.1 artifacts follow after release publication and metadata update.
 - `contrib/homebrew/` contains the Linux-only Homebrew formula and its
   maintainer notes.
 - `contrib/gentoo/` contains the local Gentoo/Portage overlay template
@@ -284,12 +290,14 @@ only and never publish packages, repositories, bottles or images. See
 - [Reproducibility and reproducible builds](REPRODUCIBILITY.md)
 - [Init systems](INIT-SYSTEMS.md)
 - [Service management](../service-management.md)
-- [Installing openi2pd](../user-guide/install.md)
+- [Installing OpenI2Pd](../user-guide/install.md)
 - [Build system and install components](../build-system.md)
 - [Dependencies](../dependencies.md)
 - [SELinux policy on Fedora](SELINUX.md)
 - [SELinux and AppArmor scope note](../security/privilege-separation.md)
-- [4.3.0 release record](../releases/4.3.0.md) (published with exact
-  evidence)
+- [4.3.1 release record](../releases/4.3.1.md) (pending 4.3.1
+  preparation and validation)
+- [4.3.0 release record](../releases/4.3.0.md) (latest published release
+  with exact evidence)
 - [4.2.0 release record](../releases/4.2.0.md) (published,
   validated historical evidence)

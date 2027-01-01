@@ -151,17 +151,23 @@ See `openi2pd-portability` for client/provider boundaries.
 
 ## Known issues and decisions
 
-- Terminal design (2026-12-31, static): keep the lowercase `openi2pd` text
+- Terminal design (2027-01-01, static): keep the `OpenI2Pd` live-text
   identity (no bitmap logo or external font); optional plain-text marks are
   `assets/branding/terminal/{ascii-logo,unicode-logo,compact-ascii,compact-unicode}.txt`
-  with mandatory ASCII fallback. Preserve `NO_COLOR`, monochrome/contrast text
-  cues, `COLORFGBG` heuristic with explicit bar/selection pairs and the
-  truecolor/256/16/8/mono fallback order. `i2pd-irc` uses `Theme`/`NO_COLOR`
-  while `i2pd-mail` uses direct monochrome-safe markers without the full
-  `Theme`/contrast fallback; FreeDOS is ASCII-only with no validated visual
-  adaptation. Use `openi2pd-terminal-design` for presentation rules and keep
-  docs/screenshot hygiene (no private data or legacy purple web-console
-  imagery).
+  with mandatory ASCII fallback. Current visible TUI/About/help/accessibility
+  text and documentation prose use exact `OpenI2Pd`; executable names
+  (`i2pd-tui`, `i2pd-mail`, `i2pd-irc`), commands, protocol/IPC tokens and
+  existing technical identifiers stay unchanged; never global-replace
+  lowercase `openi2pd`; historical records retain original spelling; keep the
+  supplied vector wordmark/logo artwork and `logo-original.png` unchanged
+  (terminal live-text marks and SVG accessible titles use `OpenI2Pd`).
+  Preserve `NO_COLOR`, monochrome/contrast text cues, `COLORFGBG` heuristic
+  with explicit bar/selection pairs and the truecolor/256/16/8/mono fallback
+  order. `i2pd-irc` uses `Theme`/`NO_COLOR` while `i2pd-mail` uses direct
+  monochrome-safe markers without the full `Theme`/contrast fallback; FreeDOS
+  is ASCII-only with no validated visual adaptation. Use
+  `openi2pd-terminal-design` for presentation rules and keep docs/screenshot
+  hygiene (no private data or legacy purple web-console imagery).
 
 - Check `ParseCommandDisposition` against the exact `runAdmin` action,
   including legacy aliases, and exercise a real dispatch fixture. Keep

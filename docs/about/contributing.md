@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: contributing.
+OpenI2Pd: contributing.
 
 Documents project documentation.
 
@@ -63,7 +63,7 @@ Documentation and synchronization
   `assets/branding/` and synchronize `docs/assets/branding/` with
   `tools/scripts/sync-branding-assets.sh`; do not redesign the mark, modify
   `logo-original.png`, add external icon fonts/tracking images or reuse stale
-  upstream PurpleI2P screenshots as current openi2pd UI.
+  upstream PurpleI2P screenshots as current OpenI2Pd UI.
 - Run `perl tools/scripts/check-doc-links.pl docs`,
   `perl tools/scripts/check-doc-nav.pl` and
   `perl tools/scripts/validate-branding.pl` before sending a documentation

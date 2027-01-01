@@ -8,11 +8,19 @@ Documents project documentation.
 
 -->
 
-# openi2pd identity and inherited-brand audit
+# OpenI2Pd identity and inherited-brand audit
 
-Project identity used for this fork: **openi2pd**. The official geometric
-node/tunnel mark and palette are defined in `assets/branding/`; technical
-identifiers remain unchanged for compatibility and provenance.
+The official product display name used for this fork is **OpenI2Pd**
+(`O-p-e-n-I-2-P-d`; capital `O`, lowercase `pen`, capital `I`, digit `2`,
+capital `P`, lowercase `d`; no space or hyphen). Use exact `OpenI2Pd` in
+current human-readable prose, UI, documentation, desktop/Windows/Store
+metadata and live terminal text. The official geometric node/tunnel mark and
+palette are defined in `assets/branding/`; technical identifiers remain
+unchanged for compatibility and provenance. The supplied canonical vector
+wordmark/logo artwork (including its lowercase path letterforms) and
+`logo-original.png` retain their existing geometry and bytes in this
+maintenance release; do not retype or redesign them. Historical records,
+release notes, changelogs and prior audit text keep their original spelling.
 
 This audit separates brand identity from technical identifiers required for
 protocol interoperability, binary compatibility, persisted data and legal
@@ -29,8 +37,8 @@ provenance.
 | Executable | `i2pd` | Service definitions, monitoring and scripts use this command. |
 | Config/data paths | `i2pd.conf`, `~/.i2pd`, `/var/lib/i2pd`, `i2pd.log`, `i2pd-tui.sock` | Keep existing state accessible across upgrades. |
 | Android application identity | `dev.uhden.i2pd` | The Java and AIDL namespace is `dev.uhden.i2pd.router`. |
-| Visual identity | i2pd/PurpleI2P app icon, docs logo, favicon, current fork-owned screenshots and brand assets | **Replaced with the supplied openi2pd mark for fork-owned assets; inherited upstream tutorial media is retained where documented below and is not presented as current openi2pd UI** |
-| Service description | `C++ daemon ...` | **Renamed** to `openi2pd router`; the temporary `open-i2pd.service` alias was removed because no packaged upgrade path owned it |
+| Visual identity | i2pd/PurpleI2P app icon, docs logo, favicon, current fork-owned screenshots and brand assets | **Replaced with the supplied OpenI2Pd mark for fork-owned assets; inherited upstream tutorial media is retained where documented below and is not presented as current OpenI2Pd UI** |
+| Service description | `C++ daemon ...` | **Renamed** to `OpenI2Pd router`; the temporary `open-i2pd.service` alias was removed because no packaged upgrade path owned it |
 | Marketing/support links | Personal PPA/COPR/F-Droid/donation links | **Removed**; distribution/source links retained |
 | Upstream release links | Release artifacts of PurpleI2P | **Replaced** by fork/source guidance where user-facing |
 
@@ -44,32 +52,41 @@ provenance.
 - Java package directory and all imports/manifest entries updated.
 - JNI header and exported function symbols updated to
   `Java_dev_uhden_i2pd_router_I2PD_1JNI_*`.
-- App label and visible identity use `openi2pd`; the in-app UI ships en/es/ru/zh-CN. Fastlane metadata mirrors the same four locales (`en-US`, `es-ES`, `ru-RU`, `zh-CN`); translations stay subject to editorial review before store publication.
-- App-specific data directory `i2pd` → `open-i2pd`.
+- App label and visible identity use `OpenI2Pd`; the in-app UI ships en/es/ru/zh-CN. Fastlane metadata mirrors the same four locales (`en-US`, `es-ES`, `ru-RU`, `zh-CN`) and uses `OpenI2Pd` as the visible title; translations stay subject to editorial review before store publication.
+- App-specific data directory `i2pd` → `open-i2pd` remains a frozen technical path; the application ID remains `dev.uhden.i2pd`.
 - The native interface uses app-specific storage and selected document grants.
-- Official openi2pd symbol, adaptive icon and splash resources are generated
+- Official OpenI2Pd symbol, adaptive icon and splash resources are generated
   from `assets/branding/`; old placeholder and pre-API-29 launcher artwork was
-  removed.
+  removed. Existing `OpenI2Pd` Android style/theme resource identifiers remain unchanged.
 - Use the existing signing identity for updates. Changing the application ID
   creates a separate installation. Back up accessible data before removing
   any previous application. Do not assume another app can read its files.
 
 ### Desktop/daemon/TUI/tools
 
-- Visible TUI, Windows metadata, `--version` output, Windows error titles, the
-  UPnP forwarding display name and the HTTP proxy information page use
-  `openi2pd`; the `i2pd` executable and technical identifiers remain unchanged.
-- Systemd unit description updated while the historical `i2pd.service`
-  filename remains for package upgrades. A temporary `open-i2pd.service`
-  alias was later removed because no package installed or migrated it.
+- Visible TUI, man/CLI/About live text, desktop `Name`/`Comment` labels,
+  Windows installer labels/hints and PE metadata, `--version` output, Windows
+  error titles, the UPnP forwarding display name and the HTTP proxy
+  information page use `OpenI2Pd`; the `i2pd`/`i2pd-tui` executables,
+  `openi2pd` icon/desktop IDs, `Open I2Pd` installer directory,
+  `setup_open-i2pd_v...` artifact prefix and other technical identifiers
+  remain unchanged.
+- Systemd unit description uses `OpenI2Pd router` while the historical
+  `i2pd.service` filename remains for package upgrades. A temporary
+  `open-i2pd.service` alias was later removed because no package installed or
+  migrated it.
 - AppArmor/OpenRC/Upstart/Dinit descriptions updated where they contained
-  product branding; paths to the `i2pd` binary remain technical.
+  product branding to use `OpenI2Pd`; paths to the `i2pd` binary remain
+  technical.
 - Official symbol/icon resources are generated from `assets/branding/`; Windows
   ICO, desktop icon and documentation favicon/logo replaced. The expanded
   identity pack adds explicit light/dark/monochrome/high-contrast variants,
   icon families, palette/design-token exports, GitHub banner/social-preview
-  sources and optional terminal text marks; their documentation mirror lives
-  under `docs/assets/branding/`.
+  sources and optional terminal text marks (visible text uses `OpenI2Pd`);
+  their documentation mirror lives under `docs/assets/branding/`. The
+  supplied vector wordmark/logo geometry and `logo-original.png` bytes remain
+  unchanged; only live text, localized labels and SVG accessible titles use
+  the `OpenI2Pd` display name.
 - Tool executable names (`routerinfo`, `keygen`, etc.) remain; they are CLI
   interfaces, not i2pd branding.
 
@@ -84,18 +101,18 @@ files untouched for provenance:
   [`docs/tutorials/xmpp.md`](tutorials/xmpp.md); the tutorial now describes
   obtaining the destination address in text (`keyinfo -d prosody.dat` or the
   `i2pd-tui` Destinations (Address book) view). The deleted HTTP admin console
-  must not be presented as a current openi2pd interface.
+  must not be presented as a current OpenI2Pd interface.
 - `docs/tutorials/media/http-1.png` and the remaining `xmpp-3.png` through
   `xmpp-5.png` files are inherited upstream tutorial figures (browser or
   client configuration screens). `xmpp-3.png` also contains generic example
   account/domain labels from upstream (including an `admin` example name and a
-  sample b32 domain) and must not be read as openi2pd defaults or credentials.
-  They are retained as upstream media, not as openi2pd product screenshots,
+  sample b32 domain) and must not be read as OpenI2Pd defaults or credentials.
+  They are retained as upstream media, not as OpenI2Pd product screenshots,
   and must be replaced only with sanitized, current material when an approved
   update supplies it.
 - Do not invent replacement screenshots, embed credentials, identities, local
   paths or private data, or silently rewrite upstream files. New screenshots
-  of openi2pd must use the official visual identity and follow the
+  of OpenI2Pd must use the official visual identity and follow the
   [brand guidelines](design/BRAND-GUIDELINES.md).
 
 ## New brand provenance decisions
@@ -108,6 +125,9 @@ files untouched for provenance:
   that reference. They are not upstream i2pd artwork and are distributed
   under the project's BSD-3-Clause terms unless a separate written license is
   provided; `LICENSE`, `NOTICE` and third-party notices remain authoritative.
+  The supplied wordmark/logo path geometry retains its existing lowercase
+  letterforms; the `OpenI2Pd` display name is applied to live text, visible
+  labels and SVG accessible titles without redesigning or retyping that art.
 - `assets/branding/colors.md` remains the numeric palette source, with
   `colors/palette.json`, `colors/palette.css` and `design-tokens.json` as
   machine-readable exports. The `docs/assets/branding/` tree is a
@@ -141,7 +161,7 @@ files untouched for provenance:
 3. Android app-specific data path changes to `open-i2pd`; old data is not read
    automatically.
 4. The systemd unit keeps the `i2pd.service` filename and updated
-   `openi2pd router` description; no `open-i2pd.service` alias is installed.
+   `OpenI2Pd router` description; no `open-i2pd.service` alias is installed.
 
 ## 5. Check distribution assets
 
@@ -164,3 +184,12 @@ the legacy packaging artwork filename. They are not the product name and must
 not be used in new user-facing text, logos or package descriptions. Renaming
 the data directory or installer identity requires a migration and is not part
 of a documentation change.
+
+Lowercase `openi2pd` likewise remains a frozen technical identifier for
+executables, package/artifact/workflow names, filenames, paths, URLs, icon and
+desktop IDs and palette/token keys, while existing technical identifiers such
+as `PROJECT_NAME=OpenI2Pd`, `OpenI2PdAndroid`, `ThemeOverlay.OpenI2Pd.*` and
+`Widget.OpenI2Pd.*` retain their spelling. None of these overrides the current
+`OpenI2Pd` display-name rule for human-readable text. Historical prose,
+release notes, changelogs, prior tags/artifacts and audit/provenance records
+keep their original spelling and are not rewritten by this policy.

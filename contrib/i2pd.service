@@ -1,7 +1,7 @@
 # See the LICENSE file at the top of the project tree for copyright and
 # license details.
 #
-# openi2pd: i2pd.service.
+# OpenI2Pd: i2pd.service.
 #
 # Native systemd unit that runs i2pd in the foreground as the i2pd user
 # with packaged configuration, tunnel directory and runtime/data paths.
@@ -10,7 +10,7 @@
 #
 
 [Unit]
-Description=openi2pd router
+Description=OpenI2Pd router
 Documentation=man:i2pd(1) https://github.com/daviduhden/openi2pd
 Wants=network-online.target
 After=network-online.target
@@ -83,7 +83,7 @@ StandardOutput=journal
 StandardError=journal
 # `open-i2pd` is a frozen compatibility identifier for journal filtering
 # and rsyslog rules; it is not the product name. The product is
-# `openi2pd` and the unit is `i2pd.service`. Change this only with a
+# `OpenI2Pd` and the unit is `i2pd.service`. Change this only with a
 # journal-filter migration note.
 SyslogIdentifier=open-i2pd
 

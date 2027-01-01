@@ -43,7 +43,7 @@ pkgname = openi2pd
 	backup = etc/logrotate.d/i2pd
 
 pkgname = openi2pd-tui
-	pkgdesc = ncurses TUI client for the openi2pd router
+	pkgdesc = ncurses TUI client for the OpenI2Pd router
 	depends = openi2pd=4.3.0-1
 	depends = glibc
 	depends = hicolor-icon-theme
@@ -52,7 +52,7 @@ pkgname = openi2pd-tui
 	depends = ncurses
 
 pkgname = openi2pd-tools
-	pkgdesc = Auxiliary key, RouterInfo and i2pdctl tools for openi2pd
+	pkgdesc = Auxiliary key, RouterInfo and i2pdctl tools for OpenI2Pd
 	depends = boost-libs
 	depends = glibc
 	depends = libgcc
@@ -63,5 +63,5 @@ pkgname = openi2pd-tools
 	optdepends = perl-io-socket-ssl: native TLS in i2pdctl (openssl s_client is used otherwise)
 
 pkgname = openi2pd-doc
-	pkgdesc = Documentation and branding assets for openi2pd
+	pkgdesc = Documentation and branding assets for OpenI2Pd
 	arch = any

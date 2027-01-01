@@ -5,7 +5,7 @@ and license details.
 
 # Terminal console guide
 
-`i2pd-tui` connects to a running openi2pd router on the same machine.
+`i2pd-tui` connects to a running OpenI2Pd router on the same machine.
 Start with the [one-page view map](../terminal-interface.md) or
 [connect and inspect a router](getting-started.md). These pages cover
 the client whose `--help` lists `--keymap`, `--theme` and `--no-preferences`.

@@ -13,8 +13,8 @@ compatibility notes live in the [documentation index](../index.md).
 
 | Task | Guide |
 |---|---|
-| Choose a release package or build from source | [Installing openi2pd](install.md) |
-| Start, inspect and stop the router | [Running openi2pd](run.md) |
+| Choose a release package or build from source | [Installing OpenI2Pd](install.md) |
+| Start, inspect and stop the router | [Running OpenI2Pd](run.md) |
 | Follow a first connection step by step | [Getting started](getting-started.md) |
 | Manage a system service | [Service management](../service-management.md) and [administration](../administration/README.md) |
 | Install and use the Android app | [Android guide](android.md) and [install/update steps](android/setup.md) |
@@ -23,7 +23,9 @@ The latest published stable release is **4.3.0**. Features such as optional
 mail/IRC clients, non-interactive TUI commands and the
 branding/accessibility refresh should be checked against the binaries and
 package contents you actually installed. Manual visual, launcher, theme and
-Android storage-migration checks remain pending.
+Android storage-migration checks remain pending. The next maintenance
+release, 4.3.1, is in preparation and is not yet published or validated;
+see the [pending 4.3.1 release notes](../releases/4.3.1.md).
 
 ## Connect applications and configure the router
 
@@ -98,7 +100,7 @@ and IRC screens are part of the published 4.3.0 release.
 
 | Task | Guide |
 |---|---|
-| Overview and first start | [Run openi2pd on Android](android.md) |
+| Overview and first start | [Run OpenI2Pd on Android](android.md) |
 | Install, verify and update | [Install and permissions](android/setup.md) |
 | Manage router status and connections | [Router and services](android/router.md) |
 | Import, verify and share torrents | [Transfers and storage](android/transfers.md) |
@@ -110,7 +112,7 @@ and IRC screens are part of the published 4.3.0 release.
 |---|---|
 | Fix connection, startup and transfer problems | [Troubleshooting](troubleshooting.md) |
 | Find quick answers | [FAQ](FAQ.md) |
-| Look up I2P and openi2pd terms | [Glossary](../glossary.md) |
+| Look up I2P and OpenI2Pd terms | [Glossary](../glossary.md) |
 | Review configuration and security advice | [Security documentation](../security/README.md) and [security configuration](../security/configuration.md) |
 | Report a bug or request a feature | [Issue tracker](https://github.com/daviduhden/openi2pd/issues) |
 | Report a vulnerability privately | [Security policy](https://github.com/daviduhden/openi2pd/blob/main/SECURITY.md) and [private advisory form](https://github.com/daviduhden/openi2pd/security/advisories/new) |
@@ -122,7 +124,7 @@ and IRC screens are part of the published 4.3.0 release.
 | Operate, back up and rotate logs for a service | [Administration](../administration/README.md) |
 | Compare supported service managers | [Service management](../service-management.md) |
 | Review process roles and sandbox limits | [Privilege separation](../security/privilege-separation.md) and [process capabilities](../security/process-capabilities.md) |
-| Build or modify openi2pd | [Development guide](../development/README.md) and [contributing](https://github.com/daviduhden/openi2pd/blob/main/CONTRIBUTING.md) |
+| Build or modify OpenI2Pd | [Development guide](../development/README.md) and [contributing](https://github.com/daviduhden/openi2pd/blob/main/CONTRIBUTING.md) |
 | Integrate an application or library | [Developer guide](../developer-guide/README.md) |
 | Check Java compatibility | [Features and Java equivalents](../compatibility/feature-parity.md) and [interoperability](../compatibility/interoperability.md) |
 | Package a distribution | [Packaging overview](../packaging/README.md) and [compatibility matrix](../packaging/COMPATIBILITY.md) |

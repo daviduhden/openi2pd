@@ -18,7 +18,7 @@ identity manual. This page summarizes placement for the assets in
 
 | Variant | Assets | Use |
 |---|---|---|
-| Vertical lockup | `logo-vertical.svg`, retained `logo.svg` | Symbol above the lowercase wordmark. Use when there is enough vertical space: README headers, splash/identity pages and release artwork. |
+| Vertical lockup | `logo-vertical.svg`, retained `logo.svg` | Symbol above the supplied wordmark artwork (its vector paths retain lowercase letterforms and are not retyped or redesigned). Use when there is enough vertical space: README headers, splash/identity pages and release artwork. |
 | Horizontal lockup | `logo-horizontal.svg` (transparent), `logo-horizontal-dark.svg` (light backgrounds), `logo-horizontal-light.svg` (dark backgrounds), `logo-horizontal-monochrome.svg`, `logo-horizontal-monochrome-light.svg` (dark backgrounds), `logo-horizontal-high-contrast.svg` | Wide headers, desktop packaging, documentation headers and banners. |
 | Wordmark | `wordmark.svg`, `wordmark-light.svg` (dark backgrounds), `wordmark-monochrome.svg` | Text-forward layouts with a separate symbol placement. Do not render the wordmark below 72 px / 18 mm wide. |
 | Symbol | `symbol.svg`, `symbol-dark.svg`, `symbol-light.svg`, `symbol-high-contrast.svg` | Small sizes, Android launcher/adaptive/themed icons, favicons, notification/tile icons and compact headers. Do not add text inside the symbol. |
@@ -75,10 +75,13 @@ or compact mark; do not shrink the full lockup.
 
 Do not stretch, skew, rotate, recolor individual chevrons, remove or move
 nodes, rearrange the layers, add gradients/shadows/outlines/glows, change the
-wordmark casing, or place the wordmark on top of the symbol. Do not replace
-`openi2pd` with `i2pd`, `PurpleI2P`, `open-i2pd` or `Openi2pd` in
-user-facing identity. Technical identifiers (`i2pd` binary, protocol names,
-existing configuration and data paths) remain unchanged for compatibility.
+supplied wordmark artwork's letterforms or casing, or place the wordmark on
+top of the symbol. Do not replace the `OpenI2Pd` display name with `i2pd`,
+`PurpleI2P`, `open-i2pd`, lowercase `openi2pd` or another casing such as
+`Openi2pd` or `OpenI2PD` in user-facing identity; technical identifiers,
+filenames, package/artifact/URL IDs, token keys and historical records are
+separate. Technical identifiers (`i2pd` binary, protocol names, existing
+configuration and data paths) remain unchanged for compatibility.
 
 ## Android, TUI and optional applications
 
@@ -89,20 +92,21 @@ existing configuration and data paths) remain unchanged for compatibility.
   and high contrast must not weaken the brand accent contrast or rely on
   color alone. See [brand guidelines](../design/BRAND-GUIDELINES.md#android-material-3-expressive-rules)
   and [iconography](../design/ICONOGRAPHY.md#platform-mapping).
-- The TUI uses the lowercase text token `openi2pd`, semantic color roles and
+- The TUI uses the live text `OpenI2Pd`, semantic color roles and
   text cues, not a bitmap logo. `terminal/*.txt` are optional text marks with
-  ASCII and Unicode variants; respect `NO_COLOR`, monochrome/contrast themes
-  and 8/16/256/truecolor fallbacks. See [TUI themes](../user-guide/tui/themes.md)
-  and [TUI IPC](../tui-ipc.md#theme-and-terminal-capabilities).
+  ASCII and Unicode variants that use `OpenI2Pd`; respect `NO_COLOR`,
+  monochrome/contrast themes and 8/16/256/truecolor fallbacks. See
+  [TUI themes](../user-guide/tui/themes.md) and
+  [TUI IPC](../tui-ipc.md#theme-and-terminal-capabilities).
 - Optional `i2pd-mail` and `i2pd-irc` clients use the shared terminal and
   optional app-icon families. Their Windows Start menu labels are
-  `openi2pd Mail` and `openi2pd IRC` with localized comments, conditional
+  `OpenI2Pd Mail` and `OpenI2Pd IRC` with localized comments, conditional
   shortcut icons and an `#ifexist` fallback to `{app}\i2pd.exe` when the
   pending distinct ICO files are absent. They are optional applications
-  available through 4.3.0 opt-in build profiles, not part of the default
-  packages or older 4.2.0 packages, and do not invent a separate mark.
+  available through 4.3.1 opt-in build profiles, not part of the default
+  packages or older 4.2.0/4.3.0 packages, and do not invent a separate mark.
 - ReactOS and FreeDOS are experimental, non-validated boundaries. FreeDOS text
-  identity is ASCII only (`openi2pd` / `terminal/compact-ascii.txt`); no
+  identity is ASCII only (`OpenI2Pd` / `terminal/compact-ascii.txt`); no
   Unicode, color, bitmap or validated adaptation is claimed.
 
 ## Static validation
@@ -110,8 +114,11 @@ existing configuration and data paths) remain unchanged for compatibility.
 The branding validator checks the expanded asset inventory and recursive
 documentation mirror, SVG vector/security constraints and canonical fills,
 documented aliases and pinned hashes, palette/design-token exports and
-literals, platform palette literals and localized launcher strings according
-to its current source. It does not render artwork or validate visual quality
-on Android, TUI, desktop, MkDocs, store or social-preview surfaces. See
+literals, platform palette literals and localized launcher strings
+(including exact `OpenI2Pd` visible labels) according to its current source.
+It does not render artwork or validate visual quality on Android, TUI,
+desktop, MkDocs, store or social-preview surfaces. Authorized manual CI
+renders the canonical social-preview SVG into a downloadable
+`github-social-preview` artifact; no local rasterizer is allowed. See
 [asset inventory and validation](assets.md#static-validation) for the current
 coverage and pending visual checks.

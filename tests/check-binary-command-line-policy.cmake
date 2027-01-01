@@ -35,7 +35,7 @@ foreach(option IN ITEMS httpproxy.auth.username httpproxy.auth.password
         message(FATAL_ERROR "Router CLI refusal lacks the public outcome")
       endif()
       if("${output}${error}" MATCHES
-          "command-line-policy-sentinel|AddressSanitizer|LeakSanitizer|ThreadSanitizer|UndefinedBehaviorSanitizer|runtime error:|openi2pd version|Boost version")
+          "command-line-policy-sentinel|AddressSanitizer|LeakSanitizer|ThreadSanitizer|UndefinedBehaviorSanitizer|runtime error:|OpenI2Pd version|Boost version")
         message(FATAL_ERROR "Router CLI refusal leaked input or bypassed policy")
       endif()
     endforeach()

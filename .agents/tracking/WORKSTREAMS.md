@@ -72,6 +72,13 @@ their reasons and drop out of active membership.
 
 ## Keeping the matrix current
 
+The 4.3.1 maintenance preparation extends existing `BRAND-4501` (display
+name/assets/policy) and `REL-4501` (release/version/notes/workflows) without
+adding package IDs, so the matrix membership and counts above remain
+unchanged; `VALIDATION-4538` in
+[PENDING-VALIDATIONS](PENDING-VALIDATIONS.md) tracks the pending exact-SHA
+campaign.
+
 Update affected rows when adding a work package or changing its technical
 state. Use the work register for assignments, decisions and pending tests.
 The manual `perl-agent-workstreams` fixture checks IDs, membership and

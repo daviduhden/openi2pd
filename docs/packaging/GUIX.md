@@ -13,7 +13,7 @@ identities and pending validation.
 The GNU Guix templates live under [`contrib/guix/`](https://github.com/daviduhden/openi2pd/tree/main/contrib/guix):
 [`openi2pd.scm`](https://github.com/daviduhden/openi2pd/blob/main/contrib/guix/openi2pd.scm) contains the package
 template and [`openi2pd-service.scm`](https://github.com/daviduhden/openi2pd/blob/main/contrib/guix/openi2pd-service.scm)
-defines a Guix System service type. They target openi2pd 4.3.0 as local
+defines a Guix System service type. They target OpenI2Pd 4.3.1 as local
 templates, not as a published Guix channel, substitute server or
 upstream Guix package.
 
@@ -25,7 +25,7 @@ Guix System deployment and Shepherd service startup.
 `openi2pd.scm` defines `openi2pd-package` and exports `openi2pd`.
 It uses `cmake-build-system` with explicit `-GNinja` and a `ninja`
 native input, `#:tests? #f`, and a local-file source default for this
-checkout with version `"4.3.0"`. Callers with a verified source archive
+checkout with version `"4.3.1"`. Callers with a verified source archive
 pass their own `source` and `version` to `openi2pd-package`; no base32
 hash, origin fetcher or lockfile is invented or checked in.
 

@@ -2,7 +2,7 @@
 # See the LICENSE file at the top of the project tree for copyright
 # and license details.
 #
-# openi2pd: finish.
+# OpenI2Pd: finish.
 #
 # runsv invokes this with the router exit code and termination status. A
 # non-zero exit or signal pauses before the next start so a persistent

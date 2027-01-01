@@ -5,7 +5,7 @@ and license details.
 
 # openi2pd-git on Arch Linux
 
-This directory contains the rolling git PKGBUILD for Arch Linux. It mirrors
+This directory contains the rolling git PKGBUILD for OpenI2Pd on Arch Linux. It mirrors
 the stable split package layout and provides/conflicts with the stable
 packages. It is maintained in-tree and is not claimed to be published in
 the AUR or in an Arch Linux official repository.
@@ -15,8 +15,8 @@ the AUR or in an Arch Linux official repository.
 - `openi2pd-git`: router daemon, configuration/certificates, systemd unit,
   sysusers/tmpfiles policy, logrotate fragment, manual page and licenses.
 - `openi2pd-git-tui`: TUI binary, manual page, desktop entry, icons and
-  license copy; depends on the exact `openi2pd-git` build. Candidate 4.3
-  sources also install `/usr/share/metainfo/openi2pd.metainfo.xml`; the
+  license copy; depends on the exact `openi2pd-git` build. The 4.3.1
+  preparation expects `/usr/share/metainfo/openi2pd.metainfo.xml`; the
   pinned commit keeps its original payload until refreshed.
 - `openi2pd-git-tools`: native tools, `i2pdctl`, manuals, tools README and
   tools license; independent of the router package and requires `perl`.

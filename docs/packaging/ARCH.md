@@ -13,7 +13,7 @@ pacman validation commands and publication limits.
 The Arch Linux recipes live under [`contrib/arch/`](https://github.com/daviduhden/openi2pd/tree/main/contrib/arch):
 
 - [`contrib/arch/openi2pd/`](https://github.com/daviduhden/openi2pd/tree/main/contrib/arch/openi2pd) — stable package
-  set built from the published openi2pd release source asset.
+  set built from the published OpenI2Pd release source asset.
 - [`contrib/arch/openi2pd-git/`](https://github.com/daviduhden/openi2pd/tree/main/contrib/arch/openi2pd-git) — rolling
   package set built from a reviewed `main` commit, mirroring the stable
   split.
@@ -22,9 +22,11 @@ Each directory contains a `PKGBUILD`, its generated `.SRCINFO` and a
 maintainer `README.md`. The recipes use CMake and Ninja, install the
 systemd unit, sysusers/tmpfiles snippets, configuration and notices under
 the preserved `i2pd` identifiers, and use `backup=()` for configuration
-files. The stable recipe selects 4.3.0 and points to the verified published
-source archive after the post-publication metadata update. Use the Git
-variant to package a reviewed commit from `main`. See the [Pacman guide](PACMAN.md) for the
+files. The stable recipe targets 4.3.1 while the checked-in recipe remains
+pinned to the verified published 4.3.0 source archive until the
+post-publication metadata update runs after verified 4.3.1 release
+publication. Use the Git variant to package a reviewed commit from `main`.
+See the [Pacman guide](PACMAN.md) for the
 package split and the [compatibility matrix](COMPATIBILITY.md) for the
 limits of the container tests. This project does not publish an AUR entry
 or operate an Arch binary repository.
@@ -37,7 +39,7 @@ The checked-in stable `PKGBUILD` declares
 matching `provides`/`conflicts` against the stable family. The daemon
 package declares `provides=('i2pd' 'i2p-router')` and
 `conflicts=('i2pd' 'i2pd-git')` (and the stable/git package sets conflict
-with each other) so pacman does not install both openi2pd and upstream
+with each other) so pacman does not install both OpenI2Pd and upstream
 `i2pd` over the same `/usr/bin/i2pd`, `/etc/i2pd` and `i2pd.service` paths.
 The build uses `I2PD_SERVICE_MANAGER=systemd`, enables CTest `unit` checks
 in `check()`, installs no `/var` state payload, and does not enable or
@@ -52,7 +54,9 @@ extracted package payload that still embeds the temporary build path.
 
 ## Source and version contract
 
-The stable recipe uses the published release source asset:
+The checked-in stable recipe currently pins the verified published 4.3.0
+release source asset; the target 4.3.1 pin follows the post-publication
+metadata update after verified release publication:
 
 ```text
 https://github.com/daviduhden/openi2pd/releases/download/v4.3.0/openi2pd-4.3.0-source.tar.gz
@@ -126,7 +130,9 @@ sudo pacman -U ./openi2pd-4.3.0-1-x86_64.pkg.tar.zst \
 ```
 
 Use the exact filenames printed by `makepkg --packagelist` for the split
-package names in the recipe. Inspect ownership and file integrity:
+package names in the recipe; the 4.3.1 target package names use 4.3.1 after
+the post-publication metadata update, and no 4.3.1 digest is pre-seeded.
+Inspect ownership and file integrity:
 
 ```sh
 pacman -Ql openi2pd
@@ -174,7 +180,7 @@ The alternative `/etc/openi2pd` path is not introduced; renaming persisted
 paths requires a separate migration. The upstream Arch `i2pd` package (if
 installed) conflicts with these paths; stop its service, back up
 `/etc/i2pd` and `/var/lib/i2pd` privately, remove it before installing
-openi2pd, and never install both. The `openi2pd-git` and stable sets also
+OpenI2Pd, and never install both. The `openi2pd-git` and stable sets also
 conflict.
 
 ## Validation status and limits

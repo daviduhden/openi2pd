@@ -356,10 +356,10 @@ assert_present("${top_cmake_text}"
   "Windows router resource must track its icon, nested version resource and headers")
 
 set(windows_resource_specs
-  "Resource.rc2|i2pd.exe|openi2pd I2P router|i2pd|I2PD_APP_ICON_ROUTER"
-  "ResourceTui.rc2|i2pd-tui.exe|openi2pd terminal user interface|i2pd-tui|I2PD_APP_ICON_TUI"
-  "ResourceMail.rc2|i2pd-mail.exe|openi2pd mail client|i2pd-mail|I2PD_APP_ICON_MAIL"
-  "ResourceIrc.rc2|i2pd-irc.exe|openi2pd IRC client|i2pd-irc|I2PD_APP_ICON_IRC")
+  "Resource.rc2|i2pd.exe|OpenI2Pd I2P router|i2pd|I2PD_APP_ICON_ROUTER"
+  "ResourceTui.rc2|i2pd-tui.exe|OpenI2Pd terminal user interface|i2pd-tui|I2PD_APP_ICON_TUI"
+  "ResourceMail.rc2|i2pd-mail.exe|OpenI2Pd mail client|i2pd-mail|I2PD_APP_ICON_MAIL"
+  "ResourceIrc.rc2|i2pd-irc.exe|OpenI2Pd IRC client|i2pd-irc|I2PD_APP_ICON_IRC")
 foreach(spec IN LISTS windows_resource_specs)
   string(REPLACE "|" ";" fields "${spec}")
   list(GET fields 0 resource_name)
@@ -371,9 +371,9 @@ foreach(spec IN LISTS windows_resource_specs)
   assert_present("${windows_resource}"
     "PRODUCTVERSION I2PD_VERSION_MAJOR,I2PD_VERSION_MINOR,I2PD_VERSION_MICRO,I2PD_VERSION_PATCH"
     "Windows ${resource_name} product version")
-  assert_present("${windows_resource}" [=[VALUE "CompanyName", "openi2pd"]=]
+  assert_present("${windows_resource}" [=[VALUE "CompanyName", "OpenI2Pd"]=]
     "Windows ${resource_name} company identity")
-  assert_present("${windows_resource}" [=[VALUE "ProductName", "openi2pd"]=]
+  assert_present("${windows_resource}" [=[VALUE "ProductName", "OpenI2Pd"]=]
     "Windows ${resource_name} product identity")
   assert_present("${windows_resource}" "VALUE \"FileDescription\", \"${file_description}\""
     "Windows ${resource_name} file description")

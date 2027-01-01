@@ -1,9 +1,9 @@
 # See the LICENSE file at the top of the project tree for copyright
 # and license details.
 #
-# openi2pd: Dockerfile.
+# OpenI2Pd: Dockerfile.
 #
-# Multi-stage Alpine image that builds i2pd from source and runs it as the
+# Multi-stage Alpine image that builds OpenI2Pd from source and runs it as the
 # unprivileged i2pd user with the Docker-specific configuration and entrypoint.
 #
 # The builder stage needs the -dev packages because it compiles and links the
@@ -46,7 +46,7 @@ RUN cmake -S build -B build-output -G Ninja \
     && strip build-output/i2pd
 
 FROM alpine:3.25.1
-LABEL org.opencontainers.image.title="openi2pd"
+LABEL org.opencontainers.image.title="OpenI2Pd"
 LABEL org.opencontainers.image.source="https://github.com/daviduhden/openi2pd"
 LABEL org.opencontainers.image.licenses="BSD-3-Clause"
 # The account is unprivileged and owns one private 0700 data directory for

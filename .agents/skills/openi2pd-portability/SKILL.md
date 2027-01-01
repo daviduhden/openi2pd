@@ -118,12 +118,18 @@ Ask for:
 
 ## Known issues and decisions
 
-- Experimental visual identity (2026-12-31, static): ReactOS and FreeDOS have
+- Experimental visual identity (2027-01-01, static): ReactOS and FreeDOS have
   no release artwork, installer icons, theme mockups or validated visual
   adaptation. Any future FreeDOS remote front end is plain-text ASCII only
-  (lowercase `openi2pd`, optional `assets/branding/terminal/compact-ascii.txt`)
-  with 80×25 monochrome fallback and no Unicode/ANSI/truecolor/bitmap/mouse
-  requirement; keep stored gateway UTF-8 separate from ASCII display. Do not
+  (`OpenI2Pd` live-text identity, optional
+  `assets/branding/terminal/compact-ascii.txt`) with 80×25 monochrome fallback
+  and no Unicode/ANSI/truecolor/bitmap/mouse requirement; keep stored gateway
+  UTF-8 separate from ASCII display. Current visible labels and documentation
+  use exact `OpenI2Pd`; technical executable/service/path/ID names and
+  existing `OpenI2Pd` identifiers remain unchanged; never global-replace
+  lowercase `openi2pd`; historical records retain original spelling; supplied
+  vector wordmark/logo artwork and `logo-original.png` remain unchanged
+  (SVG accessible titles and terminal live-text marks use `OpenI2Pd`). Do not
   present experimental identity as supported or validated.
 
 - Windows desktop router session end is owned by `Win32/Win32App.*` and the

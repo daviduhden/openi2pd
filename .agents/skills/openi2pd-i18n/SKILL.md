@@ -109,9 +109,9 @@ the text crosses a protocol/IPC boundary.
   with `zh-CN` as the per-app tag. `values-zh` alone is forbidden because it
   would also match Traditional Chinese.
 - Fastlane store metadata under `android/fastlane/metadata/android/` keeps
-  the same four locales (`en-US`, `es-ES`, `ru-RU`, `zh-CN`) with the unchanged
-  `openi2pd` title and no added download claims; those text fixtures are
-  listed in `docs/file-headers.md` and their translations remain pending
+  the same four locales (`en-US`, `es-ES`, `ru-RU`, `zh-CN`) with the exact
+  `OpenI2Pd` product title and no added download claims; those text fixtures
+  are listed in `docs/file-headers.md` and their translations remain pending
   editorial review.
 - Optional application sources `mail/main.cpp` and `irc/main.cpp` are harvested
   by `i18n/check-i18n-catalogs.pl`; every new visible `tr(...)` key, including
@@ -128,15 +128,26 @@ the text crosses a protocol/IPC boundary.
 
 ## Known issues and decisions
 
-- Brand language (2026-12-31, static): the official product name is always the
-  lowercase `openi2pd` and is never translated or re-capitalised (exception:
-  frozen technical `open-i2pd` identifiers). Translate human-readable icon
-  labels, content descriptions, shortcut names, About/accessibility strings
-  and store metadata in all four official locales; keep technical names and
-  executables (`i2pd`, `i2pd-tui`, `i2pd-mail`, `i2pd-irc`, protocol tokens)
-  verbatim. Never convey a state only through an icon/colour label; accessible
-  names must describe the action/state. Fastlane/store translations remain
-  subject to editorial review and pending validation.
+- Brand language (2027-01-01, static): the official product display name is
+  exact `OpenI2Pd` (capital O, lowercase pen, capital I, digit 2, capital P,
+  lowercase d; no space/hyphen) and is never translated or recased in current
+  human-readable interfaces, dialogs/notifications/About/accessibility text,
+  localized strings, store metadata, README/docs prose, new release
+  notes/changelog entries and man-page prose. Never global-replace lowercase
+  `openi2pd`; technical identifiers, package/repository names, paths,
+  `OPENI2PD_*` variables, `dev.uhden.i2pd`, existing `OpenI2Pd` technical
+  identifiers and executables (`i2pd`, `i2pd-tui`, `i2pd-mail`, `i2pd-irc`,
+  `i2pdctl`, protocol tokens) keep their spelling; `open-i2pd` is a frozen
+  technical token only. Historical prose/release notes/changelog entries/
+  audit/provenance records/prior tags/artifacts retain original spelling.
+  Keep the supplied canonical vector wordmark/logo artwork and
+  `logo-original.png` unchanged (no vector-wordmark retyping in this release);
+  terminal live-text marks and SVG accessible titles use `OpenI2Pd`. Translate
+  human-readable icon labels, content descriptions, shortcut names,
+  About/accessibility strings and store metadata in all four official locales;
+  never convey a state only through an icon/colour label; accessible names
+  must describe the action/state. Fastlane/store translations remain subject
+  to editorial review and pending validation.
 
 - The third string in each `tui/Commands.h` registry row is the English
   description for help, prefix suggestions, action hints and the palette.

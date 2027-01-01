@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd file header coverage.
+OpenI2Pd file header coverage.
 
 Documents formats whose content cannot safely contain comment headers.
 

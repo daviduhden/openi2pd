@@ -1,9 +1,9 @@
 <!-- See the LICENSE file at the top of the project tree for copyright
 and license details. -->
 
-# Run openi2pd on Android
+# Run OpenI2Pd on Android
 
-openi2pd runs an I2P router on your device. You can connect an app
+OpenI2Pd runs an I2P router on your device. You can connect an app
 through a local proxy, manage tunnels, use the built-in torrent client,
 and optionally use mail and IRC over I2P. Each external app needs its own
 proxy or native I2P settings. Other device traffic keeps using its usual
@@ -15,7 +15,7 @@ route.
    your processor; the published release supports Android 10 or later on
    `arm64-v8a` devices. Check the exact filename and checklists on the
    release page.
-2. Complete **Set up openi2pd**. Review the optional permission and
+2. Complete **Set up OpenI2Pd**. Review the optional permission and
    background steps, then open **Home**. If the router is stopped, select
    **Start**.
 3. Wait for peers and tunnels. Open **Network** to check the client

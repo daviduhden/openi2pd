@@ -50,7 +50,7 @@ reverse-video cues carry the same distinctions. The full role table and
 fallback order are in the [TUI IPC reference](../../tui-ipc.md#theme-and-terminal-capabilities).
 The [design system](../../design/DESIGN-SYSTEM.md#tui-themes-and-terminal-capabilities)
 and [brand guidelines](../../design/BRAND-GUIDELINES.md#terminal-and-tui-rules)
-record the terminal identity rules: the lowercase `openi2pd` text token is the
+record the terminal identity rules: the exact `OpenI2Pd` text token is the
 identity, optional marks under `assets/branding/terminal/` are plain text with
 ASCII fallbacks, and no bitmap logo or external icon font is used.
 

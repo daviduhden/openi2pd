@@ -1,7 +1,7 @@
 # See the LICENSE file at the top of the project tree for copyright
 # and license details.
 #
-# openi2pd: acct-user/i2pd.
+# OpenI2Pd: acct-user/i2pd.
 #
 # Local account template for the i2pd service account. The account is a
 # non-login system user whose recorded home is the preserved data path.

@@ -1,7 +1,7 @@
 # See the LICENSE file at the top of the project tree for copyright
 # and license details.
 #
-# openi2pd: i2pd.logrotate.
+# OpenI2Pd: i2pd.logrotate.
 #
 # logrotate fragment for an opt-in file log: daily copy-truncate rotation,
 # five compressed generations and tolerance for logs that have not been

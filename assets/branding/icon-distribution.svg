@@ -8,7 +8,7 @@ Defines visual identity assets resources.
 
 -->
 
-<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 1024 1024" role="img" aria-labelledby="title"><title id="title">openi2pd distribution icon</title>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 1024 1024" role="img" aria-labelledby="title"><title id="title">OpenI2Pd distribution icon</title>
 <metadata>
 Copyright (c) 2026, David Uhden Collado
 SPDX-License-Identifier: BSD-3-Clause

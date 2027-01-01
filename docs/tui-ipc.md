@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: tui ipc.
+OpenI2Pd: tui ipc.
 
 Documents project documentation.
 
@@ -943,7 +943,7 @@ constants; only `tui/TerminalUnix.cpp` calls ncursesw `start_color()`,
 `use_default_colors()`, `init_pair()` or `init_extended_pair()`, while
 `tui/TerminalWin32.cpp` owns the equivalent virtual-terminal output.
 `tui/Theme.h` is header-only, so the explicit CMake target source list does not
-change.  The text identity is the lowercase word `openi2pd`. `tui/Branding.h`
+change.  The text identity is the exact `OpenI2Pd` word. `tui/Branding.h`
 embeds plain-text marks that match `assets/branding/terminal/*.txt` (the
 canonical files end with a newline; the embedded literals omit it); the
 About/identity panel uses them with an ASCII fallback. No bitmap/vector mark or
@@ -958,7 +958,7 @@ normal-text contrast on a light surface. The mapping is documented in the
 [design system](design/DESIGN-SYSTEM.md#tui-themes-and-terminal-capabilities)
 and [brand guidelines](design/BRAND-GUIDELINES.md#terminal-and-tui-rules).
 Optional text marks in `assets/branding/terminal/` have ASCII and Unicode
-variants; the TUI identity remains the lowercase `openi2pd` token with no
+variants; the TUI identity remains the exact `OpenI2Pd` token with no
 bitmap logo or external font requirement.
 
 | Role | Foreground | Background | Emphasis |

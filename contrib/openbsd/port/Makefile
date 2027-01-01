@@ -1,23 +1,23 @@
 # See the LICENSE file at the top of the project tree for copyright
 # and license details.
 #
-# openi2pd: OpenBSD port template.
+# OpenI2Pd: OpenBSD port template.
 #
 # This file is a template for the external OpenBSD ports tree. It is not
 # consumed by the repository CMake build, and no package validation is
 # implied by its presence.
 
-COMMENT = openi2pd client for the I2P anonymous network
+COMMENT = OpenI2Pd client for the I2P anonymous network
 
 GH_ACCOUNT = daviduhden
 GH_PROJECT = openi2pd
-GH_TAGNAME = v4.3.0
+GH_TAGNAME = v4.3.1
 DISTNAME = openi2pd-${GH_TAGNAME:S/^v//}
 PKGNAME = i2pd-${GH_TAGNAME:S/^v//}
 
 CATEGORIES = net
 HOMEPAGE = https://github.com/daviduhden/openi2pd
-MAINTAINER = openi2pd maintainers <daviduhden@users.noreply.github.com>
+MAINTAINER = OpenI2Pd maintainers <daviduhden@users.noreply.github.com>
 
 # BSD-3-Clause
 PERMIT_PACKAGE = Yes

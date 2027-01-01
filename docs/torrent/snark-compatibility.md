@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: snark compatibility.
+OpenI2Pd: snark compatibility.
 
 Documents project documentation.
 
@@ -37,7 +37,7 @@ transfer cannot establish cross-client compatibility.
 ## Bidirectional file checks
 
 The [manual Linux exchange](https://github.com/daviduhden/openi2pd/blob/main/tests/interop/README.md#isolated-i2psnark-file-exchange)
-pairs Java 2.14.1 and openi2pd in each direction and includes Java-only
+pairs Java 2.14.1 and OpenI2Pd in each direction and includes Java-only
 and native-only peer controls. A separate I2P tracker on an isolated
 network returns only the registered seed. Each receiver starts empty.
 The driver checks the original v1 info bytes, both clients' traffic,

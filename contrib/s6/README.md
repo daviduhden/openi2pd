@@ -2,12 +2,12 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: README.
+OpenI2Pd: README.
 
-Documents the plain s6 service directory for the openi2pd router.
+Documents the plain s6 service directory for the OpenI2Pd router.
 -->
 
-# openi2pd under s6
+# OpenI2Pd under s6
 
 `i2pd/run` is a plain [s6](https://skarnet.org/software/s6/) service
 directory. It is not an s6-rc definition; the s6-rc source form is in

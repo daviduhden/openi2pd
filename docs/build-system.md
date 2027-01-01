@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: build system.
+OpenI2Pd: build system.
 
 Documents project documentation.
 
@@ -360,12 +360,13 @@ command line. Verify the resulting signer against the approved identity.
 Review runtime-licenses/PACKAGES in each architecture before distribution.
 
 For the rolling RPM spec supply the same full reviewed main SHA as the
-git_hash macro to both spectool and rpmbuild. The stable RPM spec targets 4.3.0 while its tracked checksum manifest still
-pins the published immutable `v4.2.0` source asset during preparation; the
-OpenBSD port template targets the 4.3.0 version tag, which does not exist
-yet. Update checksums only from a verified published archive.
+git_hash macro to both spectool and rpmbuild. The stable RPM spec targets
+4.3.1 while its tracked checksum manifest still pins the published immutable
+`v4.3.0` source asset during preparation; the OpenBSD port template targets
+the `v4.3.1` version tag, which does not exist yet. Update checksums only from
+a verified published archive.
 
-Open **openi2pd Manual** from the Start menu or open
+Open **OpenI2Pd Manual** from the Start menu or open
 `openi2pd.chm` from an extracted ZIP on a local drive. Windows HTML Help
 supplies the viewer, contents, index and search. Windows security policies
 for downloaded files and remote locations still apply.

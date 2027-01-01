@@ -458,6 +458,19 @@ private daemon directory from tests/daemon-recovery.pl. Publication stays
 separate from every build workflow and is performed manually by the
 coordinator after explicit authorization in the active prompt for that
 publication operation.
+Current operational release state: 4.3.0 is the latest published release and
+4.3.1 preparation is in progress; no 4.3.1 tag, artifact, validation result
+or published notes exist yet. Preserve historical 4.3.0 evidence and do not
+present preparation as validation or publication.
+Use exact `OpenI2Pd` in current human-readable transition/release text,
+documentation and visible labels; keep workflow names, action/artifact names,
+commands, repository/tag names, technical identifiers and existing `OpenI2Pd`
+identifiers unchanged; never global-replace lowercase `openi2pd`; historical
+CI/release evidence retains original spelling. Supplied vector wordmark/logo
+artwork and `logo-original.png` remain unchanged. Social-preview raster
+artifact generation occurs only in authorized CI on manual dispatch, never
+locally, in static-only sessions or via automatic triggers; upload requires
+explicit authorization.
 
 - When Android Lint stalls, inspect the arm64 JUnit XML separately.
   Compare both delayed samples in `android-lint-stacks.txt` for repeated

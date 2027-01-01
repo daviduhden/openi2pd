@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: http.
+OpenI2Pd: http.
 
 Documents project documentation.
 
@@ -15,11 +15,11 @@ Anonymous websites
 
 ### Manual configuration
 
-To browse anonymous websites inside Invisible Internet, configure your web browser to use HTTP proxy 127.0.0.1:4444 (enabled by default in openi2pd).
+To browse anonymous websites inside Invisible Internet, configure your web browser to use HTTP proxy 127.0.0.1:4444 (enabled by default in OpenI2Pd).
 
 In Firefox: Settings -> General -> Network Settings -> Configure Proxy Access to the Internet -> choose Manual proxy configuration, enter HTTP Proxy 127.0.0.1, Port 4444:
 
-It's recommended to use an HTTP proxy when browsing, as openi2pd filters certain HTTP request headers.
+It's recommended to use an HTTP proxy when browsing, as OpenI2Pd filters certain HTTP request headers.
 
 ![img](media/http-1.png)
 
@@ -38,7 +38,7 @@ If you wish to run your own website in Invisible Internet, follow those steps:
 
 1) Run your webserver and find out which host:port it uses (for example, 127.0.0.1:8080).
 
-2) Configure openi2pd to create an HTTP server tunnel. Put this in your `~/.i2pd/tunnels.conf` file:
+2) Configure OpenI2Pd to create an HTTP server tunnel. Put this in your `~/.i2pd/tunnels.conf` file:
 
     [anon-website]
     type = http
@@ -46,7 +46,7 @@ If you wish to run your own website in Invisible Internet, follow those steps:
     port = 8080
     keys = anon-website.dat
 
-3) Restart openi2pd or send SIGHUP signal.
+3) Restart OpenI2Pd or send SIGHUP signal.
 
 4) Find b32 destination of your website.
 

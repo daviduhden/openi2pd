@@ -137,7 +137,7 @@ private:
 // the suspended layout. Only after canceling it can F2 open preferences.
 void Exercise (Output & output, std::string_view profile, auto send, auto resize)
 {
-	output.Expect ("openi2pd", "initial frame");
+	output.Expect ("OpenI2Pd", "initial frame");
 	output.Expect (profile == "vi" ? "NORMAL" : profile, "keyboard profile");
 	// Vi reserves digits for counts. Emacs can still use the legacy
 	// shortcut prefix. All three profiles should reach the offline view.
@@ -176,7 +176,7 @@ void Exercise (Output & output, std::string_view profile, auto send, auto resize
 	send ("\x07\x1b[23~"); // C-g, F11
 	output.Expect ("F11 or C-g", "privacy screen");
 	send ("\x07");
-	output.Expect ("openi2pd", "privacy recovery");
+	output.Expect ("OpenI2Pd", "privacy recovery");
 	if (profile == "emacs")
 	{
 		send ("\x18" "b");
@@ -293,7 +293,7 @@ void Session (const fs::path & executable, const fs::path & home, const char * p
 	Require (!(Modes (slave).c_lflag & cooked), "raw PTY input");
 	if (interrupt)
 	{
-		output.Expect ("openi2pd", "signal test startup");
+		output.Expect ("OpenI2Pd", "signal test startup");
 		send (":");
 		output.Expect ("COMMAND", "signal in editor");
 		Require (::kill (child, SIGTERM) == 0, "signal terminal client");

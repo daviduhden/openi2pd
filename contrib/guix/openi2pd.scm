@@ -1,7 +1,7 @@
 ;; See the LICENSE file at the top of the project tree for copyright
 ;; and license details.
 ;;
-;; openi2pd: GNU Guix package template.
+;; OpenI2Pd: GNU Guix package template.
 ;;
 ;; Local-source package template. The default source is a local-file for
 ;; this checkout and the version matches libi2pd/version.h. Callers can
@@ -33,7 +33,7 @@
                        #:select? (lambda (path _stat)
                                    (not (member (basename path)
                                                 '(".git" ".agents" "AGENTS.md"))))))
-          (version "4.3.0")
+          (version "4.3.1")
           (mail? #f)
           (openpgp? #f)
           (irc? #f)
@@ -124,9 +124,9 @@
              ;; The gpgme variable still names 1.x; select the
              ;; maintained 2.3.1+ package explicitly.
              (if openpgp? (list gpgme-2 gnupg) '())))
-    (synopsis "C++ I2P router with native TUI, BitTorrent client and tools")
+    (synopsis "OpenI2Pd C++ I2P router with native TUI, BitTorrent client and tools")
     (description
-     "openi2pd is a C++ I2P router with a native terminal interface, an
+     "OpenI2Pd is a C++ I2P router with a native terminal interface, an
 integrated BitTorrent client and auxiliary tools. The installed technical
 identifiers remain i2pd, i2pd-tui and the preserved service paths.")
     (home-page "https://github.com/daviduhden/openi2pd")

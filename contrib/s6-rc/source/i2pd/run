@@ -2,7 +2,7 @@
 # See the LICENSE file at the top of the project tree for copyright
 # and license details.
 #
-# openi2pd: run.
+# OpenI2Pd: run.
 #
 # s6-rc longrun run script that prepares the runtime and data directories,
 # drops to the i2pd account and executes the router in the foreground.

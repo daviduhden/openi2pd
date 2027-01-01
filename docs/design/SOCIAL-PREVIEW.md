@@ -20,10 +20,14 @@ The GitHub visual sources are canonical vector files under
 | `assets/branding/logo-horizontal-light.svg` | Vector lockup | Dark/navy banner surfaces |
 | `assets/branding/logo-horizontal-dark.svg` | Vector lockup | Light/white banner surfaces |
 
-These files are design sources, not locally generated PNGs. Do not run image
-rasterizers, renderers or project generators in a static-only agent session.
-Rasterization for manual upload or CI artifacts happens only in an authorized
-environment, and the committed SVG source remains the reviewable master.
+These files are canonical vector sources, not locally generated PNGs. Do not
+run image rasterizers, renderers or project generators in a static-only agent
+session. The committed canonical SVG source remains the reviewable master;
+authorized manual CI renders
+`assets/branding/github/social-preview.svg` at 1280×640 to
+`branding-renders/social-preview.png` and uploads it as the
+`github-social-preview` workflow artifact for manual download and repository
+upload. No local rasterizer is permitted.
 
 ## Source composition
 
@@ -34,8 +38,10 @@ Use a calm, high-contrast composition derived from the
   dark-wordmark horizontal lockup. Do not use gradients, glows, photographs,
   noise textures or animated elements.
 - **Mark:** horizontal lockup with the symbol, teal/blue accents and the
-  lowercase `openi2pd` wordmark. Keep the mark undistorted and inside the safe
-  area. Do not recolor chevrons or place the wordmark over the symbol.
+  supplied `OpenI2Pd` wordmark artwork. The canonical vector wordmark paths
+  retain their existing lowercase letterforms; do not retype, re-case or
+  redesign them. Keep the mark undistorted and inside the safe area. Do not
+  recolor chevrons or place the wordmark over the symbol.
 - **Supporting text:** keep the copy factual and short, for example a native
   C++23 I2P router line. Convert any display text to vector paths before
   committing the SVG. Brand SVGs must contain real `<path>` geometry and a
@@ -46,7 +52,7 @@ Use a calm, high-contrast composition derived from the
   colors on a light surface. Text must meet 4.5:1 contrast; meaningful
   graphics and controls meet 3:1.
 - **No third-party artwork:** do not use upstream i2pd/PurpleI2P marks,
-  third-party icons, stock art or tracking pixels. Preserve openi2pd
+  third-party icons, stock art or tracking pixels. Preserve OpenI2Pd
   provenance and license terms.
 
 ## Safe areas and legibility
@@ -72,7 +78,7 @@ The repository [README](../../README.md) may reference
 the opening image:
 
 ```markdown
-![openi2pd — native C++23 I2P router](assets/branding/github/banner.svg)
+![OpenI2Pd — native C++23 I2P router](assets/branding/github/banner.svg)
 ```
 
 Keep the opening concise: product name, one-sentence description and links to
@@ -84,12 +90,16 @@ preferred.
 
 ## GitHub profile and social preview guidance
 
-- Upload the social preview manually in the repository settings. Source
-  artwork belongs in the repository; do not add upload credentials, tokens or
-  generated binaries to a static-only patch.
-- Keep the profile/project description consistent with the official name and
-  casing: `openi2pd` is all lowercase; technical identifiers such as `i2pd`,
-  `i2pd-tui` and protocol names remain unchanged.
+- Upload the social preview manually in the repository settings after
+  downloading the `github-social-preview` CI artifact rendered from the
+  canonical SVG. Source artwork belongs in the repository; do not add upload
+  credentials, tokens or generated binaries to a static-only patch.
+- Keep the profile/project description consistent with the official display
+  name and casing: `OpenI2Pd` (`O-p-e-n-I-2-P-d`). Lowercase `openi2pd`
+  technical identifiers, filenames, package/artifact/URL IDs and token keys,
+  as well as `i2pd`, `i2pd-tui` and protocol names, remain unchanged; the
+  supplied canonical wordmark artwork keeps its existing lowercase path
+  geometry and is not retyped or redesigned.
 - Do not use remote badge services, pixel counters, "visitor" counters,
   external fonts or third-party tracking images in the README, docs site,
   package metadata or store listings. Do not imply endorsement by upstream
@@ -98,7 +108,7 @@ preferred.
   invent a live documentation site URL if the project has not published one;
   link to the repository docs tree or local guides.
 - Store metadata and screenshots follow the same hygiene: use the canonical
-  app name `openi2pd`, current openi2pd imagery, localized store text, and no
+  app name `OpenI2Pd`, current OpenI2Pd imagery, localized store text, and no
   private identities, tokens, personal paths or old purple i2pd web-console
   imagery.
 
@@ -120,12 +130,17 @@ Static/source review before upload:
       composition is legible on light and dark GitHub themes.
 - [ ] No remote tracking images, counters, badge bloat or invented live site
       URL is introduced.
-- [ ] Any raster export is generated in authorized tooling, inspected for the
-      required pixel dimensions and file-size limit, and recorded as separate
-      evidence; no raster is generated locally by a static-only agent.
+- [ ] Any raster export is generated in authorized tooling (the manual-CI
+      `github-social-preview` artifact from the canonical SVG), inspected for
+      the required pixel dimensions and file-size limit, and recorded as
+      separate evidence; no raster is generated locally by a static-only
+      agent.
 
 Manual visual/upload checks (pending until performed):
 
+- [ ] Download the validated `github-social-preview` CI artifact (rendered
+      from `assets/branding/github/social-preview.svg`), verify its 1280×640
+      dimensions and inspect it; do not rasterize locally.
 - [ ] Inspect the social preview crop and thumbnail in GitHub repository
       settings and confirm safe-area margins and legibility.
 - [ ] Inspect the README rendered on GitHub in light and dark themes.

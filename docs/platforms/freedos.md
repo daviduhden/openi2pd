@@ -39,8 +39,8 @@ required runtime and security guarantees are not available.
 See [Experimental FreeDOS](../experimental/freedos.md) and
 [FreeDOS remote client](../experimental/freedos-remote-client.md) for the
 proposed separated architecture and explicit security boundary. Visual
-identity for any future DOS front end is plain ASCII text only (the lowercase
-`openi2pd` name and optional
+identity for any future DOS front end is plain ASCII text only (the exact
+`OpenI2Pd` name and optional
 `assets/branding/terminal/compact-ascii.txt`); do not add Unicode, color,
 bitmap or mouse-graphics requirements or claim a validated FreeDOS brand
 adaptation. See the

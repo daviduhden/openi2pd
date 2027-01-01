@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: privilege separation.
+OpenI2Pd: privilege separation.
 
 Documents project documentation.
 

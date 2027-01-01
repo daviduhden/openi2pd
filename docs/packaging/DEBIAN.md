@@ -16,9 +16,10 @@ separate distribution overlay directory. The package builds with
 debhelper, CMake and Ninja. By default it produces the `i2pd` daemon
 package and the separate `i2pd-tui` client package.
 
-The published 4.3.0 packaging targets `4.3.0-1`. Build local packages from the
-matching source or obtain verified packages for your distribution. The project
-does not operate an apt archive or PPA. Check the
+The 4.3.1 packaging preparation targets the `4.3.1-1` Debian revision;
+`4.3.0-1` remains the latest published revision. Build local packages from
+the matching source or obtain verified packages for your distribution. The
+project does not operate an apt archive or PPA. Check the
 [compatibility matrix](COMPATIBILITY.md) before upgrading. The earlier
 container results predate changes to dependency metadata, the NEWS upgrade
 fixture and the `policy-rc.d` check.
@@ -76,8 +77,8 @@ metadata corrections):
 
 - Debian 13 Trixie stable provides debhelper 13.24.2, default GCC 14.2,
   Boost 1.83 and CMake 3.31.6. This satisfies the declared build floors. The
-  Debian package revision is `4.3.0-1`; local artifact names use that
-  revision while the upstream product version under review is 4.3.0.
+  Debian package revision is `4.3.1-1`; local artifact names use that
+  revision while the upstream product version under review is 4.3.1.
 - Debian 12 Bookworm oldstable provides debhelper 13.11.4 and default GCC 12;
   default GCC 12 does **not** meet the C++23 GCC 13 floor. A Bookworm build
   requires an explicit newer toolchain/backport and remains unverified;
@@ -98,7 +99,7 @@ metadata corrections):
 | Package | Payload |
 |---|---|
 | `i2pd` | `/usr/bin/i2pd`, `i2pdctl` and the fifteen native tools; `/etc/i2pd` configuration, tunnel samples and `subscriptions.txt`; `/usr/share/i2pd/certificates` with the compatibility link `/var/lib/i2pd/certificates`; the `i2pd.service` systemd unit; the SysV init script and `/etc/default/i2pd`; sysusers, tmpfiles, logrotate and AppArmor integration; `/usr/share/doc/i2pd` (LICENSE, NOTICE, LICENSE.i2pd-tools, filtered docs/branding and changelog); `i2pd(1)`, `i2pdctl(1)` and all native-tool man pages. |
-| `i2pd-tui` | `/usr/bin/i2pd-tui`, its `i2pd-tui(1)` man page, `openi2pd.desktop`, `/usr/share/metainfo/openi2pd.metainfo.xml` AppStream metadata (candidate 4.3 sources; English, Spanish, Russian and Simplified Chinese summary/description), the hicolor SVG/PNG icons derived from the canonical openi2pd symbol and the `/etc/apparmor.d/usr.bin.i2pd-tui` profile. It contains no service definition, init script or `/etc/i2pd` configuration. See the [brand guidelines](../design/BRAND-GUIDELINES.md) and [iconography](../design/ICONOGRAPHY.md) for icon rules. |
+| `i2pd-tui` | `/usr/bin/i2pd-tui`, its `i2pd-tui(1)` man page, `openi2pd.desktop`, `/usr/share/metainfo/openi2pd.metainfo.xml` AppStream metadata (4.3.1 sources; English, Spanish, Russian and Simplified Chinese summary/description), the hicolor SVG/PNG icons derived from the canonical openi2pd symbol and the `/etc/apparmor.d/usr.bin.i2pd-tui` profile. It contains no service definition, init script or `/etc/i2pd` configuration. See the [brand guidelines](../design/BRAND-GUIDELINES.md) and [iconography](../design/ICONOGRAPHY.md) for icon rules. |
 | `-dbgsym` | Debug symbols split by `dh_strip`/`dh_dwz`; Ubuntu emits `.ddeb`, Debian emits `-dbgsym_*.deb`. The manual packaging workflow retains both spellings. |
 
 Debian includes the tools in `i2pd`. Fedora ships a separate `i2pd-tools`
@@ -314,7 +315,7 @@ writes only below `build-debian/` and `debian/tmp/`. A normal install uses
 the local `.deb` files, not a repository:
 
 ```sh
-sudo apt install ./i2pd_4.3.0-1_amd64.deb ./i2pd-tui_4.3.0-1_amd64.deb
+sudo apt install ./i2pd_4.3.1-1_amd64.deb ./i2pd-tui_4.3.1-1_amd64.deb
 dpkg -L i2pd
 dpkg -L i2pd-tui
 ```
@@ -356,7 +357,7 @@ files survive purge; it removes `/var/lib/i2pd`, `/var/log/i2pd`,
 upgrades keep state and conffiles. The package excludes `debian/` from the
 upstream orig tarball through `debian/copyright` `Files-Excluded` and
 `debian/watch` notes (no `+ds` repacksuffix is set while the version stays
-`4.3.0`). The generated `#DEBHELPER#` snippets own service
+`4.3.1`). The generated `#DEBHELPER#` snippets own service
 enable/disable/start/stop through `invoke-rc.d`; there is no duplicate
 manual `update-rc.d` call in the regular package postrm.
 

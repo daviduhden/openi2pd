@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: network privacy.
+OpenI2Pd: network privacy.
 
 Documents network privacy boundaries.
 
@@ -10,7 +10,7 @@ Documents network privacy boundaries.
 
 # Network privacy and name resolution
 
-openi2pd keeps I2P routing separate from conventional Internet access.
+OpenI2Pd keeps I2P routing separate from conventional Internet access.
 That separation is a design contract, not a claim that a compromised
 application or host cannot leak data.
 

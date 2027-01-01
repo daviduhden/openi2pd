@@ -152,22 +152,22 @@ $expectedString = $expected.VersionString
 $legalCopyright = 'Copyright (C) 2013-2026, The PurpleI2P Project; Copyright (C) 2026, David Uhden Collado'
 $roles = @{
     'i2pd.exe' = [pscustomobject]@{
-        FileDescription  = 'openi2pd I2P router'
+        FileDescription  = 'OpenI2Pd I2P router'
         InternalName     = 'i2pd'
         OriginalFilename = 'i2pd.exe'
     }
     'i2pd-tui.exe' = [pscustomobject]@{
-        FileDescription  = 'openi2pd terminal user interface'
+        FileDescription  = 'OpenI2Pd terminal user interface'
         InternalName     = 'i2pd-tui'
         OriginalFilename = 'i2pd-tui.exe'
     }
     'i2pd-mail.exe' = [pscustomobject]@{
-        FileDescription  = 'openi2pd mail client'
+        FileDescription  = 'OpenI2Pd mail client'
         InternalName     = 'i2pd-mail'
         OriginalFilename = 'i2pd-mail.exe'
     }
     'i2pd-irc.exe' = [pscustomobject]@{
-        FileDescription  = 'openi2pd IRC client'
+        FileDescription  = 'OpenI2Pd IRC client'
         InternalName     = 'i2pd-irc'
         OriginalFilename = 'i2pd-irc.exe'
     }
@@ -210,8 +210,8 @@ foreach ($path in @($Executable)) {
         }
         $fileInfo = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($fullPath)
         $metadata = [ordered]@{
-            CompanyName      = 'openi2pd'
-            ProductName      = 'openi2pd'
+            CompanyName      = 'OpenI2Pd'
+            ProductName      = 'OpenI2Pd'
             FileDescription  = $role.FileDescription
             InternalName     = $role.InternalName
             OriginalFilename = $role.OriginalFilename

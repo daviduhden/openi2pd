@@ -14,7 +14,7 @@ and license details.
 # openi2pd Android Material 3 Expressive
 
 Android uses Java 25 and Material 3 Expressive Views, with no Kotlin/Compose
-migration. Theme roles come from the canonical openi2pd palette and assets;
+migration. Theme roles come from the canonical OpenI2Pd palette and assets;
 screens, icons, notifications, tiles, shortcuts, appearance settings, About
 and store metadata must stay consistent with the design system.
 
@@ -138,11 +138,11 @@ validators or compilers `-fsyntax-only`.
   icons marked decorative, 48 dp touch targets, 3:1 non-text/focus contrast,
   font scaling up to 200%, RTL, no status conveyed only by icon color or
   animation.
-- Store metadata under `android/fastlane/metadata/android/` keeps the
-  unchanged title `openi2pd`, all four locales, no added download/security
-  claims and no private data; screenshots must be sanitized and show current
-  openi2pd imagery, not old purple i2pd web-console UI. Translation/store
-  validation and editorial review remain pending until manually performed.
+- Store metadata under `android/fastlane/metadata/android/` keeps the exact
+  title `OpenI2Pd`, all four locales, no added download/security claims and no
+  private data; screenshots must be sanitized and show current OpenI2Pd
+  imagery, not old purple i2pd web-console UI. Translation/store validation
+  and editorial review remain pending until manually performed.
 - Launcher foreground/background/monochrome, splash, toolbar, notification
   and Quick Settings marks derive from canonical `symbol.svg` (`ic_logo*`,
   `ic_launcher_*`, `bg_logo_plate`). Android action and shortcut drawables are
@@ -158,8 +158,15 @@ validators or compilers `-fsyntax-only`.
 ## Known issues and decisions
 
 - Android application ID remains `dev.uhden.i2pd`; the app-specific data
-  directory and log tag keep the frozen `open-i2pd` spelling. Visible product
-  label is lowercase `openi2pd`.
+  directory and log tag keep the frozen `open-i2pd` spelling. Current visible
+  product label and localized dialog/notification/About/accessibility text
+  use exact `OpenI2Pd`; ASCII/fallback/localized strings never translate or
+  recase it. Technical identifiers (application ID, namespace, actions,
+  `ThemeOverlay.OpenI2Pd.*`, `Widget.OpenI2Pd.*` and other existing
+  `OpenI2Pd` identifiers) remain unchanged; never global-replace lowercase
+  `openi2pd`, preserve historical records' original spelling, and keep the
+  supplied vector wordmark/logo artwork and `logo-original.png` unchanged
+  (SVG accessible titles and terminal live-text marks use `OpenI2Pd`).
 - Existing `UiAppearance` reads system/light/dark/OLED choices before
   inflation; high contrast overrides dynamic color; dynamic color retains the
   brand accent; OLED uses the canonical `oled` set with pure-black base

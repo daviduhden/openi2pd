@@ -172,9 +172,15 @@ jobs:
             exit "$status"
           fi
           installed_version=$(cat brew-evidence/i2pd-version.txt)
-          if ! grep -Fq "openi2pd version $version " \
+          # Before publication the formula still builds the previous 4.3.0
+          # archive, whose banner predates the OpenI2Pd display name.
+          case "$version" in
+            4.3.0) display_name=openi2pd ;;
+            *) display_name=OpenI2Pd ;;
+          esac
+          if ! grep -Fq "$display_name version $version " \
             <<<"$installed_version"; then
-            echo "installed i2pd version does not match $version" >&2
+            echo "installed i2pd version or display name does not match $version" >&2
             exit 1
           fi
           brew test openi2pd 2>&1 | tee brew-evidence/brew-test.log

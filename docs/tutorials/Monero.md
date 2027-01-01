@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: Monero.
+OpenI2Pd: Monero.
 
 Documents project documentation.
 
@@ -16,7 +16,7 @@ Connect a Monero wallet to a remote Monero node over I2P
 > remote-node or proxy settings.
 
 This guide configures a Monero wallet to reach a remote Monero node through an
-openi2pd client tunnel. The same procedure works with a self-hosted node when
+OpenI2Pd client tunnel. The same procedure works with a self-hosted node when
 the destination address and port are adjusted.
 
 ## Create the client tunnel
@@ -39,7 +39,7 @@ already in use. Keeping `address = 127.0.0.1` limits access to the local
 machine. If the wallet runs on another host, bind only to the required
 interface and restrict access with the host firewall.
 
-Restart openi2pd, or reload its tunnel configuration where the service manager
+Restart OpenI2Pd, or reload its tunnel configuration where the service manager
 supports it:
 
 ```sh

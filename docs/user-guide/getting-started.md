@@ -6,7 +6,7 @@ and license details. -->
 English · [Español](../es/README.md) · [Русский](../ru/README.md) · [简体中文](../zh-Hans/README.md)
 
 I2P connects applications to destinations inside an overlay network.
-openi2pd runs the router on your machine. Each application chooses how to
+OpenI2Pd runs the router on your machine. Each application chooses how to
 use it; starting the router alone leaves your browser and system routes
 unchanged. The router binary, service and data paths retain the `i2pd` name
 for compatibility with existing installations.
@@ -93,6 +93,8 @@ installed binaries.
 
 The latest published stable release is 4.3.0. Manual visual,
 PE-resource/installer and device-only Android checks remain pending; see the
-[4.3.0 release notes](../releases/4.3.0.md). Check
+[4.3.0 release notes](../releases/4.3.0.md). The next maintenance release,
+4.3.1, is in preparation and is not yet published or validated; see the
+[pending 4.3.1 release notes](../releases/4.3.1.md). Check
 [installation](install.md) and the [FAQ](FAQ.md) for version and package
 details.

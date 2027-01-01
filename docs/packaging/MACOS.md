@@ -6,7 +6,7 @@ and license details.
 # macOS portability status
 
 macOS (Darwin) is **not supported** as a release platform. There are no
-openi2pd macOS binaries or bottles.
+OpenI2Pd macOS binaries or bottles.
 Source review only. Build and runtime tests are pending.
 
 ## Development build

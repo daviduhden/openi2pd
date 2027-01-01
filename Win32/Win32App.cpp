@@ -64,7 +64,7 @@ namespace win32
 	static DesktopSessionEnd g_SessionEnd;
 
 	// The title also identifies the single-instance window.
-	static constexpr wchar_t WindowTitle[] = L"openi2pd";
+	static constexpr wchar_t WindowTitle[] = L"OpenI2Pd";
 
 	static int ShowMessage (HWND window, std::string_view message, UINT flags = MB_ICONINFORMATION | MB_OK)
 	{
@@ -92,7 +92,7 @@ namespace win32
 		const bool graceful = i2p::util::DaemonWin32::Instance ().isGraceful;
 		item (ID_DATADIR, tr ("Open &data folder"));
 		item (ID_APP, tr ("Show &status"));
-		item (ID_ABOUT, tr ("&About openi2pd"));
+		item (ID_ABOUT, tr ("&About OpenI2Pd"));
 		if (!AppendMenuW (hPopup, MF_SEPARATOR, 0, nullptr)) return;
 		if (i2p::context.AcceptsTunnels ())
 			item (ID_DECLINE_TRANSIT, tr ("Decline &new transit tunnels"));
@@ -134,8 +134,8 @@ namespace win32
 		nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
 		nid.uCallbackMessage = WM_TRAYICON;
 		nid.hIcon = LoadIconW (GetModuleHandleW (nullptr), MAKEINTRESOURCEW (MAINICON));
-		CopyWindowText (nid.szTip, "openi2pd");
-		if (notify && CopyWindowText (nid.szInfo, tr ("openi2pd is starting."))) nid.uFlags |= NIF_INFO;
+		CopyWindowText (nid.szTip, "OpenI2Pd");
+		if (notify && CopyWindowText (nid.szInfo, tr ("OpenI2Pd is starting."))) nid.uFlags |= NIF_INFO;
 		if (!Shell_NotifyIconW (NIM_ADD, &nid)) LogPrint (eLogWarning, "Win32App: Unable to add tray icon");
 	}
 
@@ -165,8 +165,8 @@ namespace win32
 	{
 		NOTIFYICONDATAW nid;
 		InitializeNotifyIconData (nid, window);
-		if (!CopyWindowText (nid.szInfoTitle, "openi2pd")
-			|| !CopyWindowText (nid.szInfo, tr ("openi2pd encountered an error. Check the local log.")))
+		if (!CopyWindowText (nid.szInfoTitle, "OpenI2Pd")
+			|| !CopyWindowText (nid.szInfo, tr ("OpenI2Pd encountered an error. Check the local log.")))
 			return;
 		nid.uFlags = NIF_INFO;
 		nid.dwInfoFlags = NIIF_ERROR | NIIF_RESPECT_QUIET_TIME;
@@ -239,7 +239,7 @@ namespace win32
 			{
 			case ID_ABOUT:
 			{
-				ShowMessage (hWnd, "openi2pd " I2PD_VERSION " (" CODENAME ")");
+				ShowMessage (hWnd, I2PD_PRODUCT_DISPLAY_NAME " " I2PD_VERSION " (" CODENAME ")");
 				return 0;
 			}
 			case ID_EXIT:
@@ -251,13 +251,13 @@ namespace win32
 			{
 				if (i2p::util::DaemonWin32::Instance ().isGraceful) return 0;
 				i2p::context.SetAcceptsTunnels (true);
-				ShowMessage (hWnd, tr ("openi2pd now accepts new transit tunnels."));
+				ShowMessage (hWnd, tr ("OpenI2Pd now accepts new transit tunnels."));
 				return 0;
 			}
 			case ID_DECLINE_TRANSIT:
 			{
 				i2p::context.SetAcceptsTunnels (false);
-				ShowMessage (hWnd, tr ("openi2pd now declines new transit tunnels."));
+				ShowMessage (hWnd, tr ("OpenI2Pd now declines new transit tunnels."));
 				return 0;
 			}
 			case ID_GRACEFUL_SHUTDOWN:
@@ -346,7 +346,7 @@ namespace win32
 				i2p::config::GetOption ("close", close);
 				if (close == "ask")
 					switch (ShowMessage (hWnd,
-						tr ("Minimize to the notification area and keep openi2pd running?\n\n"
+						tr ("Minimize to the notification area and keep OpenI2Pd running?\n\n"
 							"Choosing No stops the router."),
 						MB_ICONQUESTION | MB_YESNOCANCEL | MB_DEFBUTTON1))
 					{
@@ -485,7 +485,7 @@ namespace win32
 	{
 		if (FindWindowW (I2PD_WIN32_CLASSNAME, WindowTitle))
 		{
-			ShowMessage (nullptr, tr ("openi2pd is already running."), MB_ICONWARNING | MB_OK);
+			ShowMessage (nullptr, tr ("OpenI2Pd is already running."), MB_ICONWARNING | MB_OK);
 			return false;
 		}
 		auto hInst = GetModuleHandleW (nullptr);
@@ -506,7 +506,7 @@ namespace win32
 		if (!window)
 		{
 			if (registered) UnregisterClassW (I2PD_WIN32_CLASSNAME, hInst);
-			ShowMessage (nullptr, tr ("Could not create the openi2pd window."), MB_ICONERROR | MB_OK | MB_TOPMOST);
+			ShowMessage (nullptr, tr ("Could not create the OpenI2Pd window."), MB_ICONERROR | MB_OK | MB_TOPMOST);
 			return false;
 		}
 		g_Window.store (window);

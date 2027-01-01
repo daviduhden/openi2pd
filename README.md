@@ -3,15 +3,15 @@ See the LICENSE file at the top of the project tree for copyright
 and license details.
 -->
 
-# openi2pd
+# OpenI2Pd
 
-![openi2pd — native C++23 I2P router](assets/branding/github/banner.svg)
+![OpenI2Pd — native C++23 I2P router](assets/branding/github/banner.svg)
 
 ## Overview
 
-openi2pd is a native C++23 I2P router. [I2P](https://i2p.net/) is an
+OpenI2Pd is a native C++23 I2P router. [I2P](https://i2p.net/) is an
 overlay network that carries messages between endpoints through encrypted
-tunnels. openi2pd lets you browse I2P sites, publish services and share
+tunnels. OpenI2Pd lets you browse I2P sites, publish services and share
 files with other I2P users. It runs as a long-lived router on your machine;
 only applications configured to use its local proxies or tunnels send
 traffic through it.
@@ -58,6 +58,10 @@ Read the short guides in [Español](docs/es/README.md),
   Windows mail/IRC source paths are source-reviewed only and are not
   included by the Windows release helper. Visual and device rendering
   checks remain pending manual validation.
+- The 4.3.1 maintenance candidate updates the visible product display name
+  to `OpenI2Pd` across human-readable interfaces and documentation while
+  preserving lowercase technical identifiers. It is in release preparation
+  and is not yet published or validated.
 
 ## Supported Platforms
 
@@ -90,6 +94,11 @@ packages, local source builds and experimental recipes. Review the
 [4.3.0 release notes](docs/releases/4.3.0.md) including the
 [upgrade steps from 4.2.0](docs/releases/4.3.0.md#upgrading-from-420)
 before upgrading; 4.2.0 checksums must not be used for 4.3.0 files.
+
+The next maintenance release, **4.3.1**, is in release preparation. No
+`v4.3.1` tag, published asset or fresh validation result exists yet; see the
+[pending 4.3.1 release notes](docs/releases/4.3.1.md) for its candidate
+scope.
 
 ## Quick Start
 
@@ -159,9 +168,11 @@ installed build supports. See the
 
 The published 4.3.0 APK is signed for `arm64-v8a`, supports Android 10 or
 later, and uses application ID `dev.uhden.i2pd` with version code `4030003`.
-Updates must use the same package ID, production signing identity and a
-newer version code. The app runs a foreground router service, provides local
-client services and torrents, and uses SAF grants for user-selected storage.
+The 4.3.1 candidate targets version code `4030103` (base `4030100`) and is
+not yet published. Updates must use the same package ID, production signing
+identity and a newer version code. The app runs a foreground router service,
+provides local client services and torrents, and uses SAF grants for
+user-selected storage.
 
 The 4.3.0 interface uses Material 3 Expressive Views, adds static launcher
 shortcuts and high-contrast/OLED appearance options, defaults new router
@@ -185,7 +196,7 @@ requires separate transfer, discovery and metadata checks. See
 
 ## Compatibility
 
-openi2pd targets interoperability with I2P Java 2.14.1. Compatibility is
+OpenI2Pd targets interoperability with I2P Java 2.14.1. Compatibility is
 tracked per feature and protocol; complete two-way parity or live
 mixed-router coverage is not claimed. For new tunnels connecting to Java
 2.14.1 Streaming, use the default 256-byte destination encryption key field
@@ -258,7 +269,7 @@ sandbox details.
 
 ## License
 
-openi2pd is a fork of [i2pd](https://github.com/PurpleI2P/i2pd) distributed
+OpenI2Pd is a fork of [i2pd](https://github.com/PurpleI2P/i2pd) distributed
 under the [BSD 3-Clause license](LICENSE). Documentation and imported tools
 retain their own license notices. See [NOTICE](NOTICE) for upstream credits
 and third-party terms.

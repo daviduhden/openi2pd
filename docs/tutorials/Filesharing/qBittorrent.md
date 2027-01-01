@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: qBittorrent.
+OpenI2Pd: qBittorrent.
 
 Documents project documentation.
 
@@ -12,7 +12,7 @@ Documents project documentation.
 
 qBittorrent can be configured to torrent anonymously, some of these settings would most likely also work for any libtorrent based program.
 
-## Setup the openi2pd router
+## Setup the OpenI2Pd router
 
 ```
 bandwidth = <Apropriate band width value>
@@ -39,8 +39,8 @@ Click on 'tools' in the top menubar then select options. Alternatively use the s
 
 ![qBittorrent 5.1.4 Connection Settings.][qBitcon]
 
-In the 'Connection' tab go to the 'I2P(experimental)' section, click the checkbox to enable I2P, enter the IP your openi2pd router is listening on[Most likely 'localhost' if both programs are running on the same machine] & the SAM port you previously entered into the i2pd.conf file.
-Under the Proxy Server section select HTTP, enter your openi2pd host IP and HTTP proxy port, the same one used in your browser.
+In the 'Connection' tab go to the 'I2P(experimental)' section, click the checkbox to enable I2P, enter the IP your OpenI2Pd router is listening on[Most likely 'localhost' if both programs are running on the same machine] & the SAM port you previously entered into the i2pd.conf file.
+Under the Proxy Server section select HTTP, enter your OpenI2Pd host IP and HTTP proxy port, the same one used in your browser.
 You should also select the options 'Perform hostname lookup via proxy' & 'Use proxy for bittorrent purposes'.
 
 ![qBittorrent 5.1.4 BitTorrent Settings.][qBittrac]

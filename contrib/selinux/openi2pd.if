@@ -1,11 +1,11 @@
 # See the LICENSE file at the top of the project tree for copyright
 # and license details.
 
-## <summary>openi2pd SELinux policy interfaces.</summary>
+## <summary>OpenI2Pd SELinux policy interfaces.</summary>
 
 ########################################
 ## <summary>
-##	Execute a domain transition to run the openi2pd router core.
+##	Execute a domain transition to run the OpenI2Pd router core.
 ## </summary>
 ## <param name="domain">
 ##	<summary>
@@ -23,7 +23,7 @@ interface(`openi2pd_domtrans',`
 
 ########################################
 ## <summary>
-##	Execute a domain transition to run the openi2pd TUI client.
+##	Execute a domain transition to run the OpenI2Pd TUI client.
 ## </summary>
 ## <param name="domain">
 ##	<summary>
@@ -41,7 +41,7 @@ interface(`openi2pd_domtrans_tui',`
 
 ########################################
 ## <summary>
-##	Read the openi2pd configuration files under /etc/i2pd.
+##	Read the OpenI2Pd configuration files under /etc/i2pd.
 ## </summary>
 ## <param name="domain">
 ##	<summary>
@@ -62,7 +62,7 @@ interface(`openi2pd_read_conf',`
 
 ########################################
 ## <summary>
-##	Read the openi2pd certificate files under /usr/share/i2pd.
+##	Read the OpenI2Pd certificate files under /usr/share/i2pd.
 ## </summary>
 ## <param name="domain">
 ##	<summary>
@@ -84,7 +84,7 @@ interface(`openi2pd_read_certs',`
 
 ########################################
 ## <summary>
-##	Connect to the openi2pd local TUI socket.
+##	Connect to the OpenI2Pd local TUI socket.
 ## </summary>
 ## <desc>
 ##	<p>

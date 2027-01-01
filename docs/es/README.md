@@ -3,15 +3,15 @@ See the LICENSE file at the top of the project tree for copyright
 and license details.
 -->
 
-# Primeros pasos con openi2pd
+# Primeros pasos con OpenI2Pd
 
 [English](../user-guide/getting-started.md) · Español · [Русский](../ru/README.md) · [简体中文](../zh-Hans/README.md)
 
-openi2pd conecta tus aplicaciones a la red I2P. Cada aplicación necesita su propia configuración. Los enlaces a las guías detalladas llevan a la documentación en inglés.
+OpenI2Pd conecta tus aplicaciones a la red I2P. Cada aplicación necesita su propia configuración. Los enlaces a las guías detalladas llevan a la documentación en inglés.
 
 ## Instalación y arranque
 
-Consulta la [guía de instalación](../user-guide/install.md) para elegir un paquete de openi2pd para tu sistema. Incluye el cliente de terminal si se distribuye por separado. Comprueba la conexión a Internet y la hora del equipo.
+Consulta la [guía de instalación](../user-guide/install.md) para elegir un paquete de OpenI2Pd para tu sistema. Incluye el cliente de terminal si se distribuye por separado. Comprueba la conexión a Internet y la hora del equipo.
 
 Si has instalado un servicio, sigue las [instrucciones de tu sistema](../service-management.md). En Linux con la unidad de systemd del proyecto, ejecuta `sudo systemctl start i2pd.service` y comprueba con `systemctl status i2pd.service` que está activo. Si administras el servicio, abre la consola con `sudo -u i2pd i2pd-tui --service --lang es`.
 

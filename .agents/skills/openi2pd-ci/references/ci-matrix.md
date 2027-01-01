@@ -7,6 +7,11 @@ openi2pd CI job and triage matrix.
 # CI job and triage matrix
 
 Use with `SKILL.md`. All jobs are manual; no result here validates a revision.
+Current operational state: 4.3.0 is latest published and 4.3.1 preparation is
+in progress with no published 4.3.1 tag, artifact or run evidence yet;
+preserve historical evidence below. Current human-readable release text uses
+`OpenI2Pd`, while workflow/artifact/tag/technical identifiers keep existing
+spelling and history retains original spelling.
 
 ## Workflows
 

@@ -5,15 +5,17 @@ and license details.
 
 # Artix Linux packaging
 
-These in-tree pacman/makepkg recipes provide openi2pd without a systemd
-dependency. They are maintained in-tree only and are not claimed to be
-published in the AUR or in an Artix official repository.
+These in-tree pacman/makepkg recipes provide OpenI2Pd without a systemd
+dependency. They are prepared for the 4.3.1 release while the tracked
+recipes remain pinned to the published 4.3.0 source archive and checksum
+until publication. They are maintained in-tree only and are not claimed
+to be published in the AUR or in an Artix official repository.
 
 ## Recipes
 
 | Directory | Package(s) | Purpose |
 |---|---|---|
-| `openi2pd/` | `openi2pd`, `openi2pd-tui`, `openi2pd-tools`, `openi2pd-doc` | Stable 4.2.0 base packages; no init-system files and no systemd dependency. |
+| `openi2pd/` | `openi2pd`, `openi2pd-tui`, `openi2pd-tools`, `openi2pd-doc` | Stable OpenI2Pd base packages (4.3.1 preparation; tracked pin 4.3.0 until publication); no init-system files and no systemd dependency. |
 | `openi2pd-git/` | `openi2pd-git`, `openi2pd-git-tui`, `openi2pd-git-tools`, `openi2pd-git-doc` | Rolling git base packages that provide/conflict with the stable names. |
 | `openi2pd-openrc/` | `openi2pd-openrc` | OpenRC runscript and `/etc/conf.d/i2pd`. |
 | `openi2pd-runit/` | `openi2pd-runit` | runit service tree under `/etc/runit/sv/i2pd`. |

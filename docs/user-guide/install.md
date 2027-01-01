@@ -3,7 +3,7 @@ See the LICENSE file at the top of the project tree for copyright
 and license details.
 -->
 
-# Installing openi2pd
+# Installing OpenI2Pd
 
 The router executable, configuration files and data paths retain the `i2pd`
 name for compatibility. Distribution packages named `i2pd` may point at the
@@ -27,10 +27,14 @@ The latest published stable release is **4.3.0**. Read the
 [4.3.0 release notes](../releases/4.3.0.md) and the
 [4.2.0 upgrade record](../releases/4.2.0.md). The 4.3.0 release includes
 branding/accessibility, platform-hardening and storage changes whose manual
-visual, PE-resource/installer and device validation remains pending. The
-source tree and published Debian/Fedora/OpenBSD/Arch/Artix/Homebrew packaging
-metadata target the verified 4.3.0 source archive. Do not use 4.2.0 checksums
-for 4.3.0 files.
+visual, PE-resource/installer and device validation remains pending.
+
+The next maintenance release, **4.3.1**, is in release preparation. No
+`v4.3.1` tag, published asset, checksum or fresh validation result exists yet.
+Until publication, Debian/Fedora/OpenBSD/Arch/Artix/Homebrew source pins and
+manifests retain the verified 4.3.0 source archive because no real 4.3.1
+source digest exists yet. Do not use 4.2.0 checksums for 4.3.0 files, or reuse
+4.2.0 or 4.3.0 checksums for 4.3.1 artifacts.
 
 ## Installing the stable release (4.3.0)
 
@@ -95,7 +99,8 @@ Verify cryptographic provider support before upgrading.
    helper does not package `i2pdctl` or a Perl runtime. Android upgrades
    require the same package `dev.uhden.i2pd`, the same production signing
    identity and an increasing version code. The signed 4.2.0 arm64-v8a code
-   is `4020003`; the published 4.3.0 code is `4030003`.
+   is `4020003`; the published 4.3.0 code is `4030003`; the 4.3.1 candidate
+   targets `4030103` (base `4030100`).
 4. Verify `i2pd --version`, service startup, the existing router identity,
    configured clients, tunnel health and storage access. Recheck incomplete
    payloads before resuming uploads. Never disclose key material in reports.
@@ -155,7 +160,7 @@ sudo cmake --install build-output --prefix /usr
 ```
 
 Release archives are published on the
-[openi2pd releases page](https://github.com/daviduhden/openi2pd/releases).
+[OpenI2Pd releases page](https://github.com/daviduhden/openi2pd/releases).
 Linux and OpenBSD archives require their documented system libraries unless
 using the static Linux build; verify checksums and `.BUILDINFO` before
 upgrading. Service definitions install separately through the `Service`
@@ -193,21 +198,25 @@ experimental only and FreeDOS is blocked; see
 
 ## Android
 
-For an existing installation, use the signed published
+For an existing installation, use the latest published signed
 `openi2pd-4.3.0-android-arm64-v8a.apk`. It supports Android 10 (API 29) or
 later on `arm64-v8a` devices, uses application ID `dev.uhden.i2pd`, and has
-version code `4030003` (base `4030000`, arm64-v8a split `4030003`). Check
-the package ID and [signing identity](../android-release-signing.md) before
-installing over a previous version. If Android rejects an update, keep the
-installed app and its data while investigating the mismatch. Older apps with
-different IDs have separate storage and are not update paths.
+version code `4030003` (base `4030000`, arm64-v8a split `4030003`). The 4.3.1
+candidate targets versionName `4.3.1` and version code `4030103` (base
+`4030100`, arm64-v8a split `4030103`); `openi2pd-4.3.1-android-arm64-v8a.apk`
+is not yet published or validated. Check the package ID and
+[signing identity](../android-release-signing.md) before installing over a
+previous version. If Android rejects an update, keep the installed app and
+its data while investigating the mismatch. Older apps with different IDs
+have separate storage and are not update paths.
 
 The release defaults new router data to app-internal storage and performs a
 one-time validated migration from a legacy external app directory; back up
 router keys before clearing app storage, keep the existing installation until
 About reports a verified status, and treat unsafe or conflicting trees as
 fail-closed. Device migration, shortcut and appearance rendering validation
-remain pending. Do not use 4.2.0 checksums or signatures for 4.3.0 builds.
+remain pending. Do not use 4.2.0 or 4.3.0 checksums or signatures for 4.3.1
+candidate builds.
 
 Build the integrated Android app from `android/` with OpenJDK 25, Android SDK
 platform 37, Build Tools 37.0.0, the pinned CMake version and NDK r30 LTS+.
@@ -243,11 +252,12 @@ paths prefixed with `./`. The separate `linux-all` package is a static build;
 avoid installing it alongside the regular packages.
 
 The published 4.3.0 packages use revision `4.3.0-1`; the earlier 4.2.0
-packages use `4.2.0-1`. For a local build from the 4.3.0 source tree:
+packages use `4.2.0-1`. For a local build from the 4.3.1 source tree
+(candidate, not yet published):
 
 ```sh
 dpkg-buildpackage -us -uc -b
-sudo apt install ../i2pd_4.3.0-1_amd64.deb ../i2pd-tui_4.3.0-1_amd64.deb
+sudo apt install ../i2pd_4.3.1-1_amd64.deb ../i2pd-tui_4.3.1-1_amd64.deb
 dpkg -L i2pd
 dpkg -L i2pd-tui
 ```
@@ -283,7 +293,7 @@ and other archives generally track upstream PurpleI2P, not this fork. Their
 packages may lack the C++23 changes, local TUI, native torrent console and
 fork-specific security work, and must not be installed over openi2pd packages
 that own the same paths. The old third-party Debian repository, Ubuntu PPA,
-Fedora COPR and Flathub application are not maintained openi2pd release
+Fedora COPR and Flathub application are not maintained OpenI2Pd release
 channels; the maintained `debian/` and `contrib/rpm/` recipes are separate.
 
 ### AppArmor on Debian, Devuan and Ubuntu
@@ -304,17 +314,18 @@ around a path or ownership error.
 
 Arch and Artix recipes live under `contrib/arch/` and `contrib/artix/` and use
 `PKGBUILD`/`.SRCINFO` with `openi2pd` package names that provide/conflict with
-upstream `i2pd`. The stable Arch/Artix recipes select the verified 4.3.0
-source archive; use the `openi2pd-git` variant to package a reviewed `main`
-commit. For downloaded
+upstream `i2pd`. The stable Arch/Artix recipes target the 4.3.1 source tree
+for release preparation while their source pins remain on the verified 4.3.0
+archive until publication; use the `openi2pd-git` variant to package a
+reviewed `main` commit. For downloaded
 packages, choose a single filename prefix matching your distribution and
 service manager. Use `arch-` on Arch or one of `artix-openrc-`,
 `artix-runit-`, `artix-s6-` and `artix-dinit-` on Artix. For example, install
 the router and OpenRC service on Artix together:
 
 ```sh
-sudo pacman -U ./artix-openrc-openi2pd-4.3.0-1-x86_64.pkg.tar.zst \
-  ./artix-openrc-openi2pd-openrc-4.3.0-1-any.pkg.tar.zst
+sudo pacman -U ./artix-openrc-openi2pd-4.3.1-1-x86_64.pkg.tar.zst \
+  ./artix-openrc-openi2pd-openrc-4.3.1-1-any.pkg.tar.zst
 ```
 
 For a local stable build from the matching source checkout:
@@ -322,7 +333,7 @@ For a local stable build from the matching source checkout:
 ```sh
 cd contrib/arch/openi2pd
 makepkg --syncdeps --cleanbuild
-sudo pacman -U ./openi2pd-4.3.0-1-x86_64.pkg.tar.zst
+sudo pacman -U ./openi2pd-4.3.1-1-x86_64.pkg.tar.zst
 ```
 
 Regenerate `.SRCINFO` with `makepkg --printsrcinfo > .SRCINFO` after editing
@@ -359,8 +370,9 @@ sudo dnf install ./i2pd-4.3.0-1.fc45.x86_64.rpm \
   ./i2pd-selinux-4.3.0-1.fc45.noarch.rpm
 ```
 
-The 4.3.0 spec targets Fedora 44, 45 and Rawhide, and its tracked checksum
-manifest references the verified `v4.3.0` source archive. For a source
+The 4.3.1 spec targets Fedora 44, 45 and Rawhide; before publication its
+source pin and tracked checksum manifest remain on the verified `v4.3.0`
+source archive because no real 4.3.1 source digest exists yet. For a source
 build use `rpmbuild` or Mock as described in
 [Fedora RPM packages](../packaging/FEDORA.md). Confirm the policy loads on the
 target machine before relying on SELinux confinement. Installation does not
@@ -405,7 +417,7 @@ The tap formula builds from the release source archive with CMake/Ninja and
 Homebrew dependencies, keeps configuration under prefix `etc/i2pd` and
 state/logs under prefix `var`, and manages the router as a logged-in user
 service through `brew services`. macOS Apple Silicon/Intel is not supported by
-openi2pd and no macOS bottles are built; use the upstream core `i2pd` formula
+OpenI2Pd and no macOS bottles are built; use the upstream core `i2pd` formula
 on macOS instead. On Linux, plan for a source build. The formula conflicts with
 the core `i2pd` formula. See [Homebrew on Linux](../packaging/HOMEBREW.md) for
 paths, service semantics, bottle status and troubleshooting.
@@ -430,10 +442,13 @@ and [GNU Guix](../packaging/GUIX.md) before using them.
 
 ## OpenBSD
 
-On amd64, download `openi2pd-4.3.0-openbsd-amd64.tar.gz` for OpenBSD 8.0. Build
+On amd64, the latest published archive is
+`openi2pd-4.3.0-openbsd-amd64.tar.gz` for OpenBSD 8.0. The 4.3.1 candidate
+targets `openi2pd-4.3.1-openbsd-amd64.tar.gz` for the same platform; it is
+not yet published or validated. Build
 from source with the [Unix guide](../devs/building/unix.md), or use the local
 service files and sandbox notes in `contrib/openbsd/`. The upstream `net/i2pd`
-port is separate from this fork, and the openi2pd port template under
+port is separate from this fork, and the OpenI2Pd port template under
 `contrib/openbsd/port/` is not published or validated. The PLIST packages
 `share/examples/var/i2pd/subscriptions.txt` as a root-owned read-only sample;
 the `_i2pd`-owned `/var/i2pd` directory is mode `0700` and supplies

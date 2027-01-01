@@ -9,7 +9,18 @@ Configures project configuration and integration.
 # for this file format description,
 # see https://github.com/olivierlacan/keep-a-changelog
 
-## [4.3.0] - pending publication
+## [4.3.1] - pending publication
+
+OpenI2Pd display-name standardization across visible interfaces, metadata
+and current documentation with technical identifiers preserved; 4.3.1
+product/Android/packaging version bump; post-4.3.0 validation workflow,
+test and script maintenance; CI-rendered GitHub social preview artifact;
+and v4.3.0 upgrade baseline. No I2P wire, persisted-format, network, worker
+IPC, ABI or dependency-floor changes. See [CHANGELOG.md](CHANGELOG.md) and
+[docs/releases/4.3.1.md](docs/releases/4.3.1.md). Publication and exact-SHA
+validation are pending until the release campaign completes.
+
+## [4.3.0] - 2027-01-01
 
 Native optional mail/IRC clients, TUI workspace profiles and semantic
 commands, Android Material 3 Expressive/storage/branding work, canonical
@@ -18,9 +29,11 @@ Windows session-end hardening, and HTTP proxy, clove/RouterInfo/netDb,
 address-book, I2PControl, Streaming/Datagram, I2PTunnel and reseed
 interoperability fixes. Existing configuration and persisted formats
 remain compatible; see [CHANGELOG.md](CHANGELOG.md) and
-[docs/releases/4.3.0.md](docs/releases/4.3.0.md). Publication is pending;
-no tag, artifact digest, checksum or fresh CI result is claimed yet, and
-branding/visual/device validation remains pending.
+[docs/releases/4.3.0.md](docs/releases/4.3.0.md). Published 2027-01-01 as
+stable/latest from tag `v4.3.0` on main commit
+`089cd1795af0a3ed90bff25fcda3a1b0bda32d08`; residual manual visual, PE,
+installer, device-only Android and optional-lane checks remain pending and
+are not claimed as runtime evidence.
 
 ## [4.2.0] - 2026-12-27
 Native administration previews, I2P compatibility updates, tracker tiers,

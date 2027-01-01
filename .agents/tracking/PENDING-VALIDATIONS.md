@@ -7,6 +7,61 @@ openi2pd: pending manual validation campaign.
 
 # Pending validations
 
+## VALIDATION-4538 (OpenI2Pd 4.3.1 display-name and release preparation)
+
+Pending an authorized exact-SHA manual campaign on the frozen `main`
+candidate (4.3.0 latest published remains immutable at
+`089cd1795af0a3ed90bff25fcda3a1b0bda32d08`). Static preparation integrated
+eight exclusive writers under `REL-4501`/`BRAND-4501`: exact visible
+`OpenI2Pd` across CLI/TUI/mail/IRC/Windows/PE/installer/man/Android/desktop/
+AppStream/service/package metadata and current docs while preserving
+technical identifiers, `.openi2pd-*`, `OPENI2PD_*`, `open-i2pd`, Android
+IDs/actions/storage/signing, byte-identical branding mirrors/aliases, SVG
+path geometry and `logo-original.png`; version 4.3.1 and Android base
+`4030100`/splits `4030103`/`4030104`/`4030105`; `4.3.1 -> 4.3.0`
+predecessor source rule with predecessor reuse refused; v4.3.0 recovery
+baseline `089cd1795`; CI `github-social-preview` artifact in
+`validation.yml`; prepared `docs/releases/4.3.1.md`, `RELEASE.md`,
+`CHANGELOG.md`, `ChangeLog`, `docs/releases/RELEASE-CHECKLIST.md`,
+security/roadmap/docs/skills/tracking. No local build, configure, test,
+validator, script, generator, renderer or workflow was run.
+
+Prepared validation scope: run every required manual workflow on the exact
+frozen candidate SHA with the supervisor variables synchronized per
+workflow: `build-linux.yml` (`linux_floor_toolchains=true`,
+`java_mixed_interop=true`, `snark_interop=true`), `build-linux-openssl3.yml`,
+`build-linux-openssl4.yml`, `build-openbsd.yml` and `build-windows.yml`
+(`warnings_as_errors=true`), `build-android.yml` (`android_ui=true`,
+`sign_release=true` with protected-environment approval and unchanged
+production certificate), `validation.yml` (`perl_style=true`,
+`fuzz_seconds=30`, downloading `github-social-preview` and verifying it is
+non-empty 1280×640 PNG), `crypto-tsan.yml`, `release-preparation.yml`
+(`long_soak=true` upgrading from v4.3.0 baseline), `security.yml`
+(`base_ref=v4.3.0`, `head_ref=<candidate SHA>`), `agent-maintenance.yml`,
+`packaging.yml`, `rpm-distribution.yml` (defaults, optional VM/Atomic
+skipped unless separately chosen), `debian-derivatives.yml` (defaults and
+stable upgrade lifecycle; optional Ubuntu lifecycle/piuparts skipped unless
+chosen), `arch-artix.yml` (defaults; optional clean-chroot separate),
+`apparmor-reproducibility.yml`, `packaging-metadata.yml` check mode
+(`write=false`, empty operands) and `homebrew-formula.yml` (pre-publication
+tests prior 4.3.0 formula by design; repeat after post-publication metadata
+update). Static/CI checks must pass `validate-branding.pl`/`.t`,
+`i18n/check-i18n-catalogs.pl`, fixtures, `check-workflows.pl`,
+`update-packaging-metadata.pl --check`, `check-packaging-inventory.pl`,
+`check-packaging.cmake`, `check-build-system.cmake`,
+`check-legal-metadata.cmake`, `check-services.cmake`,
+`check-security-integration.cmake`, `check-doc-nav.pl`/non-doc links,
+`check-doc-links.pl`, `check-selinux-policy.cmake`,
+`check-android-dialog-authority.cmake`, TUI/binary/CLI contracts and unit
+tests updated for `OpenI2Pd`/4.3.1. After green evidence, extract/verify
+artifacts and both aggregate checksums, create/publish signed annotated
+`v4.3.1` as stable/latest (100+ assets following 4.3.0 conventions, signed
+arm64-v8a APK only), then run `packaging-metadata.yml` write mode with the
+verified `openi2pd-4.3.1-source.tar.gz` digest, validate and synchronize the
+Homebrew tap without moving either tag. Residual manual visual/AppStream/
+PE-resource/installer/device-only Android and optional-lane checks remain
+manual and unclaimed. Status: `AWAITING_SUPERVISOR_APPROVAL`.
+
 ## VALIDATION-4504 (Windows optional apps / experimental boundaries)
 
 Awaiting separately authorized manual Windows validation on an exact revision:
@@ -466,6 +521,7 @@ implementation requires revalidation.
 | VALIDATION-4535 | Final integration scan fixes for HTTP interop negatives, I2PTunnel compression fixtures and RouterInfo legacy NTCP2 IPv4 fallback (SEC-4507, PROTO-4513, PROTO-4511, REG-0513) | current dirty descendant of `ccf8b97d2` (unpublished) | validation.yml, build-linux.yml, Linux/OpenSSL mixed tunnel-proxy harness; no workflow dispatch | Linux, OpenSSL 3/4, mixed Java peers | P2 | Run `interop-static`, `snark-interop-static`, the mixed tunnel/proxy harness, `test-i2ptunnel-targets` and `test-routerinfo-java213-parsing`; verify native and Java HTTP clearnet negative status 503, authenticated HTTP proxy compression refusal/no counters with separate unauthenticated compression fixture, and legacy NTCP2 no-host/no-port/no-caps IPv4 fallback in `AddressMatchesTransport`/`ComputeAddressTransports` while host-less `caps=6` stays non-v4. | AWAITING_SUPERVISOR_APPROVAL |
 | VALIDATION-4536 | Late 4.3.0 sanitizer/fixture/harness/compile fixes and exact-SHA release validation (REG-0514) | validated final commit `089cd1795af0a3ed90bff25fcda3a1b0bda32d08`; published stable/latest `v4.3.0` | validation.yml, build-linux.yml, build-linux-openssl3.yml, build-linux-openssl4.yml, build-openbsd.yml, build-windows.yml, build-android.yml, packaging.yml, debian-derivatives.yml, arch-artix.yml, rpm-distribution.yml, homebrew-formula.yml, apparmor-reproducibility.yml, crypto-tsan.yml, agent-maintenance.yml, security.yml, packaging-metadata.yml, release-preparation.yml | Linux GCC/Clang, OpenSSL 3/4, OpenBSD, Windows, Android API 29/current, packaging containers | P0 | All 18 required workflows succeeded on the frozen SHA; sanitizer/fuzz/static, reduced/full/OpenSSL 3/4, Snark `JJ/JN/NJ/NN`, Android JVM/Lint/API 29 UI/production signing, Windows MSVC/MSYS2/manual/install and restricted-token live worker, Debian/Fedora/Arch/Artix/AppArmor/reproducibility, packaging/service, release preparation (upgrade/recovery/30-minute soak), security and agent-knowledge checks passed. Source archive `bd49a6ab6289d3bd563976fc7b5216290132bba692a315dfc6c4d5ec6837d38a` was independently reproduced; all 104 public assets were downloaded and both manifests verified 102 entries; tag object `f10597a4aa577bb576b607ceaa308306e1ce0616`. Optional Fedora VM/Atomic, Arch clean-chroot, Ubuntu upgrade-lifecycle and Debian piuparts jobs skipped; manual visual/PE-resource/installer/device-only Android and optional Windows-client checks remain pending. | VALIDATED (automated matrix; manual residual checks pending) |
 | VALIDATION-4537 | Post-publication 4.3.0 metadata, recipe/formula and Homebrew tap validation | post-release commit `4aed8768cbf81c0885303bfe98f0daf7a8383727`; tap commit `961eda9e565704097937ad268c14cd5a29733c4d` | packaging-metadata.yml, homebrew-formula.yml, arch-artix.yml, rpm-distribution.yml, homebrew-openi2pd formula.yml | Linux x86_64/arm64, Arch/Artix containers, Fedora 44/45/Rawhide | P1 | Packaging metadata check `53098103552`, Homebrew formula `53098398827`, Arch/Artix `53098420079` and Fedora RPM `53098443070` succeeded on the post-release commit; the synchronized tap validated in run `53114167482` on both architectures. Tag `v4.3.0` remained on `089cd1795`; optional VM/clean-chroot and manual residual checks remain pending. | VALIDATED |
+| VALIDATION-4538 | OpenI2Pd 4.3.1 display-name/version/release preparation and exact-SHA campaign (REL-4501, BRAND-4501) | frozen candidate `main` SHA pending; 4.3.0 baseline `089cd1795` | build-linux.yml, build-linux-openssl3.yml, build-linux-openssl4.yml, build-openbsd.yml, build-windows.yml, build-android.yml, validation.yml, crypto-tsan.yml, release-preparation.yml, security.yml, agent-maintenance.yml, packaging.yml, rpm-distribution.yml, debian-derivatives.yml, arch-artix.yml, apparmor-reproducibility.yml, packaging-metadata.yml, homebrew-formula.yml | Linux GCC/Clang, OpenSSL 3/4, OpenBSD, Windows MSVC/MSYS2, Android API 29/current, packaging containers, Homebrew Linux | P0 | Run the full required matrix after commit/push: verify `OpenI2Pd` visible branding and preserved technical IDs/mirrors/aliases/`logo-original.png`, version 4.3.1/Android `4030100`+`4030103`–`4030105`, `4.3.1 -> 4.3.0` predecessor rule, v4.3.0 recovery baseline, `github-social-preview` 1280×640 PNG artifact, unchanged production APK signing certificate, source archive digest reproducibility, artifact/checksum assembly, signed `v4.3.1` tag/release publication and post-publication metadata/tap validation. No 4.3.1 evidence exists before dispatch. | AWAITING_SUPERVISOR_APPROVAL |
 
 ### Published 4.3.0 exact-SHA evidence (2027-01-01)
 

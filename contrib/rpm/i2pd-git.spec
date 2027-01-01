@@ -1,7 +1,7 @@
 # See the LICENSE file at the top of the project tree for copyright and
 # license details.
 #
-# openi2pd: i2pd git.spec.
+# OpenI2Pd: i2pd git.spec.
 #
 # Fedora RPM spec for a rolling i2pd-git snapshot built from the main
 # branch and versioned by the reviewed full Git hash. The subpackage
@@ -37,9 +37,9 @@
 %endif
 
 Name:          i2pd-git
-Version:       4.3.0
+Version:       4.3.1
 Release:       git%{git_hash}%{?dist}
-Summary:       openi2pd C++ daemon for accessing the I2P network (git snapshot)
+Summary:       OpenI2Pd C++ daemon for accessing the I2P network (git snapshot)
 Conflicts:     i2pd
 
 License:       BSD-3-Clause
@@ -102,7 +102,7 @@ Requires: (%{name}-selinux if selinux-policy-%{selinuxtype})
 
 
 %description
-openi2pd is a C++ implementation of the I2P anonymity network built as a
+OpenI2Pd is a C++ implementation of the I2P anonymity network built as a
 rolling snapshot from the main branch.
 
 This package contains the router daemon, default configuration and
@@ -112,13 +112,13 @@ README and change log.
 
 
 %package tui
-Summary:       Terminal TUI for the openi2pd router
+Summary:       Terminal TUI for the OpenI2Pd router
 Requires: %{name}%{?_isa} = %{version}-%{release}
 Requires: hicolor-icon-theme
 Conflicts: i2pd-tui
 
 %description tui
-Terminal user interface for monitoring and controlling the openi2pd
+Terminal user interface for monitoring and controlling the OpenI2Pd
 router over its local IPC channel. This package contains the TUI binary,
 manual page, desktop entry, AppStream metadata and hicolor icons; it does
 not install a service or a second router.
@@ -167,7 +167,7 @@ This build includes Off-the-Record messaging for private conversations.
 %endif
 
 %package tools
-Summary:       Auxiliary tools and i2pdctl for openi2pd
+Summary:       Auxiliary tools and i2pdctl for OpenI2Pd
 Requires: perl-interpreter
 Recommends: openssl
 Recommends: perl(IO::Socket::SSL)
@@ -182,7 +182,7 @@ client for its HTTPS fallback.
 
 
 %package selinux
-Summary:       SELinux policy for openi2pd
+Summary:       SELinux policy for OpenI2Pd
 BuildArch:     noarch
 Requires: %{name} = %{version}-%{release}
 Requires: selinux-policy-%{selinuxtype}
@@ -199,14 +199,14 @@ Conflicts: i2pd-selinux
 %{?selinux_requires}
 
 %description selinux
-SELinux targeted policy module for the openi2pd router. The module is
+SELinux targeted policy module for the OpenI2Pd router. The module is
 installed and reloaded by the distribution SELinux policy macros and is
 only required automatically when selinux-policy-%{selinuxtype} is
 present.
 
 
 %package doc
-Summary:       Documentation and branding for openi2pd
+Summary:       Documentation and branding for OpenI2Pd
 BuildArch:     noarch
 Conflicts: i2pd-doc
 
@@ -563,6 +563,10 @@ fi
 
 
 %changelog
+* Fri Jan 01 2027 OpenI2Pd maintainers <daviduhden@users.noreply.github.com> - 4.3.1-1
+- Prepare OpenI2Pd 4.3.1 packaging metadata and visible product naming.
+- Upgrade-compatible with existing configuration, data and service paths.
+
 * Wed Dec 30 2026 openi2pd maintainers <daviduhden@users.noreply.github.com> - 4.3.0-1
 - Release openi2pd 4.3.0 with native mail, IRC and OTR clients,
   Android storage and UI updates, platform hardening and protocol fixes.

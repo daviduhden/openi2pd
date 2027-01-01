@@ -1,7 +1,7 @@
 # See the LICENSE file at the top of the project tree for copyright
 # and license details.
 #
-# openi2pd: i2pd conf.d.
+# OpenI2Pd: i2pd conf.d.
 #
 # Defaults for /etc/init.d/i2pd. Enable or disable the service with
 # rc-update; this file intentionally has no enable switch.

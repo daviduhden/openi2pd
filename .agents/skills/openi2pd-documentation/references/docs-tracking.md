@@ -71,10 +71,22 @@ Do not convert “source exists” into “validated”.
   same identity; no external fonts/icon fonts/tracking.
 - No old i2pd/PurpleI2P artwork, stale purple web-console screenshots or
   personal endorsement links; inherited upstream tutorial media is recorded in
-  `docs/REBRANDING.md` and must not be presented as current openi2pd UI.
-- Social preview source is 1280×640; no local raster generation, and manual
-  upload/validation remains pending. Static validators do not prove visual
-  quality or device/store rendering.
+  `docs/REBRANDING.md` and must not be presented as current OpenI2Pd UI.
+- Display-name review: current human-readable documentation, visible labels,
+  localized strings and store metadata use exact `OpenI2Pd` (never translated
+  or recased); technical identifiers, paths, package names, `OPENI2PD_*`
+  variables, `dev.uhden.i2pd`, the frozen `open-i2pd` token, Ruby
+  `Openi2pd`/Perl `Openi2pd::` namespaces and existing `OpenI2Pd` identifiers
+  keep their existing spelling. Never global-replace lowercase `openi2pd`.
+  Historical prose, release notes, changelog entries, audit/provenance
+  records, prior tags and artifacts retain original spelling. Keep the
+  supplied canonical vector wordmark/logo artwork and `logo-original.png`
+  unchanged; terminal live-text marks and SVG accessible titles use
+  `OpenI2Pd`.
+- Social preview source is 1280×640; raster generation occurs only in
+  authorized CI, never locally or in static-only sessions, and upload requires
+  explicit authorization; manual upload/validation remains pending. Static
+  validators do not prove visual quality or device/store rendering.
 
 ## Tracking update
 

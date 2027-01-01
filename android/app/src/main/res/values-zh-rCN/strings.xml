@@ -91,7 +91,7 @@ Defines native Android application resources.
 
     <string name="menu_item_battery_optimizations_str">电池优化</string>
     <string name="battery_optimizations_enabled">已启用电池优化</string>
-    <string name="battery_optimizations_enabled_dialog">你的 Android 系统正在对 openi2pd 施加严格的电池优化，这可能导致守护进程无故关闭。\n\n接下来系统会询问你是否允许关闭这些优化。</string>
+    <string name="battery_optimizations_enabled_dialog">你的 Android 系统正在对 OpenI2Pd 施加严格的电池优化，这可能导致守护进程无故关闭。\n\n接下来系统会询问你是否允许关闭这些优化。</string>
     <string name="os_version_does_not_support_battery_optimizations_show_os_dialog_api">你的 Android 系统版本不支持为应用显示电池优化对话框。</string>
 
     <string name="tunnels_reloading">正在重新加载隧道配置…</string>
@@ -334,7 +334,7 @@ Defines native Android application resources.
     <string name="mail_empty">邮箱为空</string>
     <string name="mail_received">发件人 %1$s\n主题 · %2$s\n\n%3$s</string>
     <string name="about_title">关于</string>
-    <string name="about_intro">一款原生 Android I2P 路由器，采用 openi2pd 视觉标识构建。</string>
+    <string name="about_intro">一款原生 Android I2P 路由器，采用 OpenI2Pd 视觉标识构建。</string>
     <string name="about_version_label">版本</string>
     <string name="about_version_format">%1$s（构建 %2$d）</string>
     <string name="about_abi_label">设备 ABI</string>
@@ -343,7 +343,7 @@ Defines native Android application resources.
     <string name="about_build_release">发布构建</string>
     <string name="about_data_directory_label">数据目录</string>
     <string name="about_license_label">许可证</string>
-    <string name="about_license_summary">openi2pd 以 BSD 3-Clause 许可证分发。上游 i2pd-android 项目的版权与署名声明保留在源代码和许可证文件中。</string>
+    <string name="about_license_summary">OpenI2Pd 以 BSD 3-Clause 许可证分发。上游 i2pd-android 项目的版权与署名声明保留在源代码和许可证文件中。</string>
     <string name="about_repository_label">源代码仓库</string>
     <string name="about_data_unavailable">不可用</string>
     <string name="data_dir_status_pending">路由器数据目录正在等待有界校验。</string>
@@ -382,7 +382,7 @@ Defines native Android application resources.
     <string name="pref_dynamic_unavailable">此设备不支持动态配色。</string>
     <string name="pref_dynamic_paused">请关闭高对比度以使用动态配色。</string>
     <string name="pref_contrast">高对比度</string>
-    <string name="pref_contrast_summary">使用 openi2pd 调色板突出显示文字、控件和轮廓。</string>
+    <string name="pref_contrast_summary">使用 OpenI2Pd 调色板突出显示文字、控件和轮廓。</string>
     <string name="pref_protect">阻止截屏</string>
     <string name="pref_protect_summary">请求 Android 阻止对应用界面和对话框截屏。通知和其他应用不在保护范围内。邮件界面始终受到保护。</string>
     <string name="pref_network_guidance">网络更改将在下次启动路由器时生效。请至少启用一个 IP 版本和一种传输协议。</string>
@@ -1158,10 +1158,10 @@ Defines native Android application resources.
     <string name="torrent_inbox_empty">未找到可用的种子文件</string>
     <string name="torrent_inbox_review">选择要导入的种子（最多显示 8 个）</string>
     <string name="torrent_magnet_none">此页没有符合条件的 Tracker</string>
-    <string name="setup_title">设置 openi2pd</string>
+    <string name="setup_title">设置 OpenI2Pd</string>
     <string name="setup_step">第 %1$d 步，共 %2$d 步</string>
     <string name="setup_welcome_title">您设备上的私有路由器</string>
-    <string name="setup_welcome_body">openi2pd 在本地运行 I2P 路由器，无需账户或浏览器控制台。流量保留在此设备及其选择的 I2P 对等节点之间。请查看以下步骤以选择可选权限和后台行为。</string>
+    <string name="setup_welcome_body">OpenI2Pd 在本地运行 I2P 路由器，无需账户或浏览器控制台。流量保留在此设备及其选择的 I2P 对等节点之间。请查看以下步骤以选择可选权限和后台行为。</string>
     <string name="setup_permissions_title">可选权限</string>
     <string name="setup_permissions_body">通知用于显示前台服务状态。在 Android 17 及更高版本中，本地网络访问权限允许 UPnP 配置网关。这两项权限都是可选的；没有它们路由器仍可运行。</string>
     <string name="setup_permission_notifications">通知</string>

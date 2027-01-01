@@ -5,7 +5,7 @@ and license details.
 
 # Read and send I2P mail on Android
 
-These steps describe the development version of openi2pd. Start the
+These steps describe the development version of OpenI2Pd. Start the
 router and wait for its control service. Open **More → I2P mail**
 with an existing Postman account. The mail screen handles one account
 at a time. It does not create an account or check mail in the background.
@@ -134,7 +134,7 @@ if needed. Review and apply the tunnel reload or restart the router.
 
 The picker requests local documents. Use **Select text file** for a
 single nonempty UTF-8 document up to 64 KiB. Check the document
-provider in openi2pd before confirming. The picker must grant access
+provider in OpenI2Pd before confirming. The picker must grant access
 to that document. The mail client does not ask for a directory or
 keep a permanent grant. The file may contain LF or CRLF line breaks.
 The client rejects control and format characters, tabs and the less-than sign.
@@ -152,7 +152,7 @@ base64 attachment of that type is eligible. The app never displays
 its content as the message body or opens it as a binary file.
 
 Use **Save text attachment** to choose a new empty document. The picker
-must grant read and write access so openi2pd can check that the document
+must grant read and write access so OpenI2Pd can check that the document
 is empty. Confirm only if you trust the storage provider. It can read the
 file and may synchronize it elsewhere. The client never uses a name
 from the message as a path or opens an external viewer. An interrupted write can

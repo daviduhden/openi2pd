@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: xmpp.
+OpenI2Pd: xmpp.
 
 Documents project documentation.
 
@@ -38,7 +38,7 @@ omitted. Restart i2pd (or reload it) to apply the new settings, then obtain the
 new I2P address with `keyinfo -d prosody.dat` or from the local destinations
 list in the `i2pd-tui` Destinations (Address book) view. Save this xxx.b32.i2p address; it will be
 the domain name of your XMPP server. The removed i2pd web console is not part
-of openi2pd, so this step is described without its legacy screenshot.
+of OpenI2Pd, so this step is described without its legacy screenshot.
 
 ## Installing and configuring XMPP server
 

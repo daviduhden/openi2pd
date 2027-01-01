@@ -328,9 +328,21 @@ like(
 
 ( $code, $out ) = fixture_result(
     [
+        [ 'Start OpenI2Pd',              'Iniciar OpenI2Pd' ],
+        [ 'Scan .openi2pd-state/inbox?', '¿Revisar .openi2pd-state/inbox?' ],
+    ],
+    [],
+    {},
+    {},
+);
+is( $code, 0, 'OpenI2Pd display and technical .openi2pd-* token coexist' );
+
+( $code, $out ) = fixture_result(
+    [
         [ '--lang requires a language', '--language requiere un idioma' ],
         [ 'Type YES to confirm',        'Escriba Sí para confirmar' ],
-        [ 'Start openi2pd',             'Iniciar openi2pd2' ],
+        [ 'Start OpenI2Pd',             'Iniciar OpenI2Pd2' ],
+        [ 'Scan .openi2pd-state/inbox?', 'Revisar .openi2pd2-state/inbox?' ],
         [ q{Use 'minimize'},            q{Usa 'minimizar'} ],
         [
 '[save] down up slots | start 0-1440/pause/history-on/history-off: ',
@@ -352,8 +364,10 @@ like(
     qr/protected[ ]literal[ ]'YES'[ ]changed/x,
     'confirmation command word is protected'
 );
+like( $out, missing_literal("protected literal 'OpenI2Pd' changed"),
+    'the product display name cannot acquire a suffix' );
 like( $out, missing_literal("protected literal 'openi2pd' changed"),
-    'the product name cannot acquire a suffix' );
+    'technical .openi2pd-* tokens stay literal' );
 like( $out, missing_literal("protected literal ''minimize'' changed"),
     'the Windows configuration value stays literal' );
 like(

@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: windows.
+OpenI2Pd: windows.
 
 Documents project documentation.
 
@@ -30,7 +30,7 @@ development location for the sake of convenience. Adjust paths
 accordingly if it is not the case. Note that msys uses unix-alike
 paths like /c/dev/ for C:\dev\.
 
-> **openi2pd note:** the maintained entry point is CMake; there are no GNU
+> **OpenI2Pd note:** the maintained entry point is CMake; there are no GNU
 > make build commands in the supported Windows procedure. Windows 10 or newer
 > is required (`WINVER=0x0A00`). The router requires C++23, CMake 3.24+,
 > Boost 1.74 (1.81 for torrent JSON/URL), OpenSSL 3.0.2+

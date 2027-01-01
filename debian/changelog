@@ -1,3 +1,11 @@
+i2pd (4.3.1-1) unstable; urgency=medium
+
+  * Prepare OpenI2Pd 4.3.1 packaging metadata and visible product naming
+    while retaining the i2pd and i2pd-tui package names, service account,
+    configuration directory and router data directory.
+
+ -- David Uhden Collado <david@uhden.dev>  Fri, 01 Jan 2027 12:00:00 +0000
+
 i2pd (4.3.0-1) unstable; urgency=medium
 
   * Release openi2pd 4.3.0 with native mail, IRC and OTR clients,

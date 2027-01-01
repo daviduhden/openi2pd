@@ -16,7 +16,7 @@ payload directory are separate decisions.
 
 | What you have | What to select |
 |---|---|
-| A `.torrent` document | **Import torrent file**. Choose a readable document up to 8 MiB in the Android picker. If another app opens a torrent in openi2pd, review the import prompt and session first. |
+| A `.torrent` document | **Import torrent file**. Choose a readable document up to 8 MiB in the Android picker. If another app opens a torrent in OpenI2Pd, review the import prompt and session first. |
 | A magnet link or a v1 infohash | **Add magnet**. Paste the link or a hash of 40 hexadecimal or 32 Base32 characters. Check the preview before continuing. |
 | Several `.torrent` documents in one folder | **Review torrents in a folder**. Select the folder, review up to eight documents and confirm one import. The scan covers direct children and ends when you close it. |
 

@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: systemd unit notes.
+OpenI2Pd: systemd unit notes.
 
 Documents packaging, custom paths, privilege-separation enablement and
 hardening notes for the canonical systemd unit.

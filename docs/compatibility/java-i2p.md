@@ -5,7 +5,7 @@ and license details.
 
 # Java I2P compatibility
 
-openi2pd compares its wire behavior with the stable Java I2P release
+OpenI2Pd compares its wire behavior with the stable Java I2P release
 **2.14.1**. The comparison target is identified in source by the tag and
 peeled commit, not by a product version alone.
 
@@ -17,6 +17,7 @@ peeled commit, not by a product version alone.
 | Router wire/API version | `0.9.71` |
 | Network ID | `2` on the public network; isolated mixed tests use `42` |
 | Latest published release | `4.3.0` |
+| Next maintenance candidate | `4.3.1` (publication pending; no fresh mixed run yet) |
 | Previous published release | `4.2.0` |
 
 The authoritative revision pins and comparison rules are in

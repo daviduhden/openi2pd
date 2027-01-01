@@ -5,7 +5,7 @@ and license details.
 
 # openi2pd-s6 (Artix Linux)
 
-Data-only s6-rc service package for openi2pd. It depends on `openi2pd`,
+Data-only s6-rc service package for OpenI2Pd. It depends on `openi2pd`,
 `execline`, `s6` and `s6-rc`, conflicts with the other `init-openi2pd`
 providers and with the upstream `i2pd` s6 package, and installs only:
 
@@ -29,14 +29,18 @@ is `660000` ms to match the router's graceful drain budget.
 
 ## Local validation and use
 
+The artifact names below show the expected 4.3.1 build after the
+post-publication version bump; the tracked recipe remains pinned to the
+4.3.0 source archive until then.
+
 ```sh
 cd contrib/artix/openi2pd-s6
 makepkg --printsrcinfo > /tmp/openi2pd-s6.SRCINFO
 diff -u .SRCINFO /tmp/openi2pd-s6.SRCINFO
 namcap PKGBUILD
 makepkg --syncdeps --cleanbuild
-namcap openi2pd-s6-4.2.0-1-any.pkg.tar.zst
-sudo pacman -U ./openi2pd-s6-4.2.0-1-any.pkg.tar.zst
+namcap openi2pd-s6-4.3.1-1-any.pkg.tar.zst
+sudo pacman -U ./openi2pd-s6-4.3.1-1-any.pkg.tar.zst
 sudo pacman -Rns openi2pd-s6
 ```
 
@@ -44,7 +48,8 @@ Validate in an Artix `artools`/`artix-chroot` clean chroot or disposable
 environment; the package is data-only and no service is started here.
 Upgrade by rebuilding for a new `pkgver`/`pkgrel` and installing with
 `pacman -U`. Update `pkgver`, source URL and `sha256sums` from the official
-release asset, keep the upstream `contrib/s6-rc/source/i2pd` paths
+release asset after publication while keeping the tracked 4.3.0 pin until
+then, keep the upstream `contrib/s6-rc/source/i2pd` paths
 synchronized, and regenerate `.SRCINFO` with
 `makepkg --printsrcinfo > .SRCINFO`. No AUR or repository publication is
 implied.

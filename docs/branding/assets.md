@@ -22,7 +22,7 @@ Never edit a mirror copy as an independent original.
 |---|---|---|
 | `logo.svg` | SVG, transparent | Retained vertical lockup, 1254×1254 viewBox |
 | `logo-vertical.svg` | SVG, transparent | Documented byte-identical alias of `logo.svg` |
-| `wordmark.svg` | SVG, transparent | Standalone lowercase wordmark |
+| `wordmark.svg` | SVG, transparent | Standalone supplied wordmark artwork (lowercase path letterforms; not retyped or redesigned) |
 | `wordmark-light.svg` | SVG, transparent | Wordmark with light-on-dark fills for navy/dark surfaces |
 | `wordmark-monochrome.svg` | SVG, transparent | Single-ink navy wordmark for light backgrounds |
 | `logo-horizontal.svg` | SVG, transparent | Retained horizontal lockup, 1280×480 viewBox |
@@ -53,13 +53,17 @@ Never edit a mirror copy as an independent original.
 | `colors/palette.css` | CSS | Palette custom-property export for the four theme sets matching `colors.md` |
 | `design-tokens.json` | JSON | Machine-readable design tokens, four color theme sets, role maps and scales |
 | `github/banner.svg` | SVG, 1280×360 | README/documentation wide banner source |
-| `github/social-preview.svg` | SVG, 1280×640 | Repository social-preview source; manual raster upload only |
+| `github/social-preview.svg` | SVG, 1280×640 | Repository social-preview canonical source; authorized manual CI renders `github-social-preview` artifact for manual upload, no local rasterizer |
 | `terminal/ascii-logo.txt`, `terminal/unicode-logo.txt` | Text | Optional full text marks with ASCII and Unicode variants |
 | `terminal/compact-ascii.txt`, `terminal/compact-unicode.txt` | Text | Optional compact text marks for constrained terminals |
 | `guidelines/BRAND-GUIDELINES.md`, `DESIGN-SYSTEM.md`, `ICONOGRAPHY.md` | Markdown | Canonical copies of the guideline pages in `docs/design/` |
 
 SVG masters must contain only vector geometry (paths/shapes, groups, titles
-and metadata) and a `viewBox`. They must not embed raster images, data URIs,
+and metadata) and a `viewBox`. Accessible `<title>` strings use exact
+`OpenI2Pd` product/application wording (for example `OpenI2Pd logo`,
+`OpenI2Pd wordmark`, `OpenI2Pd terminal UI`, `OpenI2Pd Mail`); updating titles
+does not authorize changing path geometry, including the supplied lowercase
+wordmark letterforms. They must not embed raster images, data URIs,
 fonts, live text, scripts, event handlers or remote references. Canonical
 brand SVG fills/strokes use explicit palette hex values; `currentColor` is
 reserved for inline documentation markup or platform consumers that tint
@@ -83,11 +87,14 @@ thousands of polygons.
 | `docs/assets/branding/**` | `assets/branding/**` | Byte-identical MkDocs publication mirror, including `guidelines/` |
 
 The [desktop entry](../../contrib/openi2pd.desktop) starts `i2pd-tui`
-in a terminal. Its translated labels refer to the openi2pd router and
-the icon name stays `openi2pd`. The [Windows installer](../packaging/WINDOWS.md#start-menu-and-desktop-languages)
-uses consistent shortcut filenames across languages: `openi2pd`,
-`openi2pd TUI`, `openi2pd Mail`, `openi2pd IRC`, `openi2pd Manual` and
-`Readme`. Optional-application shortcuts use `createonlyiffileexists`,
+in a terminal. Its translated labels use `OpenI2Pd` and refer to the
+OpenI2Pd router; the `Icon=openi2pd` icon name stays a technical identifier.
+The [Windows installer](../packaging/WINDOWS.md#start-menu-and-desktop-languages)
+uses consistent shortcut filenames across languages: `OpenI2Pd`,
+`OpenI2Pd TUI`, `OpenI2Pd Mail`, `OpenI2Pd IRC`, `OpenI2Pd Manual` and
+`Readme`; PE `ProductName`, `CompanyName` and `FileDescription` resources,
+the installer application name, publisher (`OpenI2Pd contributors`) and group
+use `OpenI2Pd`. Optional-application shortcuts use `createonlyiffileexists`,
 `IconFilename` macros `{#I2Pd_TuiIcon}`, `{#I2Pd_MailIcon}` and
 `{#I2Pd_IrcIcon}`, and `#ifexist` fallback to `{app}\i2pd.exe` when the
 pending distinct `openi2pd-{tui,mail,irc}.ico` files are not generated.
@@ -96,7 +103,8 @@ Localized shortcut comments use the `RouterHint`, `ConsoleHint`,
 Spanish, Russian and Simplified Chinese. Preserve the installer ID,
 existing data paths, single-instance window class, `i2pdService` identifier
 and technical executable names `i2pd-mail`/`i2pd-irc` when revising visible
-text.
+text. The frozen installer directory `Open I2Pd` and
+`setup_open-i2pd_v...` artifact prefix remain unchanged.
 
 ## Mirror workflow
 
@@ -121,7 +129,11 @@ to `assets/branding/`.
 not hand-edit PNGs. Platform icons and rasters are generated from canonical
 vector sources and recorded here with their source. Social preview PNGs for
 manual GitHub upload are not committed or generated locally by a static
-change. The supplied `logo-original.png` is never overwritten.
+change; the authorized manual-CI `visual-assets` job renders the canonical
+`assets/branding/github/social-preview.svg` to
+`branding-renders/social-preview.png` and uploads it as the
+`github-social-preview` artifact for manual download/upload. The supplied
+`logo-original.png` is never overwritten.
 
 ## Provenance
 
@@ -132,7 +144,7 @@ intact; do not strip metadata, rewrite pixels or alter the pinned digest.
 That provenance must be disclosed honestly: no exclusive human-authorship
 claim is made for the supplied reference, and the vector masters are
 normalized/reconstructed from it as cubic Bézier paths and simplified; they do
-not embed the PNG or any font. The artwork was supplied for the openi2pd
+not embed the PNG or any font. The artwork was supplied for the OpenI2Pd
 project identity. Copyright/license notices for the project code remain in
 `LICENSE`; the supplied artwork is distributed with the project under the same
 BSD-3-Clause license as the source unless a separate written license is
@@ -173,12 +185,17 @@ Current static coverage, as implemented by the script source:
   `docs/stylesheets/brand.css` and `libi2pd_client/HTTPProxy.cpp` against
   `assets/branding/colors.md`, and checks brand SVG/Android vector fills; and
 - validates the localized desktop and Windows shortcut/installer launcher
-  strings, Windows resource identity scripts, conditional optional-client
-  icon installation and fallback selection.
+  strings with exact `OpenI2Pd` visible labels while preserving technical
+  identifiers (`Exec`, `Icon`, `AppID`, `DefaultDirName`, setup prefix,
+  filenames and paths), Windows resource identity scripts (ProductName,
+  CompanyName, FileDescription and installer publisher), conditional
+  optional-client icon installation and fallback selection.
 
 The validator is still static only. It does not render SVGs, inspect raster
 pixels or validate Android launcher/themed-icon behavior, TUI monochrome/
 limited-color rendering, desktop/Windows installer behavior, MkDocs light/
-dark themes, store publication or social-preview crops. Those remain manual
-visual/device checks, recorded as pending until executed. Confirm current
+dark themes, store publication or social-preview crops. The manual-CI
+`visual-assets` job is the authorized place that renders tracked branding SVGs
+and produces the downloadable `github-social-preview` artifact. Remaining
+visual/device checks are recorded as pending until executed. Confirm current
 coverage from the script source when changing it.

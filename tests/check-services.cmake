@@ -631,7 +631,7 @@ endif()
 foreach(required IN ITEMS
     "Sample only"
     "I2PD_SERVICE_MANAGER does not offer Upstart"
-    "description \"openi2pd router\""
+    "description \"OpenI2Pd router\""
     "start on runlevel [2345]"
     "stop on runlevel [016]"
     "console log"
@@ -783,7 +783,7 @@ foreach(required IN ITEMS
     "#:respawn-delay 5"
     "#:respawn-limit '(5 . 300)"
     "#:requirement '()"
-    "#:documentation"
+    "#:documentation \"OpenI2Pd anonymity network router\""
     "register-services"
     "process group"
     "--foreground"
@@ -806,10 +806,11 @@ endforeach()
 # contract. The package itself owns no /etc or /var paths.
 foreach(required IN ITEMS
     "options.services.openi2pd = {"
-    "enable = lib.mkEnableOption"
+    "enable = lib.mkEnableOption \"the OpenI2Pd I2P router\""
     "config = lib.mkIf cfg.enable"
     "systemd.services.i2pd = {"
-    "description = \"openi2pd I2P router\""
+    "description = \"OpenI2Pd I2P router\""
+    "description = \"OpenI2Pd router\""
     "wantedBy = [ \"multi-user.target\" ]"
     "users.groups.i2pd = { };"
     "users.users.i2pd = {"
@@ -904,7 +905,10 @@ foreach(required IN ITEMS
     "--log=syslog"
     "make-kill-destructor SIGINT"
     "#:grace-period 660"
-    "#o700")
+    "#o700"
+    "documentation \"Run the OpenI2Pd I2P router in the foreground.\""
+    "(comment \"OpenI2Pd router\")"
+    "description \"Run the OpenI2Pd I2P router as the i2pd service account.\"")
   require_text("${guix_service_text}" "${required}" "GNU Guix service")
 endforeach()
 foreach(forbidden IN ITEMS

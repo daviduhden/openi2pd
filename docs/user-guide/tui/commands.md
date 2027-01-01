@@ -64,7 +64,7 @@ address or other value.
 | `:connections` | `open-connections` | Active sessions |
 | `:preferences` | `open-preferences` | Local console settings |
 | `:welcome` | `open-quick-start` | Getting started menu |
-| `:about` | `show-about` | openi2pd identity, version, license and project information |
+| `:about` | `show-about` | OpenI2Pd identity, version, license and project information |
 | `:help` | `open-help` | Contextual shortcuts. Optional topic is `keybindings`, `default`, `vi` or `emacs`. |
 | `:bindings` | `describe-bindings` | Effective shortcuts for the active context |
 | `:key` | `describe-key` | Description of the next registered shortcut |

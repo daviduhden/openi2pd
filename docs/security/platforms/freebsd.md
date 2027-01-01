@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: FreeBSD security.
+OpenI2Pd: FreeBSD security.
 
 Documents FreeBSD platform isolation.
 

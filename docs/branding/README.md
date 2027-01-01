@@ -8,9 +8,15 @@ Documents project documentation.
 
 -->
 
-# openi2pd visual identity
+# OpenI2Pd visual identity
 
-openi2pd uses a geometric node/tunnel emblem and a lowercase wordmark. The
+OpenI2Pd uses a geometric node/tunnel emblem and the supplied lowercase
+wordmark artwork. The supplied vector wordmark paths retain their existing
+lowercase letterforms; do not retype, re-case or redesign them. `OpenI2Pd`
+(`O-p-e-n-I-2-P-d`) is the official product display name in human-readable
+prose, UI and metadata; lowercase `openi2pd` technical identifiers, filenames,
+package/artifact/URL IDs and token keys remain unchanged, and historical
+records keep their original spelling. The
 three interlaced chevrons represent the three layers of the I2P network path;
 the white nodes mark participating routers and the central arch represents an
 encrypted tunnel endpoint. The mark is abstract: it does not depict a
@@ -72,12 +78,14 @@ independent original.
 | Original supplied raster reference | [`assets/branding/logo-original.png`](../assets/branding/logo-original.png) |
 | Color source of truth | [`assets/branding/colors.md`](../assets/branding/colors.md) |
 
-All SVG masters contain real `path`/shape geometry and a `viewBox`. They do not
-embed a PNG, live text, a font, script or remote reference and do not require a
-font at render time. `logo.png` and `symbol.png` are derived from the SVG
-masters; `logo-original.png` is the supplied reference and must remain
-byte-unchanged. Legacy root names are retained for existing consumers; use
-the explicit light/dark/monochrome/high-contrast variants for new placements.
+All SVG masters contain real `path`/shape geometry and a `viewBox`. Their
+accessible `<title>` metadata uses `OpenI2Pd` product/application names
+without altering path geometry. They do not embed a PNG, live text, a font,
+script or remote reference and do not require a font at render time.
+`logo.png` and `symbol.png` are derived from the SVG masters;
+`logo-original.png` is the supplied reference and must remain byte-unchanged.
+Legacy root names are retained for existing consumers; use the explicit
+light/dark/monochrome/high-contrast variants for new placements.
 
 See [colors](colors.md), [logo usage](logo-usage.md),
 [asset inventory and validation](assets.md), the

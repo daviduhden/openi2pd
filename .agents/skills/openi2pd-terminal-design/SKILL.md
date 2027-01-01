@@ -13,13 +13,18 @@ and license details.
 
 # openi2pd terminal design
 
-The terminal identity is the lowercase text token `openi2pd`, rendered with
-semantic roles and text cues. Optional plain-text marks live in
+The terminal live-text identity is `OpenI2Pd` (the exact product display
+name; terminal marks are live text and use `OpenI2Pd`), rendered with semantic
+roles and text cues. Optional plain-text marks live in
 `assets/branding/terminal/` (`ascii-logo.txt`, `unicode-logo.txt`,
 `compact-ascii.txt`, `compact-unicode.txt`). `tui/Branding.h` embeds matching
 literals without the canonical files' final newline; the TUI About/identity
 panel uses them with ASCII fallback and layout fallback. No bitmap or vector
 logo is rendered in a terminal and no external font or icon font is required.
+The supplied canonical vector wordmark/logo artwork and `logo-original.png`
+remain unchanged; technical executable names (`i2pd-tui`, `i2pd-mail`,
+`i2pd-irc`, `i2pd`), protocol/IPC tokens and historical records retain their
+existing spelling, and lowercase `openi2pd` is never globally replaced.
 
 ## Activate when
 
@@ -116,12 +121,16 @@ validators or `-fsyntax-only`.
   explicit text labels; log levels, errors, warnings, selection, focus,
   progress and transfer direction remain distinguishable without color.
   `COLORFGBG` is a hint; bars/selected rows keep explicit readable pairs.
-- The terminal identity is lowercase `openi2pd`; optional text files are plain
+- The terminal identity is live-text `OpenI2Pd`; optional text files are plain
   ASCII/Unicode marks with ASCII degradation, must not displace status text or
   require Unicode box drawing/mouse graphics. `tui/Branding.h` literal lines
   must stay byte-equivalent to the canonical terminal files with only the
-  trailing newline difference. Keep prefix/Indic width and grapheme handling
-  in `TerminalText.h` intact.
+  trailing newline difference. Current visible TUI/About/help/accessibility
+  text uses exact `OpenI2Pd`; never global-replace lowercase `openi2pd`
+  technical identifiers/commands/paths, keep supplied vector wordmark artwork
+  and `logo-original.png` unchanged, and preserve original spelling in
+  historical records. Keep prefix/Indic width and grapheme handling in
+  `TerminalText.h` intact.
 - Optional `i2pd-irc` uses `tui/Theme.h` with default `auto` initialization
   (so `NO_COLOR` applies) and shared terminal/input profiles. Optional
   `i2pd-mail` uses the shared terminal abstraction and input profiles, but its

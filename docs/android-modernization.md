@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: Android presentation and process ownership.
+OpenI2Pd: Android presentation and process ownership.
 -->
 
 # Android architecture and Material 3 Views
@@ -333,7 +333,7 @@ addresses, file names, log text and wire values unchanged.
 
 Fastlane store metadata under `android/fastlane/metadata/android/` ships
 the same four locales: `en-US`, `es-ES`, `ru-RU` and `zh-CN`. Each has
-the unchanged `openi2pd` title, a short description and the existing I2P
+the invariant `OpenI2Pd` title, a short description and the existing I2P
 description translated without adding claims or download links. Keep
 those listings aligned with the English source and the in-app catalogs.
 Static shortcut short/long labels follow the same four resource catalogs.

@@ -32,9 +32,10 @@ Fedora 45 and Rawhide provide GPGME 2.3.1 while Fedora 44's patched
 2.0.1-6.fc44 remains below the CMake floor, and Guix selects its
 `gpgme-2` variable because `gpgme` still names 1.24.1. Client runtime
 behavior, provider selection on hosts, package ownership and install or
-removal remain pending. The default 4.3.0 packages and fixed-source recipes
-for Pacman, Gentoo, Linux Homebrew and OpenBSD do not include this opt-in
-split; the earlier 4.2.0 packages did not provide it either. The static
+removal remain pending. The default 4.3.0 packages and the 4.3.1
+fixed-source preparation for Pacman, Gentoo, Linux Homebrew and OpenBSD do
+not include this opt-in split; the earlier 4.2.0 packages did not provide
+it either. The static
 bundles and Windows installer remain outside its scope, and optional Windows
 clients are source-reviewed only.
 All build/install/reproducibility results in the table below from the
@@ -47,7 +48,9 @@ workflow updated Arch/Artix, Homebrew and RPM source references to the
 verified 4.3.0 archive. On post-release commit `4aed8768c`, packaging-metadata
 `53098103552`, Homebrew `53098398827`, Arch/Artix `53098420079` and Fedora
 RPM `53098443070` validation passed; the Homebrew tap was synchronized at
-`961eda9e` and validated in `53114167482`.
+`961eda9e` and validated in `53114167482`. The 4.3.1 preparation has no
+public run evidence yet; the evidence below retains the historical 4.3.0
+results and pins.
 
 The manual Debian stable matrix includes the default packages, both
 clients, both clients with OTR and a separate OpenPGP mail configuration.

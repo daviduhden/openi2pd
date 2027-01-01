@@ -2,13 +2,13 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: SELinux policy.
+OpenI2Pd: SELinux policy.
 
 Documents the targeted SELinux policy module, its roles, labels, ports,
 booleans, administration and validation limits.
 -->
 
-# SELinux policy for openi2pd
+# SELinux policy for OpenI2Pd
 
 This directory contains the Fedora targeted SELinux policy module
 `openi2pd`. It confines the router core, the Linux

@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: Java toolchain and Android runtime compatibility.
+OpenI2Pd: Java toolchain and Android runtime compatibility.
 -->
 
 # Java 25 on Android

@@ -91,7 +91,7 @@ Defines native Android application resources.
 
     <string name="menu_item_battery_optimizations_str">Оптимизация батареи</string>
     <string name="battery_optimizations_enabled">Оптимизация батареи включена</string>
-    <string name="battery_optimizations_enabled_dialog">Android применяет к openi2pd агрессивную оптимизацию батареи, из-за которой демон может закрываться без иных причин.\n\nСейчас вам будет предложено разрешить её отключить.</string>
+    <string name="battery_optimizations_enabled_dialog">Android применяет к OpenI2Pd агрессивную оптимизацию батареи, из-за которой демон может закрываться без иных причин.\n\nСейчас вам будет предложено разрешить её отключить.</string>
     <string name="os_version_does_not_support_battery_optimizations_show_os_dialog_api">Ваша версия Android не поддерживает показ диалога оптимизации батареи для приложений.</string>
 
     <string name="tunnels_reloading">Перезагрузка конфигурации туннелей…</string>
@@ -337,7 +337,7 @@ Defines native Android application resources.
     <string name="mail_empty">Почтовый ящик пуст</string>
     <string name="mail_received">От %1$s\nТема · %2$s\n\n%3$s</string>
     <string name="about_title">О программе</string>
-    <string name="about_intro">Нативный роутер I2P для Android, оформленный в фирменном стиле openi2pd.</string>
+    <string name="about_intro">Нативный роутер I2P для Android, оформленный в фирменном стиле OpenI2Pd.</string>
     <string name="about_version_label">Версия</string>
     <string name="about_version_format">%1$s (сборка %2$d)</string>
     <string name="about_abi_label">ABI устройства</string>
@@ -346,7 +346,7 @@ Defines native Android application resources.
     <string name="about_build_release">Релизная сборка</string>
     <string name="about_data_directory_label">Каталог данных</string>
     <string name="about_license_label">Лицензия</string>
-    <string name="about_license_summary">openi2pd распространяется по лицензии BSD 3-Clause. Уведомления об авторских правах и атрибуции из проекта i2pd-android сохранены в исходных файлах и файлах лицензии.</string>
+    <string name="about_license_summary">OpenI2Pd распространяется по лицензии BSD 3-Clause. Уведомления об авторских правах и атрибуции из проекта i2pd-android сохранены в исходных файлах и файлах лицензии.</string>
     <string name="about_repository_label">Репозиторий исходного кода</string>
     <string name="about_data_unavailable">Недоступно</string>
     <string name="data_dir_status_pending">Каталог данных роутера ожидает ограниченной проверки.</string>
@@ -385,7 +385,7 @@ Defines native Android application resources.
     <string name="pref_dynamic_unavailable">Устройство не поддерживает динамические цвета.</string>
     <string name="pref_dynamic_paused">Для использования динамических цветов отключите высокую контрастность.</string>
     <string name="pref_contrast">Высокая контрастность</string>
-    <string name="pref_contrast_summary">Выделять текст, элементы управления и контуры цветами палитры openi2pd.</string>
+    <string name="pref_contrast_summary">Выделять текст, элементы управления и контуры цветами палитры OpenI2Pd.</string>
     <string name="pref_protect">Блокировать снимки экрана</string>
     <string name="pref_protect_summary">Запросить у Android блокировку снимков экранов и диалогов приложения. Защита не распространяется на уведомления и другие приложения. Почта защищена всегда.</string>
     <string name="pref_network_guidance">Изменения вступят в силу при следующем запуске роутера. Оставьте включёнными хотя бы одну версию IP и один транспорт.</string>
@@ -1170,10 +1170,10 @@ Defines native Android application resources.
     <string name="torrent_inbox_empty">Подходящие файлы торрентов не найдены</string>
     <string name="torrent_inbox_review">Выберите торрент для импорта (показано до 8)</string>
     <string name="torrent_magnet_none">На этой странице нет подходящих трекеров</string>
-    <string name="setup_title">Настройка openi2pd</string>
+    <string name="setup_title">Настройка OpenI2Pd</string>
     <string name="setup_step">Шаг %1$d из %2$d</string>
     <string name="setup_welcome_title">Частный маршрутизатор на вашем устройстве</string>
-    <string name="setup_welcome_body">openi2pd запускает маршрутизатор I2P локально без учетной записи и веб-консоли. Трафик остается на этом устройстве и у выбранных узлов I2P. Просмотрите следующие шаги, чтобы выбрать дополнительные разрешения и поведение в фоне.</string>
+    <string name="setup_welcome_body">OpenI2Pd запускает маршрутизатор I2P локально без учетной записи и веб-консоли. Трафик остается на этом устройстве и у выбранных узлов I2P. Просмотрите следующие шаги, чтобы выбрать дополнительные разрешения и поведение в фоне.</string>
     <string name="setup_permissions_title">Дополнительные разрешения</string>
     <string name="setup_permissions_body">Уведомления показывают состояние службы переднего плана. В Android 17 и новее доступ к локальной сети позволяет UPnP настроить шлюз. Оба разрешения необязательны; маршрутизатор может работать без них.</string>
     <string name="setup_permission_notifications">Уведомления</string>

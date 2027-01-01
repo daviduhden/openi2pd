@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd local torrent administration state.
+OpenI2Pd local torrent administration state.
 
 Specifies the native-only versioned state and bounded persistence boundary.
 -->
@@ -78,7 +78,7 @@ prepared regressions remain static, pending manual CI/device validation.
 ## Resolved administration state
 
 Status: implemented by static analysis; pending CI compilation and tests.
-This format is local to openi2pd. It is not Java I2PSnark's saved-state format,
+This format is local to OpenI2Pd. It is not Java I2PSnark's saved-state format,
 a peer message, or a modification to BEP 3 metainfo or the existing resume
 bitfield. Original imported `info` bytes and infohashes are preserved.
 

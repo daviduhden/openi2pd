@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: i2pdctl.
+OpenI2Pd: i2pdctl.
 
 Documents project documentation.
 

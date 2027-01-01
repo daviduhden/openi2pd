@@ -1,14 +1,14 @@
 @REM See the LICENSE file at the top of the project tree for copyright
 @REM and license details.
 @REM
-@REM openi2pd: build mingw.cmd.
+@REM OpenI2Pd: build mingw.cmd.
 @REM
 @REM Configures build and manual CI integration.
 @REM
 
 @echo off
 setlocal enableextensions disabledelayedexpansion
-title Building i2pd
+title Building OpenI2Pd
 
 
 REM Install the required packages in the matching MSYS2 environments:
@@ -49,7 +49,7 @@ set /a threads=%NUMBER_OF_PROCESSORS%
 REM Work in the repository root regardless of the caller's directory.
 pushd "%~dp0.." >nul || exit /b 1
 if not exist "build\CMakeLists.txt" (
-  echo This script must live inside the openi2pd build directory. >&2
+  echo This script must live inside the OpenI2Pd build directory. >&2
   exit /b 1
 )
 
@@ -152,7 +152,7 @@ exit /b 0
 :BUILDING
 %xSH% "cmake -S build -B build-output/native -G Ninja -DCMAKE_BUILD_TYPE=Release -DWITH_UPNP=ON -DWITH_HARDENING=ON -DI2PD_OPENSSL_EXPECT=OpenSSL" > build\build_win%bitness%_%tag%.log 2>&1
 if errorlevel 1 exit /b 1
-echo Building i2pd %tag% for win%bitness%...
+echo Building OpenI2Pd %tag% for win%bitness%...
 %xSH% "cmake --build build-output/native --parallel %threads% --target all" >> build\build_win%bitness%_%tag%.log 2>&1
 if errorlevel 1 exit /b 1
 

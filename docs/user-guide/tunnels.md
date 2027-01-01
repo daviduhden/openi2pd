@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: tunnels.
+OpenI2Pd: tunnels.
 
 Documents project documentation.
 
@@ -882,7 +882,7 @@ packet can still reach a unique live route matching both ports. It cannot
 create or refresh a route. Streaming filters, `accesslist` and `whitelist`
 do not protect UDP.
 
-These examples pair two openi2pd routers. The Java I2PTunnel UDP server
+These examples pair two OpenI2Pd routers. The Java I2PTunnel UDP server
 base accepts protocol 17 and sends raw replies. For that receiver, use
 `datagramversion = 1`. The client signs every request, including bursts.
 Budget for the signing work and leave room for the sender destination and
@@ -999,7 +999,7 @@ engine. It carries the common tunnel settings (keys, signature type, I2CP
 parameters) and a bounded torrents directory, tracker list, optional I2P DHT
 and optional loopback-only JSON-RPC endpoint. The browser console has been
 removed; use the native `i2pd-tui` Torrents view. See
-[openi2pd Built-in Torrent Client](../tutorials/Filesharing/built-in-torrent/built-inTorrent.md)
+[OpenI2Pd Built-in Torrent Client](../tutorials/Filesharing/built-in-torrent/built-inTorrent.md)
 and the optional [Torrents JSON-RPC API](../tutorials/Filesharing/built-in-torrent/torrents-rpc.md).
 
 ```ini

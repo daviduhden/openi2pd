@@ -12,13 +12,14 @@ operating instructions.
 # Fedora RPM packages
 
 The RPM recipes in [`contrib/rpm`](https://github.com/daviduhden/openi2pd/tree/main/contrib/rpm) provide a Fedora package
-set targeting openi2pd 4.3.0. They target Fedora 44, Fedora 45 and Rawhide and use
+set targeting OpenI2Pd 4.3.1. They target Fedora 44, Fedora 45 and Rawhide and use
 the distribution CMake/Ninja macros rather than invoking a generator
 directly. The stable spec is
 [`i2pd.spec`](https://github.com/daviduhden/openi2pd/blob/main/contrib/rpm/i2pd.spec); the rolling snapshot spec is
 [`i2pd-git.spec`](https://github.com/daviduhden/openi2pd/blob/main/contrib/rpm/i2pd-git.spec).
 
-Matching 4.3.0 binary and source RPMs are published on the
+The 4.3.1 binary and source RPMs are pending verified release publication;
+the matching published 4.3.0 binary and source RPMs remain on the
 [4.3.0 release](https://github.com/daviduhden/openi2pd/releases/tag/v4.3.0).
 The project does not operate a Fedora repository or COPR project.
 [Run 53075895259](https://github.com/daviduhden/openi2pd/actions/runs/53075895259)
@@ -42,7 +43,7 @@ the SELinux policy `i2pd-selinux` and the documentation `i2pd-doc`.
 | Package | Contents |
 |---|---|
 | `i2pd` | Router daemon, systemd unit, sysusers/tmpfiles snippets, sample configuration, read-only certificates, logrotate fragment, `i2pd(1)` manual page, README, changelog and license notices |
-| `i2pd-tui` | Interactive ncurses `i2pd-tui`, desktop launcher, AppStream metadata (`openi2pd.metainfo.xml` in candidate 4.3 sources, localized in English, Spanish, Russian and Simplified Chinese), icons derived from the canonical openi2pd symbol, `i2pd-tui(1)` manual page and license |
+| `i2pd-tui` | Interactive ncurses `i2pd-tui`, desktop launcher, AppStream metadata (`openi2pd.metainfo.xml` in 4.3.1 sources, localized in English, Spanish, Russian and Simplified Chinese), icons derived from the canonical openi2pd symbol, `i2pd-tui(1)` manual page and license |
 | `i2pd-tools` | Native auxiliary tools, `i2pdctl`, their manual pages, tools README and tools license; does not depend on the router package |
 | `i2pd-selinux` | Noarch SELinux targeted policy module, policy development interface, `SELINUX.md` notes and license; requires `i2pd` and `selinux-policy-targeted` |
 | `i2pd-doc` | Noarch filtered project documentation tree, branding assets and documentation license; does not depend on the router daemon. Brand/artwork rules are in the [brand guidelines](../design/BRAND-GUIDELINES.md) and [asset inventory](../branding/assets.md). |
@@ -62,7 +63,8 @@ for the [Unix clients](README.md#optional-unix-clients). They default
 to off. Use a reviewed source commit that contains the clients,
 their section 1 manuals and strict CMake selection. The published
 4.2.0 tarball cannot supply this payload; the verified 4.3.0 archive is
-required.
+required for the published release, and the 4.3.1 preparation expects its
+matching verified archive after publication.
 
 - `--with mail` adds the `-mail` subpackage.
 - `--with mail --with openpgp` replaces `-mail` with `-mail-openpgp`
@@ -101,7 +103,7 @@ checks for these variants are pending.
 
 ### Preserved technical identifiers
 
-The product identity is openi2pd, but the package, binary, service and
+The product identity is OpenI2Pd, but the package, binary, service and
 on-disk identifiers remain the established `i2pd` names:
 
 - binaries and service: `i2pd`, `i2pd-tui`, `i2pd-tools`, `i2pd.service`
@@ -115,7 +117,7 @@ The proposed alternative `/etc/openi2pd`, `/var/lib/openi2pd` and
 policy preserves configuration, data and service identifiers so existing
 4.0.0/4.1.0 installations remain upgrade-compatible; renaming persisted
 paths or unit names requires a separate migration design. The product name
-`openi2pd` remains visible in documentation, desktop integration and the
+`OpenI2Pd` remains visible in documentation, desktop integration and the
 branding assets.
 
 ## Build the packages
@@ -130,16 +132,20 @@ sudo dnf install mock rpmdevtools
 rpmdev-setuptree
 ```
 
-The stable spec targets 4.3.0 and expects the verified
-`openi2pd-4.3.0-source.tar.gz` with its matching `contrib/rpm/source.sha256`
-manifest, which records the published 4.3.0 digest. The rolling spec requires the full
-reviewed `git_hash` value. Pre-release CI builds a temporary archive and
-manifest without modifying the tracked checksum. Both stable and git
-`%prep` blocks fail with a clear diagnostic when
-`contrib/selinux` or `docs/packaging/SELINUX.md` are absent. The tracked
-4.3.0 manifest was updated to the published archive after the post-release
-metadata review and validated in run `53098443070`; keep it aligned with the
-immutable release tag.
+The stable spec targets 4.3.1 and expects the verified
+`openi2pd-4.3.1-source.tar.gz` with its matching
+`contrib/rpm/source.sha256` manifest after release publication. Until the
+verified 4.3.1 release is published, the tracked manifest and stable source
+pin remain at the verified `openi2pd-4.3.0-source.tar.gz` archive; the
+post-publication metadata update moves them to 4.3.1 after verified
+publication, without inventing a 4.3.1 digest. The rolling spec requires the
+full reviewed `git_hash` value. Pre-release CI builds a temporary archive
+and manifest without modifying the tracked checksum. Both stable and git
+`%prep` blocks fail with a clear diagnostic when `contrib/selinux` or
+`docs/packaging/SELINUX.md` are absent. The tracked 4.3.0 manifest was
+updated to the published archive after the post-release metadata review and
+validated in run `53098443070`; keep any published source pin aligned with
+its immutable release tag.
 [`contrib/rpm/README.md`](https://github.com/daviduhden/openi2pd/blob/main/contrib/rpm/README.md) is the
 authoritative procedure for placing the source, selecting Fedora 44/45/Rawhide
 and passing the rolling hash. Both specs use `%autosetup`, the CMake/Ninja
@@ -169,8 +175,8 @@ CMake 3.24+, Ninja, Boost 1.81+ with Fedora's separate
 systemd-rpm-macros and the SELinux policy development tools; Mock installs
 them in the target chroot.
 
-After the 4.3.0 source archive and matching manifest exist, place
-`openi2pd-4.3.0-source.tar.gz` and `source.sha256` beside each other in
+After the 4.3.1 source archive and matching manifest exist, place
+`openi2pd-4.3.1-source.tar.gz` and `source.sha256` beside each other in
 the source directory used by Mock or `rpmbuild`; `%prep` runs
 `sha256sum -c source.sha256` from the directory of `%{SOURCE0}` before
 `%autosetup`. Build with Mock against the target release:
@@ -179,7 +185,7 @@ the source directory used by Mock or `rpmbuild`; `%prep` runs
 mock -r fedora-44-x86_64 --buildsrpm --spec contrib/rpm/i2pd.spec \
   --sources /path/to/verified/sources
 mock -r fedora-44-x86_64 --rebuild \
-  /path/to/results/i2pd-4.3.0-1.fc44.src.rpm
+  /path/to/results/i2pd-4.3.1-1.fc44.src.rpm
 ```
 
 Repeat with `fedora-45-x86_64` or `fedora-rawhide-x86_64` as needed. A direct
@@ -214,15 +220,15 @@ re-point `Source0` or the published checksum file.
 Install the downloaded or locally built RPMs together. On Fedora 44 with
 `selinux-policy-targeted`, include the matching policy RPM in the same
 transaction so DNF can satisfy the daemon's conditional dependency. The
-4.3.0 package names below require the published 4.3.0 manifest or a local
-build.
+4.3.1 package names below are the target names for a local build; published
+RPMs remain the 4.3.0 set until 4.3.1 release publication.
 
 ```sh
-sudo dnf install ./i2pd-4.3.0-1.fc44.x86_64.rpm \
-  ./i2pd-tui-4.3.0-1.fc44.x86_64.rpm \
-  ./i2pd-tools-4.3.0-1.fc44.x86_64.rpm \
-  ./i2pd-doc-4.3.0-1.fc44.noarch.rpm \
-  ./i2pd-selinux-4.3.0-1.fc44.noarch.rpm
+sudo dnf install ./i2pd-4.3.1-1.fc44.x86_64.rpm \
+  ./i2pd-tui-4.3.1-1.fc44.x86_64.rpm \
+  ./i2pd-tools-4.3.1-1.fc44.x86_64.rpm \
+  ./i2pd-doc-4.3.1-1.fc44.noarch.rpm \
+  ./i2pd-selinux-4.3.1-1.fc44.noarch.rpm
 ```
 
 Container base images and other environments without SELinux policy base
@@ -233,11 +239,11 @@ policy can still be installed explicitly where required.
 Upgrade from local builds with:
 
 ```sh
-sudo dnf upgrade ./i2pd-4.3.0-1.fc44.x86_64.rpm \
-  ./i2pd-tui-4.3.0-1.fc44.x86_64.rpm \
-  ./i2pd-tools-4.3.0-1.fc44.x86_64.rpm \
-  ./i2pd-doc-4.3.0-1.fc44.noarch.rpm \
-  ./i2pd-selinux-4.3.0-1.fc44.noarch.rpm
+sudo dnf upgrade ./i2pd-4.3.1-1.fc44.x86_64.rpm \
+  ./i2pd-tui-4.3.1-1.fc44.x86_64.rpm \
+  ./i2pd-tools-4.3.1-1.fc44.x86_64.rpm \
+  ./i2pd-doc-4.3.1-1.fc44.noarch.rpm \
+  ./i2pd-selinux-4.3.1-1.fc44.noarch.rpm
 ```
 
 Remove a local installation with:

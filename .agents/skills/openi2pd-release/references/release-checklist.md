@@ -38,7 +38,16 @@ runs only in manually dispatched GitHub Actions.
   for the product bump.
 - Update release notes, changelog, readiness register, tracking files and
   relevant skills. Record which CMake/C++ compiler, OpenSSL/LibreSSL,
-  Android and packaging inputs are expected.
+  Android and packaging inputs are expected. Use exact `OpenI2Pd` in current
+  release titles, new release notes, changelog entries, visible labels,
+  localized strings/store metadata and man-page visible prose; preserve
+  original spelling in historical release notes, changelog entries, audit and
+  provenance records, prior tags and artifacts, keep technical identifiers
+  and package/artifact names unchanged, never global-replace lowercase
+  `openi2pd`, and leave the supplied vector wordmark artwork unchanged.
+- Current release state: 4.3.0 is latest published; 4.3.1 preparation is in
+  progress with no published 4.3.1 tag, artifacts, validation results or
+  notes yet. Do not present preparation as validation or publication.
 - For 4.3.0, optional Windows mail/IRC clients remain source-only and
   unstaged by the Windows release helper; ReactOS/FreeDOS remain excluded
   from release artifacts. Arch/Artix stable recipes, the Linux Homebrew
@@ -167,9 +176,9 @@ original CI artifact identity in provenance or release notes.
 
 ## 6. Draft and publish the GitHub Release
 
-- Create a draft release for the tag with the title `openi2pd X.Y.Z` and
+- Create a draft release for the tag with the title `OpenI2Pd X.Y.Z` and
   the reviewed release notes (`gh release create vX.Y.Z --verify-tag
-  --title "openi2pd X.Y.Z" --notes-file RELEASE.md --draft`).
+  --title "OpenI2Pd X.Y.Z" --notes-file RELEASE.md --draft`).
 - Upload the verified assets, inspect the remote asset list, and verify
   that remote digests match `SHA256SUMS` and that expected signatures and
   APK certificates match. Never overwrite artifacts of an already

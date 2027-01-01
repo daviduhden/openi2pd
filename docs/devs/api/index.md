@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: index.
+OpenI2Pd: index.
 
 Documents project documentation.
 
@@ -10,7 +10,7 @@ Documents project documentation.
 
 # Choosing an API
 
-openi2pd provides the same I2P client-facing protocols as the C++ router while
+OpenI2Pd provides the same I2P client-facing protocols as the C++ router while
 keeping all administration local and bounded. SAM negotiates versions 3.0
 through 3.3; BOB is a legacy bridge; I2CP and I2PControl are disabled by
 default. The [protocol reference](../../protocols/README.md) summarizes

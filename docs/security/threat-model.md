@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: threat model.
+OpenI2Pd: threat model.
 
 Documents project documentation.
 

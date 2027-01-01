@@ -1,7 +1,7 @@
 # See the LICENSE file at the top of the project tree for copyright
 # and license details.
 #
-# openi2pd: PKGBUILD (Artix Linux stable).
+# OpenI2Pd: PKGBUILD (Artix Linux stable).
 #
 # Native pacman/makepkg recipe without a systemd dependency. The
 # sysusers.d/tmpfiles.d policy is applied by Artix's esysusers and
@@ -9,7 +9,7 @@
 # packages and the service definitions live in separate -openrc, -runit,
 # -s6 and -dinit packages.
 #
-# Maintainer: openi2pd maintainers <daviduhden@users.noreply.github.com>
+# Maintainer: OpenI2Pd maintainers <daviduhden@users.noreply.github.com>
 
 pkgbase=openi2pd
 pkgname=('openi2pd' 'openi2pd-tui' 'openi2pd-tools' 'openi2pd-doc')
@@ -152,7 +152,7 @@ package_openi2pd() {
 }
 
 package_openi2pd-tui() {
-  pkgdesc='ncurses TUI client for the openi2pd router'
+  pkgdesc='ncurses TUI client for the OpenI2Pd router'
   depends=(
     "openi2pd=${pkgver}-${pkgrel}"
     'glibc'
@@ -168,7 +168,7 @@ package_openi2pd-tui() {
 }
 
 package_openi2pd-tools() {
-  pkgdesc='Auxiliary key, RouterInfo and i2pdctl tools for openi2pd'
+  pkgdesc='Auxiliary key, RouterInfo and i2pdctl tools for OpenI2Pd'
   depends=(
     'boost-libs'
     'glibc'
@@ -188,7 +188,7 @@ package_openi2pd-tools() {
 }
 
 package_openi2pd-doc() {
-  pkgdesc='Documentation and branding assets for openi2pd'
+  pkgdesc='Documentation and branding assets for OpenI2Pd'
   arch=('any')
 
   DESTDIR="${pkgdir}" cmake --install "${srcdir}/cmake-build" --component Documentation

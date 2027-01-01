@@ -20,17 +20,23 @@ exact published revision and authorized manual run are linked.
 
 ## Current release state (2027-01-01)
 
-openi2pd 4.3.0 is published as stable/latest from signed annotated tag
+OpenI2Pd 4.3.0 is published as stable/latest from signed annotated tag
 `v4.3.0` (object `f10597a4aa577bb576b607ceaa308306e1ce0616`) on validated
 main commit `089cd1795af0a3ed90bff25fcda3a1b0bda32d08`; all 18 required
 manual workflows succeeded on that commit and all 104 public assets were
 downloaded and verified. See
 [release evidence](../../docs/releases/4.3.0.md#release-evidence) and the
 published evidence in [PENDING-VALIDATIONS](PENDING-VALIDATIONS.md#published-430-exact-sha-evidence-2027-01-01).
-The historical rows and dirty-snapshot descriptions below predate the final
-4.3.0 campaign; residual manual visual/PE/installer/device and optional
-client/lane checks remain pending. Post-publication metadata/docs updates
-must not move the tag.
+OpenI2Pd 4.3.1 maintenance preparation is in progress on `main` under
+`REL-4501`/`BRAND-4501`: exact visible display name `OpenI2Pd`, technical
+identifiers preserved, canonical vector wordmark/`logo-original.png`
+unchanged, version 4.3.1/Android base `4030100`, predecessor `4.3.1 -> 4.3.0`
+source rule, v4.3.0 recovery baseline and CI `github-social-preview` artifact.
+No `v4.3.1` tag, published asset or fresh exact-SHA result exists yet;
+`VALIDATION-4538` is pending. The historical rows and dirty-snapshot
+descriptions below predate the final 4.3.0 campaign; residual manual
+visual/PE/installer/device and optional client/lane checks remain pending.
+Post-publication metadata/docs updates must not move either tag.
 
 ## State vocabulary and evidence boundary
 
@@ -111,6 +117,12 @@ reconciliation snapshot is 212 paths (211 tracked modifications plus one
 untracked Android test), and those writers may still have been finishing
 when counted, so this remains a current lower-bound snapshot that is not
 a permanent file count and must be rechecked with `git status`.
+
+## Current 4.3.1 release preparation (January 1, 2027)
+
+| ID / front | Objective and origin | Priority | State | Dependencies / shared contract | Exclusive files | Owner | Done | Remaining / acceptance | Risks | Tests / validation / next action |
+|---|---|---|---|---|---|---|---|---|---|---|
+| REL-4501 / BRAND-4501 / VALIDATION-4538 — OpenI2Pd 4.3.1 preparation | Establish exact `OpenI2Pd` display name across visible surfaces/docs while preserving technical identifiers and frozen vector wordmark/`logo-original.png`; bump product/Android/packaging to 4.3.1; carry post-4.3.0 validation maintenance and render the GitHub social preview artifact in CI | P0/P4 | REVIEWING · PARTIAL | 4.3.0 published baseline `089cd1795`; manual-only CI; pre-publication Arch/Artix/Homebrew/RPM source pins stay 4.3.0 until verified post-publication digest | Source/UI/i18n/Android/packaging/docs/branding/skills/workflows/tests/tracking as partitioned by the coordinator; no shared identifier or frozen asset changes | Coordinator + eight exclusive implementation writers and eight read-only reconnaissance reports | Static integration complete: visible `OpenI2Pd` in CLI/TUI/mail/IRC/Windows/Android/desktop/PE/installer/man/service/package metadata and docs; technical IDs, package/binary/path/URL names, `.openi2pd-*`, `OPENI2PD_*`, `open-i2pd`, Android IDs/signing and `logo-original.png` preserved; mirrors/aliases byte-identical; version 4.3.1 + Android 4030100/4030103–4030105; predecessor rule + recovery baseline v4.3.0; `github-social-preview` artifact in `validation.yml`; docs/policy/skills/tracking updated | Commit and push frozen candidate, dispatch all required manual workflows on its exact SHA, resolve failures, verify artifacts/source digest/APK signing, create/publish signed tag/release `v4.3.1` as stable/latest, then run metadata write/tap sync and record post-release evidence without moving tags | No local build/test/validator/script renderer ran; local workspace modifications are static only; visual/PE/device and optional-lane limits remain manual; pre-publication Homebrew validates prior 4.3.0 archive by design | `VALIDATION-4538` pending full manual matrix; download `github-social-preview` from green `visual-assets`; no 4.3.1 evidence exists before dispatch |
 
 ## Current recovery and integration queue (December 31, 2026)
 

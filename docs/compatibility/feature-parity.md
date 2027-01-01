@@ -5,7 +5,7 @@ and license details.
 
 # Feature parity summary
 
-openi2pd implements native equivalents of the common Java I2P router and
+OpenI2Pd implements native equivalents of the common Java I2P router and
 client tasks without a JVM. The table below is a short guide to the native
 surfaces and the main limits; each linked detailed reference covers the
 underlying checks and caveats.

@@ -223,6 +223,30 @@ factual: no private keys, identities, paths, tokens or legacy purple i2pd
 web-console imagery presented as current UI, and no unverified
 visual/store/rendering claims. ReactOS and FreeDOS remain experimental with ASCII-only constraints and no validated brand adaptation.
 
+The official product display name is `OpenI2Pd` (capital O, lowercase pen,
+capital I, digit 2, capital P, lowercase d; no space or hyphen). Use exact
+`OpenI2Pd` in current human-readable interfaces and documentation: README/docs
+prose, TUI/CLI/Android/Windows/desktop/installer visible labels,
+dialogs/notifications/About/accessibility text, localized strings/store
+metadata, new release notes/changelog entries and man-page visible prose.
+Technical identifiers retain their existing spelling and are never recast by
+this rule: executable/tool names (`i2pd`, `i2pd-tui`, `i2pd-mail`, `i2pd-irc`,
+`tools/i2pdctl`), package names/revisions, configuration/data paths,
+service/unit/account names, CMake targets/options/namespaces, IPC/protocol
+identifiers, persisted formats, environment variables (`OPENI2PD_*`),
+repository/artifact/workflow names, icon/desktop/AppStream IDs, the Android
+application ID `dev.uhden.i2pd`/namespace/actions/style identifiers, the
+frozen `open-i2pd` legacy token, Ruby `Openi2pd`/Perl `Openi2pd::` namespaces
+and existing `OpenI2Pd` technical identifiers (for example
+`OpenI2PdAndroid`, `ThemeOverlay.OpenI2Pd.*` and `Widget.OpenI2Pd.*`).
+Never global-replace lowercase `openi2pd`. Historical prose, release notes,
+changelog entries, audit/provenance records, prior tags and artifacts retain
+their original spelling. Keep the supplied canonical vector wordmark/logo
+artwork and `logo-original.png` unchanged (no redesign or retyping of the
+vector wordmark in this release); terminal live-text marks and SVG accessible
+titles use `OpenI2Pd`. Generate social-preview raster artifacts only in
+authorized CI; static-only sessions never rasterize, render or upload them.
+
 ## Continuous Agent & Skills Maintenance
 
 Agent instructions and skills are living repository artifacts.

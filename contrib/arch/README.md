@@ -5,10 +5,13 @@ and license details.
 
 # Arch Linux packaging
 
-This directory contains native pacman/makepkg directories for openi2pd:
+This directory contains native pacman/makepkg directories for OpenI2Pd,
+prepared for the 4.3.1 release while the tracked recipes remain pinned to
+the published 4.3.0 source archive and checksum until publication:
 
-- [`openi2pd/`](openi2pd/README.md) — stable `v4.2.0` source release,
-  SHA-256 pinned to `23693e28c34145a35689c4b5aca848095f22ec30347a81df55da2f90fac42cd1`,
+- [`openi2pd/`](openi2pd/README.md) — stable recipe pinned to the published
+  `v4.3.0` source release, SHA-256 pinned to
+  `bd49a6ab6289d3bd563976fc7b5216290132bba692a315dfc6c4d5ec6837d38a`,
   matching `contrib/rpm/source.sha256` and the recipe's `PKGBUILD`,
   built with CMake/Ninja and split into `openi2pd`, `openi2pd-tui`,
   `openi2pd-tools` and `openi2pd-doc`.

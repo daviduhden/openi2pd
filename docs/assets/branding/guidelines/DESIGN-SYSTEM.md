@@ -7,7 +7,7 @@ openi2pd: design system.
 Central tokens, roles, component dimensions and platform mappings.
 -->
 
-# openi2pd design system
+# OpenI2Pd design system
 
 This document maps the canonical brand palette and tokens to native, terminal,
 Android, documentation and packaging surfaces. It is a specification for
@@ -180,8 +180,11 @@ surfaces require a calculated check. Do not use `openi2pd-teal` or
 
 ## Typography
 
-openi2pd uses platform typography with no bundled webfont or runtime font
-dependency.
+OpenI2Pd uses platform typography with no bundled webfont or runtime font
+dependency. The supplied canonical wordmark artwork keeps its existing
+lowercase path geometry; do not retype, re-case or redesign it. The `OpenI2Pd`
+display-name casing applies to live text, documentation and accessible
+metadata such as SVG `<title>` strings.
 
 | Surface | Family and fallback | Notes |
 |---|---|---|
@@ -387,21 +390,25 @@ optional fallback.
 
 Optional `i2pd-mail` and `i2pd-irc` clients share the terminal abstraction,
 key profiles and fallback order. A separate terminal color scheme is not
-introduced for each client. The terminal identity is the lowercase text token
-`openi2pd`; text marks under `assets/branding/terminal/` must degrade to
-compact ASCII and never replace status content.
+introduced for each client. The terminal identity is live text `OpenI2Pd`
+(visible labels `OpenI2Pd Mail` and `OpenI2Pd IRC` for the optional clients);
+text marks under `assets/branding/terminal/` use `OpenI2Pd` and must degrade
+to compact ASCII and never replace status content.
 
 ## Desktop, packaging and documentation surfaces
 
 - **Linux desktop:** `contrib/openi2pd.desktop` keeps `Icon=openi2pd` and
-  translated labels with the technical names `i2pd-tui` and `openi2pd`.
-  Packages install `openi2pd.svg` (from `symbol.svg`) and the 256 px hicolor
-  derivative.
+  `Exec=i2pd-tui` technical identifiers; translated `Name` and `Comment`
+  labels use `OpenI2Pd` with technical names `i2pd-tui` and `openi2pd`
+  preserved where they are identifiers. Packages install `openi2pd.svg` (from
+  `symbol.svg`) and the 256 px hicolor derivative.
 - **Windows:** `Win32/openi2pd.ico` supplies shell, executable and installer
-  icons derived from the symbol. Start menu labels stay `openi2pd`,
-  `openi2pd TUI`, `openi2pd Manual` and `Readme`; the installer directory
-  `Open I2Pd` and `setup_open-i2pd_v...` prefix remain frozen. The Windows
-  product name is `openi2pd`.
+  icons derived from the symbol. Start menu labels use `OpenI2Pd`,
+  `OpenI2Pd TUI`, `OpenI2Pd Mail`, `OpenI2Pd IRC`, `OpenI2Pd Manual` and
+  `Readme`; the installer directory `Open I2Pd` and `setup_open-i2pd_v...`
+  prefix remain frozen. Windows PE `ProductName`, `CompanyName` and
+  `FileDescription` resources, installer app name, publisher, group and
+  localized hints use `OpenI2Pd`.
 - **Packaging:** install the canonical icon names and license/NOTICE files;
   do not rename binaries, units or `/etc/i2pd` paths for branding. Refer to
   `docs/packaging/README.md` for preserved identifiers.
@@ -417,9 +424,12 @@ compact ASCII and never replace status content.
   (`assets/branding/logo-horizontal-light.svg`) or a canonical light plate;
   never the normal dark-wordmark lockup directly on navy. The favicon comes
   from the canonical symbol-derived icon.
-- **GitHub:** README uses the banner or horizontal lockup with alt text.
-  Social preview source is `assets/branding/github/social-preview.svg`
-  (1280×640). No remote badges, counters, tracking pixels or animations.
+- **GitHub:** README uses the banner or horizontal lockup with alt text using
+  `OpenI2Pd`. Social preview source remains the canonical vector
+  `assets/branding/github/social-preview.svg` (1280×640); authorized manual CI
+  renders it into a downloadable `github-social-preview` artifact, and no
+  local rasterizer is permitted. No remote badges, counters, tracking pixels
+  or animations.
 - **Inherited media:** old upstream tutorial screenshots are not current
   brand examples; see `docs/REBRANDING.md`. Screenshots must be sanitized and
   must not show private keys, identities, local paths or credentials.
@@ -428,8 +438,8 @@ compact ASCII and never replace status content.
 
 ReactOS and FreeDOS remain non-validated experimental boundaries. Do not
 create release icons, store art or color requirements for them. A future
-FreeDOS remote client is plain-text ASCII only: use the lowercase `openi2pd`
-token and, if desired, `assets/branding/terminal/compact-ascii.txt`. It must
+FreeDOS remote client is plain-text ASCII only: use the `OpenI2Pd` display
+name and, if desired, `assets/branding/terminal/compact-ascii.txt`. It must
 not require Unicode box drawing, ANSI/truecolor, bitmap logos or mouse
 graphics, and it must preserve UTF-8 data on the gateway separately from its
 ASCII display. No FreeDOS visual adaptation is validated.
@@ -439,9 +449,9 @@ ASCII display. No FreeDOS visual adaptation is validated.
 Static checks cover source/token consistency, expanded asset inventory and
 recursive mirror equality, SVG vector/security constraints, alias and pinned
 digest checks, palette/design-token JSON and CSS literals, platform palette
-literals and localized launcher strings. They do not render assets or prove
-runtime appearance. Prepare and run the relevant checks only in authorized
-manual CI; verify contrast, theme switching, monochrome/8/16/256/truecolor
-terminals, Android adaptive/monochrome icons and device screens separately.
-Record source review, prepared tests and visual/device validation as distinct
-states.
+literals and localized launcher strings (including exact `OpenI2Pd` visible
+labels and frozen identifiers). They do not render assets or prove runtime
+appearance. Prepare and run the relevant checks only in authorized manual CI;
+verify contrast, theme switching, monochrome/8/16/256/truecolor terminals,
+Android adaptive/monochrome icons and device screens separately. Record source
+review, prepared tests and visual/device validation as distinct states.

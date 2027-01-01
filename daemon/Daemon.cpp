@@ -1979,7 +1979,7 @@ namespace util
 			// use stdout -- default
 		}
 
-		LogPrint (eLogNone, "openi2pd v", VERSION, " (", I2P_VERSION, ") starting...");
+		LogPrint (eLogNone, "OpenI2Pd v", VERSION, " (", I2P_VERSION, ") starting...");
 
 		bool precomputation;
 		i2p::config::GetOption ("precomputation.elgamal", precomputation);

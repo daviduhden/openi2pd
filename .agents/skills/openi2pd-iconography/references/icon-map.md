@@ -40,9 +40,12 @@ Use with `SKILL.md`. The normative reference is
   `VERSIONINFO`/icon resources and `i2pd.exe` fallback; Linux hicolor and
   desktop `Icon=openi2pd`; MkDocs light sidebar logo/contrast; TUI text roles,
   no bitmap; FreeDOS ASCII-only.
-- Accessibility: localized accessible names all four locales; decorative
-  icons marked decorative; 3:1 meaningful icon/focus contrast; no color-only
-  state; large text/font scaling; RTL/long translations.
+- Accessibility: localized accessible names all four locales using exact
+  `OpenI2Pd` for the product display name; SVG accessible titles use
+  `OpenI2Pd`; decorative icons marked decorative; 3:1 meaningful icon/focus
+  contrast; no color-only state; large text/font scaling; RTL/long
+  translations. Technical icon filenames/IDs remain unchanged; supplied
+  vector wordmark artwork and `logo-original.png` remain unchanged.
 - Status icons pair with text/shape cues: connected/success, disconnected/
   error, warning/degraded, tunnel/network, download/upload, verified/
   encrypted/unverified, focus/selection, disabled.

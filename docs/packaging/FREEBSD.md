@@ -6,7 +6,7 @@ and license details.
 # FreeBSD portability status
 
 FreeBSD is **not supported** as a release platform. The development
-tree has an opt-in CMake path. There is no published openi2pd port or
+tree has an opt-in CMake path. There is no published OpenI2Pd port or
 `pkg` package. Source review only. Build and runtime tests are pending.
 
 ## Build and configuration

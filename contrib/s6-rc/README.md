@@ -2,12 +2,12 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: README.
+OpenI2Pd: README.
 
-Documents the s6-rc source definition for the openi2pd router.
+Documents the s6-rc source definition for the OpenI2Pd router.
 -->
 
-# openi2pd under s6-rc
+# OpenI2Pd under s6-rc
 
 `source/i2pd` is an s6-rc *source definition*, not a live s6 service
 directory. It is compiled into a service database with `s6-rc-compile`; s6-rc

@@ -2,9 +2,9 @@
  * See the LICENSE file at the top of the project tree for copyright
  * and license details.
  *
- * openi2pd: version.
+ * OpenI2Pd: version.
  *
- * Defines openi2pd, I2P protocol and network version constants together
+ * Defines OpenI2Pd, I2P protocol and network version constants together
  * with the stringification macros used for RouterInfo and
  * administrative output.
  *
@@ -23,11 +23,15 @@
 
 #define I2PD_VERSION_MAJOR 4
 #define I2PD_VERSION_MINOR 3
-#define I2PD_VERSION_MICRO 0
+#define I2PD_VERSION_MICRO 1
 #define I2PD_VERSION_PATCH 0
 #define I2PD_VERSION MAKE_VERSION (I2PD_VERSION_MAJOR, I2PD_VERSION_MINOR, I2PD_VERSION_MICRO)
 
 #define VERSION I2PD_VERSION
+
+#define I2PD_PRODUCT_DISPLAY_NAME "OpenI2Pd"
+#define I2PD_PRODUCT_IDENTIFIER "openi2pd"
+#define I2PD_PRODUCT_VERSION I2PD_VERSION
 
 #define I2PD_NET_ID 2
 

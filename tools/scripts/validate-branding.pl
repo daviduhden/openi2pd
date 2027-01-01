@@ -212,7 +212,7 @@ sub check_desktop_entry {
                   && $value =~ /(?:^|;)i2pd-tui;/x && $value =~ /;$/x;
                 next;
             }
-            my $token = $field eq 'GenericName' ? 'I2P' : 'openi2pd';
+            my $token = $field eq 'GenericName' ? 'I2P' : 'OpenI2Pd';
             launcher_error("desktop $key") unless $value =~ /\b$token\b/x;
         }
     }
@@ -259,11 +259,11 @@ my @windows_message_names =
 sub check_windows_shortcuts {
     my ( $icons, $messages ) = @_;
     my %targets = (
-        Router  => [ 'openi2pd',        '{app}\i2pd.exe',     'RouterHint',  undef ],
-        Console => [ 'openi2pd TUI',    '{app}\i2pd-tui.exe', 'ConsoleHint', 'Tui' ],
-        Mail    => [ 'openi2pd Mail',   '{app}\i2pd-mail.exe', 'MailHint',   'Mail' ],
-        Irc     => [ 'openi2pd IRC',    '{app}\i2pd-irc.exe', 'IrcHint',    'Irc' ],
-        Manual  => [ 'openi2pd Manual', '{win}\hh.exe',       'ManualHint',  undef ],
+        Router  => [ 'OpenI2Pd',        '{app}\i2pd.exe',     'RouterHint',  undef ],
+        Console => [ 'OpenI2Pd TUI',    '{app}\i2pd-tui.exe', 'ConsoleHint', 'Tui' ],
+        Mail    => [ 'OpenI2Pd Mail',   '{app}\i2pd-mail.exe', 'MailHint',   'Mail' ],
+        Irc     => [ 'OpenI2Pd IRC',    '{app}\i2pd-irc.exe', 'IrcHint',    'Irc' ],
+        Manual  => [ 'OpenI2Pd Manual', '{win}\hh.exe',       'ManualHint',  undef ],
         Readme  => [ 'Readme',          '{app}\Readme.txt',   'ReadmeHint',  undef ],
     );
     my %expected_names = map { $targets{$_}[0] => 1 } keys %targets;
@@ -291,7 +291,7 @@ sub check_windows_shortcuts {
         for my $lang (qw(en es ru zhHans)) {
             my $key = "$lang.$hint";
             launcher_error("installer $key")
-              unless ( $messages->{$key} // '' ) =~ /\bopeni2pd\b/x;
+              unless ( $messages->{$key} // '' ) =~ /\bOpenI2Pd\b/x;
         }
     }
     return;
@@ -322,7 +322,11 @@ sub check_windows_core_resources {
     launcher_error('Windows application icon')
       unless $rc =~ /^MAINICON\h+ICON\h+"openi2pd\.ico"$/mx;
     launcher_error('Windows product name')
-      unless $version =~ /^\h*VALUE\h+"ProductName",\h*"openi2pd"$/mx;
+      unless $version =~ /^\h*VALUE\h+"ProductName",\h*"OpenI2Pd"$/mx;
+    launcher_error('Windows company name')
+      unless $version =~ /^\h*VALUE\h+"CompanyName",\h*"OpenI2Pd"$/mx;
+    launcher_error('Windows file description')
+      unless $version =~ /^\h*VALUE\h+"FileDescription",\h*"OpenI2Pd I2P router"$/mx;
     return;
 }
 
@@ -348,7 +352,9 @@ sub check_windows_optional_resource {
     my ( $description, $original, $internal, $define, $ico ) = @$spec;
     my $text = launcher_source($rel);
     launcher_error("$rel product name")
-      unless $text =~ /^\h*VALUE\h+"ProductName",\h*"openi2pd"$/mx;
+      unless $text =~ /^\h*VALUE\h+"ProductName",\h*"OpenI2Pd"$/mx;
+    launcher_error("$rel company name")
+      unless $text =~ /^\h*VALUE\h+"CompanyName",\h*"OpenI2Pd"$/mx;
     launcher_error("$rel file description")
       unless $text =~ /^\h*VALUE\h+"FileDescription",\h*"\Q$description\E"$/mx;
     launcher_error("$rel original filename")
@@ -372,15 +378,15 @@ sub check_windows_optional_resource {
 sub check_windows_optional_resources {
     my %optional_resources = (
         'Win32/ResourceTui.rc2' => [
-            'openi2pd terminal user interface', 'i2pd-tui.exe',
+            'OpenI2Pd terminal user interface', 'i2pd-tui.exe',
             'i2pd-tui', 'I2PD_APP_ICON_TUI', 'openi2pd-tui.ico',
         ],
         'Win32/ResourceMail.rc2' => [
-            'openi2pd mail client', 'i2pd-mail.exe',
+            'OpenI2Pd mail client', 'i2pd-mail.exe',
             'i2pd-mail', 'I2PD_APP_ICON_MAIL', 'openi2pd-mail.ico',
         ],
         'Win32/ResourceIrc.rc2' => [
-            'openi2pd IRC client', 'i2pd-irc.exe',
+            'OpenI2Pd IRC client', 'i2pd-irc.exe',
             'i2pd-irc', 'I2PD_APP_ICON_IRC', 'openi2pd-irc.ico',
         ],
     );
@@ -398,12 +404,14 @@ sub check_windows_installer_identity {
         AppID                => '{{09F80FCB-ED87-4A5E-8539-16C38DFEC7F8}',
         AppName              => '{#I2Pd_AppName}',
         DefaultDirName       => '{pf}\Open I2Pd',
-        DefaultGroupName     => 'openi2pd',
+        DefaultGroupName     => 'OpenI2Pd',
         OutputBaseFilename   => 'setup_open-i2pd_v{#I2Pd_TextVer}',
         UninstallDisplayIcon => '{app}\i2pd.exe',
     );
     launcher_error('installer product name')
-      unless $setup =~ /^\#define\h+I2Pd_AppName\h+"openi2pd"$/mx;
+      unless $setup =~ /^\#define\h+I2Pd_AppName\h+"OpenI2Pd"$/mx;
+    launcher_error('installer publisher')
+      unless $setup =~ /^\#define\h+I2Pd_Publisher\h+"OpenI2Pd contributors"$/mx;
     for my $key ( sort keys %identity ) {
         launcher_error("installer $key")
           unless ( $settings->{$key} // '' ) eq $identity{$key};
@@ -488,7 +496,7 @@ sub check_windows_launchers {
     check_windows_installer_identity( $setup, $settings );
     check_windows_shortcuts( $icons, $messages );
     check_windows_installer_icons($setup);
-    if ( index( $icons->{'openi2pd Manual'} // '',
+    if ( index( $icons->{'OpenI2Pd Manual'} // '',
             'Parameters: """{app}\openi2pd.chm"""' ) < 0 )
     {
         launcher_error('manual shortcut target');
@@ -1461,9 +1469,10 @@ Read-only validator for the visual identity. It fails when:
 
 =item *
 
-the desktop entry or Windows shortcuts lose their localized labels,
-target the wrong executable, drop the application icon or product name, or
-reference an unexpected shortcut, icon or installer fallback;
+the desktop entry or Windows shortcuts lose their localized `OpenI2Pd`
+labels, target the wrong executable, drop the application icon, product name,
+publisher or PE identity, or reference an unexpected shortcut, icon or
+installer fallback;
 
 =item *
 

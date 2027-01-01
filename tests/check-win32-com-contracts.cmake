@@ -104,7 +104,7 @@ function(check_win32_com_contracts netstate_cpp netstate_h app_cpp daemon_cpp ou
       "nid.uID = ID_TRAY_ICON;"
       "Shell_NotifyIconW (NIM_ADD, &nid)"
       "Shell_NotifyIconW (NIM_DELETE, &nid)"
-      "static constexpr wchar_t WindowTitle[] = L\"openi2pd\";"
+      "static constexpr wchar_t WindowTitle[] = L\"OpenI2Pd\";"
       "FindWindowW (I2PD_WIN32_CLASSNAME, WindowTitle)"
       "CreateWindowW (I2PD_WIN32_CLASSNAME, WindowTitle,"
       "g_Window.store (window);"
@@ -118,7 +118,7 @@ function(check_win32_com_contracts netstate_cpp netstate_h app_cpp daemon_cpp ou
       "const auto window = g_Window.load ();"
       "owner != GetCurrentProcessId ()"
       "if (const auto window = OwnedWindow ()) PostMessageW (window, WM_ROUTER_ERROR, 0, 0);"
-      "CopyWindowText (nid.szInfo, tr (\"openi2pd encountered an error. Check the local log.\"))"
+      "CopyWindowText (nid.szInfo, tr (\"OpenI2Pd encountered an error. Check the local log.\"))"
       "Shell_NotifyIconW (NIM_MODIFY, &nid)"
       "i2p::log::SetThrowFunction ({ });"
       "DestroyWindow (window);"
@@ -298,7 +298,7 @@ foreach(mutation IN ITEMS
     string(REPLACE "if (!isDaemon) i2p::win32::StopWin32App" "i2p::win32::StopWin32App"
       mutated_daemon "${mutated_daemon}")
   elseif(mutation STREQUAL "title")
-    string(REPLACE [=[WindowTitle[] = L"openi2pd"]=] [=[WindowTitle[] = L"Other"]=]
+    string(REPLACE [=[WindowTitle[] = L"OpenI2Pd"]=] [=[WindowTitle[] = L"Other"]=]
       mutated_app "${mutated_app}")
   elseif(mutation STREQUAL "foreign-window")
     string(REPLACE "const auto window = OwnedWindow ();"

@@ -169,7 +169,7 @@ namespace config
 		optionsRegistered = true;
 
 		options_description general ("General options");
-		general.add_options () ("help", "Show this message") ("version", "Show openi2pd version") ("conf",
+		general.add_options () ("help", "Show this message") ("version", "Show OpenI2Pd version") ("conf",
 			value<std::string> ()->default_value (""),
 			"Path to main i2pd config file (default: try " path_to_file (i2pd.conf) ")") ("tunconf",
 			value<std::string> ()->default_value (""),
@@ -511,7 +511,7 @@ namespace config
 		options_description upnp ("UPnP options");
 		upnp.add_options () ("upnp.enabled", value<bool> ()->default_value (upnp_default),
 			"Enable or disable UPnP: automatic port forwarding") ("upnp.name",
-			value<std::string> ()->default_value ("openi2pd"), "Name openi2pd appears in UPnP forwarding list");
+			value<std::string> ()->default_value ("openi2pd"), "Name OpenI2Pd appears in UPnP forwarding list");
 
 		options_description precomputation ("Precomputation options");
 		precomputation.add_options () ("precomputation.elgamal",
@@ -806,7 +806,7 @@ namespace config
 		std::string RenderInformationalResponse (CmdlineOutcome outcome)
 		{
 			std::ostringstream text;
-			text << "openi2pd version " << I2PD_VERSION << " (" << I2P_VERSION << ")\n";
+			text << I2PD_PRODUCT_DISPLAY_NAME " version " << I2PD_VERSION << " (" << I2P_VERSION << ")\n";
 			if (outcome == CmdlineOutcome::Help)
 			{
 				text << m_OptionsDesc;

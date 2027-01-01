@@ -5,9 +5,9 @@ and license details.
 
 # openi2pd-git base packages (Artix Linux)
 
-This directory builds rolling git packages for Artix without a systemd
-dependency. The split packages mirror the stable base layout and provide
-and conflict with its names:
+This directory builds rolling git packages for OpenI2Pd on Artix without a
+systemd dependency. The split packages mirror the stable base layout and
+provide and conflict with its names:
 
 - `openi2pd-git` is the router daemon and base configuration/certificates,
   with `sysusers.d`/`tmpfiles.d` policy applied by Artix `esysusers` and
@@ -21,7 +21,9 @@ and conflict with its names:
   switching variants.
 
 The source is the `openi2pd` git repository pinned to the reviewed commit in
-the `#commit=` source fragment, with no fixed source checksum (`SKIP`).
+the `#commit=` source fragment, with no fixed source checksum (`SKIP`). The
+reviewed commit and static `pkgver` pin remain unchanged during 4.3.1
+preparation until a reviewed refresh is published.
 `pkgver()` removes the `v` tag prefix and emits
 `RELEASE.rREVISION.gHASH` during a build; the static `pkgver` and `.SRCINFO`
 hold the product release base used by metadata synchronization. Refresh

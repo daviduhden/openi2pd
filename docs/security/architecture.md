@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: security architecture.
+OpenI2Pd: security architecture.
 
 Documents the security architecture overview.
 
@@ -10,7 +10,7 @@ Documents the security architecture overview.
 
 # Security architecture overview
 
-openi2pd combines a native router core with optional supervised workers
+OpenI2Pd combines a native router core with optional supervised workers
 and platform-native isolation. The current source tree separates opt-in
 logging, fixed router storage, hash-named artifact/private-input storage,
 torrent payload/state storage, Linux direct SSU2/NTCP2 sockets, router

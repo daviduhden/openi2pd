@@ -2,15 +2,15 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: torrents rpc.
+OpenI2Pd: torrents rpc.
 
 Documents project documentation.
 
 -->
 
-# Torrents JSON-RPC API (openi2pd)
+# Torrents JSON-RPC API (OpenI2Pd)
 
-> **openi2pd fork:** the former browser console and its static assets were
+> **OpenI2Pd fork:** the former browser console and its static assets were
 > removed. This page documents the optional, loopback-only,
 > Transmission-compatible JSON-RPC surface. The native `i2pd-tui` Torrents view
 > is the supported administration path. The RPC is not a web interface.

@@ -65,7 +65,8 @@ and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md) s
 - [`../../../RELEASE.md`](../../../RELEASE.md) — release notes and the
   maintainer publication checklist.
 - [`../../../docs/releases/4.3.0.md`](../../../docs/releases/4.3.0.md)
-  — current published 4.3.0 release record.
+  — latest published 4.3.0 release record; 4.3.1 preparation is in progress
+  with no published 4.3.1 tag, artifacts or results yet.
 - [`../../../docs/releases/4.2.0.md`](../../../docs/releases/4.2.0.md)
   — previous published 4.2.0 evidence and artifact baseline.
 - [`../../../docs/release/4.1.0-readiness.md`](../../../docs/release/4.1.0-readiness.md)
@@ -164,6 +165,21 @@ skill without abandoning pending tasks.
 - Keep historical diagnostics and old release entries intact. Update the
   current readiness, changelog, compatibility and security statements only
   with evidence tied to the candidate SHA.
+- Use exact `OpenI2Pd` in current release titles, new release notes, changelog
+  entries, visible labels, dialogs/notifications/About/accessibility text,
+  localized strings/store metadata, documentation prose and man-page visible
+  prose. Technical identifiers, executables (`i2pd`, `i2pd-tui`, `i2pd-mail`,
+  `i2pd-irc`, `i2pdctl`), package names/revisions, artifact/archive names,
+  paths, `OPENI2PD_*` variables, repository/workflow names, IDs,
+  `dev.uhden.i2pd`, the frozen `open-i2pd` token and existing `OpenI2Pd`
+  technical identifiers remain unchanged; never global-replace lowercase
+  `openi2pd`. Historical prose, release notes, changelog entries,
+  audit/provenance records, prior tags and artifacts retain original spelling.
+  Keep the supplied canonical vector wordmark/logo artwork and
+  `logo-original.png` unchanged (no vector-wordmark redesign or retyping in
+  this release); terminal live-text marks and SVG accessible titles use
+  `OpenI2Pd`. Generate social-preview raster artifacts only in authorized CI,
+  never locally or in static-only sessions.
 - Keep `RELEASE.md` and the GitHub release body unwrapped: one paragraph or
   list item per source line, with blank lines between blocks and code
   fences/tables preserved, so GitHub does not insert hard line breaks into
@@ -171,18 +187,19 @@ skill without abandoning pending tasks.
 
 ## Known issues and decisions
 
-- Release visual hygiene (2026-12-31, static): release/readme/social/store
+- Release visual hygiene (2027-01-01, static): release/readme/social/store
   presentation uses canonical assets under `assets/branding/` and the
   byte-identical docs mirror, with no external tracking pixels, counters,
   external fonts/icon fonts, badge bloat or unverified claims. GitHub social
   preview source is `assets/branding/github/social-preview.svg` (1280×640);
-  rasterization and manual upload require authorized maintainer tooling and
-  explicit authorization, never local static generation. Keep Fastlane title
-  `openi2pd` and sanitized current openi2pd screenshots/metadata (no old
-  purple i2pd web-console imagery or private data); editorial/store/platform
-  visual acceptance remains pending until actually performed. Preserve the
-  untouched supplied `logo-original.png` provenance/C2PA disclosure and
-  canonical palette/lockup checks in manual CI.
+  raster generation occurs only in authorized CI, never locally or in
+  static-only sessions, and upload requires explicit authorization. Keep
+  Fastlane title `OpenI2Pd` and sanitized current OpenI2Pd
+  screenshots/metadata (no old purple i2pd web-console imagery or private
+  data); editorial/store/platform visual acceptance remains pending until
+  actually performed. Preserve the untouched supplied `logo-original.png`
+  provenance/C2PA disclosure, canonical palette/lockup checks in manual CI
+  and the supplied vector wordmark artwork unchanged.
 
 Use sign_release=false for preliminary Android checks. The production
 unsigned artifact requires sign_release=true. Dispatch the full signing
@@ -214,6 +231,12 @@ passed packaging-metadata `53098103552`, Homebrew `53098398827`, Arch/Artix
 at `961eda9e565704097937ad268c14cd5a29733c4d` with run `53114167482` without moving the tag. CodeQL default setup remains
 `state=not-configured` (disabled 2026-12-31); any future campaign still needs
 per-prompt authorization and exact-SHA evidence.
+
+- Current release state (2027-01-01, static): 4.3.0 is the latest published
+  release and 4.3.1 preparation is in progress; no 4.3.1 tag, artifact,
+  validation result, readiness claim or published notes exist yet. Preserve
+  the historical 4.3.0 evidence below and do not present preparation as
+  validation or publication.
 
 - openi2pd 4.3.0 is published at
   <https://github.com/daviduhden/openi2pd/releases/tag/v4.3.0> with 104

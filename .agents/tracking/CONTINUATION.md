@@ -5,6 +5,40 @@ and license details.
 
 # Resume work
 
+## Release handoff — January 1, 2027 (OpenI2Pd 4.3.1 preparation)
+
+- Baseline: `main` at `a4f41144079c101b25a16f436e57f09affb698ee` (`origin/main`)
+  with `v4.3.0` published stable/latest and immutable (tag object
+  `f10597a4aa577bb576b607ceaa308306e1ce0616` on
+  `089cd1795af0a3ed90bff25fcda3a1b0bda32d08`, 104 assets).
+- Work package: `REL-4501` / `BRAND-4501` / pending `VALIDATION-4538`.
+  The working tree contains the static OpenI2Pd 4.3.1 maintenance
+  preparation: exact visible `OpenI2Pd` across current human-readable UI/
+  metadata/docs/policy while technical identifiers, byte-identical branding
+  mirrors/aliases and `logo-original.png` stay unchanged; product/Android/
+  package metadata 4.3.1 (Android base `4030100`, arm64 `4030103`, x86_64
+  `4030104`, universal `4030105`); `4.3.1 -> 4.3.0` predecessor rule and
+  v4.3.0 recovery baseline; CI `github-social-preview` artifact in
+  `validation.yml`; prepared 4.3.1 notes/checklist/security/roadmap/docs/
+  skills/tracking. Arch/Artix/Homebrew/RPM `source.sha256` pins remain
+  4.3.0 until verified post-publication metadata write.
+- All eight implementation subagents completed and were integrated; all
+  eight read-only reconnaissance reports were received. Static-only checks
+  and manual diff review only; no local build/test/validator/script/
+  renderer ran. No `v4.3.1` tag or artifact exists yet.
+- Next concrete actions: commit/push the integrated candidate, freeze its
+  exact SHA, dispatch all required manual workflows (including
+  `validation.yml` with `perl_style=true` for the social-preview artifact,
+  Android `android_ui=true` + `sign_release=true` with protected approval,
+  `release-preparation.yml` `long_soak=true`, `security.yml` base `v4.3.0`,
+  packaging/derivatives and Homebrew pre-publication lanes), resolve any
+  failures and rerun on the frozen SHA, verify/extract artifacts and
+  aggregate checksums, tag/publish/verify stable/latest `v4.3.1`, then run
+  `packaging-metadata.yml` write mode with the verified 4.3.1 source digest,
+  apply/validate metadata and tap sync, and update release notes/checklist/
+  tracking without moving either tag. Download `github-social-preview` from
+  the green validation run for manual upload.
+
 ## Release handoff — January 1, 2027 (openi2pd 4.3.0 published)
 
 - Final validated main commit before the post-release metadata/docs commit:

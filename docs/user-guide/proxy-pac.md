@@ -2,12 +2,12 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: Proxy auto-configuration helper.
+OpenI2Pd: Proxy auto-configuration helper.
 -->
 
 # Browser proxy auto-configuration
 
-openi2pd does not run a web proxy-configuration server. A reviewed,
+OpenI2Pd does not run a web proxy-configuration server. A reviewed,
 local-only Proxy Auto-Configuration (PAC) template is shipped at
 [`contrib/proxyscript/i2pProxy.pac`](https://github.com/daviduhden/openi2pd/blob/main/contrib/proxyscript/i2pProxy.pac).
 

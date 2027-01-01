@@ -2,7 +2,7 @@
  * See the LICENSE file at the top of the project tree for copyright
  * and license details.
  *
- * openi2pd: ResourceMail.
+ * OpenI2Pd: ResourceMail.
  *
  * Defines the application icon and English (United States) VERSIONINFO
  * block for i2pd-mail.exe. File and product versions derive from
@@ -48,13 +48,13 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "CompanyName", "openi2pd"
-            VALUE "FileDescription", "openi2pd mail client"
+            VALUE "CompanyName", "OpenI2Pd"
+            VALUE "FileDescription", "OpenI2Pd mail client"
             VALUE "FileVersion", I2PD_VERSION
             VALUE "InternalName", "i2pd-mail"
             VALUE "LegalCopyright", "Copyright (C) 2013-2026, The PurpleI2P Project; Copyright (C) 2026, David Uhden Collado"
             VALUE "OriginalFilename", "i2pd-mail.exe"
-            VALUE "ProductName", "openi2pd"
+            VALUE "ProductName", "OpenI2Pd"
             VALUE "ProductVersion", I2PD_VERSION
         END
     END

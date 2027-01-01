@@ -2,7 +2,7 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: Security policy.
+OpenI2Pd: Security policy.
 -->
 
 # Security policy
@@ -10,25 +10,27 @@ openi2pd: Security policy.
 ## Supported versions
 
 Security fixes are developed and integrated on `main`. The latest published
-stable release is **4.2.0**; it is the current security-supported release.
-The development tree identifies itself as **4.3.0**, which is a release
-candidate pending final validation and publication. No `v4.3.0` tag or
-release artifacts exist yet. The candidate contains static security and
-storage hardening (including Linux cgroup/namespace wiring, Windows desktop
-session shutdown, immutable I2PControl TLS leaves and JSON-RPC validation,
-mail/TUI memory wiping and Android internal-first storage migration); none
-of it is validated as a release until the manual campaign completes.
+stable release is **4.3.0**; it is the current security-supported release.
+The development tree identifies itself as **4.3.1**, a maintenance release
+candidate in preparation and pending final validation and publication. No
+`v4.3.1` tag or release artifacts exist yet. The published 4.3.0 release
+included the static security and storage hardening (including Linux
+cgroup/namespace wiring, Windows desktop session shutdown, immutable
+I2PControl TLS leaves and JSON-RPC validation, mail/TUI memory wiping and
+Android internal-first storage migration). Subsequent fixes on `main` and
+the 4.3.1 candidate are not validated as a release until the manual campaign
+completes.
 
 | Version or branch | Security updates |
 |---|---|
 | `main` | Yes. Development and security fixes land on `main`. |
-| `v4.2.0` | Latest published stable release. Fixes ship as new immutable `vX.Y.Z` tags on validated `main` commits. |
-| `v4.1.0` and older tags or versions | No. Older release lines and version branches are not maintained. |
+| `4.3.1` (preparation) | Maintenance candidate on `main`; security fixes are integrated on `main`. No `v4.3.1` tag or release artifacts exist yet. |
+| `v4.3.0` | Latest published stable release. Fixes ship as new immutable `vX.Y.Z` tags on validated `main` commits. |
+| `v4.2.0` and older tags or versions | No. Older release lines and version branches are not maintained. |
 
 Stable releases are identified by immutable annotated `vX.Y.Z` tags on
 validated `main` commits. The repository does not maintain release or
-version branches. Version 4.0.0 was the first stable release under the
-openi2pd name.
+version branches. Version 4.0.0 was the first stable release of the project.
 
 ## Report a vulnerability
 
@@ -76,7 +78,7 @@ the build, packaging and service definitions.
 The project depends on external components such as Boost, OpenSSL/LibreSSL,
 zlib, MiniUPnPc, ncurses, Gradle, Android Gradle Plugin, AndroidX, Material
 and vcpkg packages. Report vulnerabilities in those projects to their
-upstream maintainers. If the issue also affects how openi2pd pins, packages
+upstream maintainers. If the issue also affects how OpenI2Pd pins, packages
 or configures a dependency, report it privately here as well. The maintained
 dependency floors are listed in [docs/dependencies.md](docs/dependencies.md).
 
@@ -102,10 +104,10 @@ of the inventory and the signer independently, especially before replacing
 an Android app. A matching digest detects changed bytes; it does not by
 itself prove who produced them.
 
-Do not use 4.2.0 checksums or Android signatures for 4.3.0 candidate builds.
-The 4.2.0 Android package ID is `dev.uhden.i2pd`; updates require the same
-package ID, production signing identity and a newer version code. The
-pending 4.3.0 candidate is not a published release.
+Do not reuse 4.2.0 or 4.3.0 checksums or Android signatures for 4.3.1
+candidate builds. The Android package ID remains `dev.uhden.i2pd`; updates
+require the same package ID, production signing identity and a newer version
+code. The pending 4.3.1 candidate is not a published release.
 
 ### Protect keys, state and local access
 
@@ -121,12 +123,12 @@ Publishing a destination or reusing its keys can link activity across
 sessions. Treat `i2pcontrol.passwd`, operator-provisioned I2PControl TLS
 certificate/key leaves and opt-in `sybil-analysis/` files as private
 secrets and never place them in logs, issues or package artifacts. In the
-pending 4.3.0 candidate, provisioned I2PControl TLS leaves are immutable
-input and Android router data defaults to app-internal storage with a
-one-time validated migration from a legacy external directory; back up
-router keys before clearing app storage and keep the existing installation
-until migration status is verified. Device and runtime validation remain
-pending.
+published 4.3.0 release and current 4.3.1 development tree, provisioned
+I2PControl TLS leaves are immutable input and Android router data defaults
+to app-internal storage with a one-time validated migration from a legacy
+external directory; back up router keys before clearing app storage and keep
+the existing installation until migration status is verified. Device and
+runtime validation remain pending.
 
 Keep administrative listeners local: the TUI IPC endpoint is a mode `0600`
 Unix socket or a protected Windows named pipe, and the HTTP administrative
@@ -181,5 +183,5 @@ values with placeholders and share only the minimum sanitized evidence. See
 - [Memory-safety and concurrency audit](docs/security/memory-safety-2026.md)
 - [Administration and recovery](docs/administration/README.md)
 - [Installation and upgrade safety](docs/user-guide/install.md)
-- [Release notes](docs/releases/4.2.0.md) and
-  [pending 4.3.0 candidate notes](docs/releases/4.3.0.md)
+- [4.3.0 release notes](docs/releases/4.3.0.md) and
+  [pending 4.3.1 candidate notes](docs/releases/4.3.1.md)

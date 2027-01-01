@@ -1,7 +1,7 @@
 # See the LICENSE file at the top of the project tree for copyright
 # and license details.
 #
-# openi2pd: control.
+# OpenI2Pd: control.
 #
 # Debian control metadata for the architecture-specific static i2pd package
 # built with musl and bundled OpenSSL, Boost, zlib and miniupnpc.
@@ -10,7 +10,7 @@
 Source: i2pd
 Section: net
 Priority: optional
-Maintainer: openi2pd maintainers <daviduhden@users.noreply.github.com>
+Maintainer: OpenI2Pd maintainers <daviduhden@users.noreply.github.com>
 Build-Depends: debhelper-compat (= 13)
 Standards-Version: 4.7.4
 Homepage: https://github.com/daviduhden/openi2pd
@@ -21,8 +21,8 @@ Architecture: amd64 arm64 armhf i386 s390x
 Pre-Depends: ${misc:Pre-Depends}, init-system-helpers (>= 1.54~)
 Depends: adduser, ${misc:Depends}
 Recommends: ca-certificates, logrotate
-Description: Full-featured C++ implementation of I2P client (static build)
+Description: OpenI2Pd static build of the C++ I2P client
  I2P (Invisible Internet Protocol) is a universal anonymous network layer.
  .
- This package ships a fully static binary (musl, bundled OpenSSL, Boost,
- zlib and miniupnpc) that does not depend on the distribution release.
+ This package ships a fully static OpenI2Pd binary (musl, bundled OpenSSL,
+ Boost, zlib and miniupnpc) that does not depend on the distribution release.

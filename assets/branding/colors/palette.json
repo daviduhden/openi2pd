@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1.0.0",
   "source": "assets/branding/colors.md",
-  "description": "Machine-readable openi2pd palette, core brand accents and semantic light, dark, high-contrast and OLED roles.",
+  "description": "Machine-readable OpenI2Pd palette, core brand accents and semantic light, dark, high-contrast and OLED roles.",
   "provenance": {
     "referenceArtwork": "assets/branding/logo-original.png",
     "referenceSha256": "9e8dc2d7a8e330112f28011ebfe993871a01e9cd8be70c8cb85cb29c0d76112f",

@@ -37,7 +37,7 @@ source-level implementation only; no device migration run is claimed here.
 ## Before an update or device change
 
 Android can remove app-specific files when you clear storage or uninstall.
-openi2pd disables Android app backup and excludes its data from backup and
+OpenI2Pd disables Android app backup and excludes its data from backup and
 device transfer. A routine in-place update with the same package ID and
 trusted signer preserves the app's data in normal use. A fresh installation
 can create a new identity.
@@ -96,7 +96,7 @@ protection covers app screens and dialogs that Android can protect;
 notifications and other apps are outside that protection. The
 [Android visual rules](../../design/BRAND-GUIDELINES.md#android-material-3-expressive-rules)
 and [design-system mapping](../../design/DESIGN-SYSTEM.md#role-mapping-to-android-material-3-expressive)
-describe how these choices preserve contrast, the openi2pd brand accent and
+describe how these choices preserve contrast, the OpenI2Pd brand accent and
 accessibility labels. Keep private data out of any screenshot or store
 metadata. **Mail**,
 **IRC**, **Logs**, **Address book** and **Runtime administration** screens

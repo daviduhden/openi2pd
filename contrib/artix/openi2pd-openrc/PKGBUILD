@@ -1,19 +1,19 @@
 # See the LICENSE file at the top of the project tree for copyright
 # and license details.
 #
-# openi2pd: PKGBUILD (Artix Linux OpenRC service).
+# OpenI2Pd: PKGBUILD (Artix Linux OpenRC service).
 #
 # Installs only the OpenRC runscript and conf.d defaults from the
 # upstream release archive. The runscript is adapted to Artix's
 # /usr/bin/openrc-run interpreter path; the service is not enabled or
 # started at install time.
 #
-# Maintainer: openi2pd maintainers <daviduhden@users.noreply.github.com>
+# Maintainer: OpenI2Pd maintainers <daviduhden@users.noreply.github.com>
 
 pkgname=openi2pd-openrc
 pkgver=4.3.0
 pkgrel=1
-pkgdesc='OpenRC init script for openi2pd'
+pkgdesc='OpenRC init script for OpenI2Pd'
 arch=('any')
 url='https://github.com/daviduhden/openi2pd'
 license=('BSD-3-Clause')

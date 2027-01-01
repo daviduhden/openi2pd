@@ -57,11 +57,13 @@ the exported `SOURCE_REVISION`, `SOURCE_ARCHIVE` and `SOURCE_DATE_EPOCH`
 variables from `dist/source-reproducibility.txt`; the source archive is
 verified by decompressing to a temporary file before `git get-tar-commit-id`
 (avoiding a gzip SIGPIPE hazard under `pipefail`). These validation archives
-are separate from the tracked `contrib/rpm/source.sha256`, which pins the
-published 4.3.0 release asset
+are separate from the tracked `contrib/rpm/source.sha256`, which currently
+pins the published 4.3.0 release asset
 (`bd49a6ab6289d3bd563976fc7b5216290132bba692a315dfc6c4d5ec6837d38a`)
-after post-publication metadata review. Never update the tracked checksum to
-match a generated tree archive. The stable and git spec `%prep` guard fails clearly
+after post-publication metadata review. The 4.3.1 preparation targets the
+next release and leaves this pin and digest unchanged until verified 4.3.1
+publication and the post-publication metadata update; do not invent a 4.3.1
+digest. Never update the tracked checksum to match a generated tree archive. The stable and git spec `%prep` guard fails clearly
 when an archive lacks the current SELinux packaging files.
 
 The published 4.1.0 source archive and its recorded checksum in the
@@ -148,9 +150,10 @@ Arch/Artix packages.
 
 The formula declares `deny_network_access!`, uses CMake/Ninja and Homebrew
 dependency prefixes (`zlib-ng-compat` for the zlib compatibility API), and
-does not download source dependencies during the build. The validation
-workflow builds the formula's published v4.3.0 release source archive, not
-a newer `main` commit. That supports an **offline source build**
+does not download source dependencies during the build. The formula and
+validation workflow remain pinned to the published v4.3.0 release source
+archive, not a newer `main` commit, until the post-publication metadata
+update for 4.3.1 after verified release publication. That supports an **offline source build**
 once Homebrew's own bottles/dependencies are installed, but it is not binary
 reproducibility:
 Homebrew prefixes (`/home/linuxbrew/.linuxbrew` or custom), Cellar version

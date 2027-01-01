@@ -8,10 +8,13 @@ Documents project documentation.
 
 -->
 
-# openi2pd packaging artwork
+# OpenI2Pd packaging artwork
 
 These files are derived from the canonical masters in `assets/branding/` and
-must not be edited by hand.
+must not be edited by hand. `open-i2pd-icon.svg` remains the byte-identical
+legacy alias of `assets/branding/symbol.svg`; its accessible title uses
+`OpenI2Pd` while all vector path geometry and technical filenames stay
+unchanged.
 
 | File | Source | Installed by CMake | Purpose |
 |---|---|---|---|
@@ -25,7 +28,8 @@ Tui component. `contrib/artwork/openi2pd-256.png` is the raster fallback
 installed as `openi2pd.png`, and `contrib/artwork/open-i2pd-icon.svg` is a
 byte-identical legacy filename kept for older packaging recipes and is
 not installed by CMake. The desktop launcher and AppStream metadata use
-the stock icon name `openi2pd`.
+the stock icon name `openi2pd` as a technical identifier; visible labels use
+the official display name `OpenI2Pd`.
 
 Regenerate with:
 

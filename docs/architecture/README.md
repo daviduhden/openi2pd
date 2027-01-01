@@ -109,8 +109,9 @@ configuration and the remaining limits of each backend.
 
 ## ADR-006 — Preserve existing identifiers
 
-Use openi2pd for the project name. Preserve upstream copyright and provenance,
-the `i2pd` executable, library identifiers and persisted paths. A later change
+Use OpenI2Pd for the project display name. Preserve upstream copyright and
+provenance, the `i2pd` executable, library identifiers and persisted paths. A
+later change
 to paths or command names needs compatibility handling for existing service
 definitions, packages and router data. See [project identity](../REBRANDING.md).
 

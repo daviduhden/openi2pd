@@ -7,8 +7,8 @@ and license details.
 
 The [changelog](CHANGELOG.md) covers delivered changes. These priorities
 describe planned work without promising a release date. The latest published
-stable release is 4.2.0; the 4.3.0 development tree is a release candidate
-pending final validation and publication.
+stable release is 4.3.0; the 4.3.1 development tree is a maintenance release
+candidate in preparation, pending final validation and publication.
 
 ## I2P compatibility
 
@@ -92,20 +92,25 @@ profiles, search and filtering, privacy controls and accessibility. Keep the
 four interface languages (English, Spanish, Russian and Simplified Chinese)
 consistent across the TUI, Android, tools and documentation. Keep public
 guides and compatibility pages current with implemented options, security
-boundaries and package status. The 4.3.0 candidate adds canonical
+boundaries and package status. The 4.3.0 release added canonical
 high-contrast/OLED tokens, contrast/semantic icon variants, TUI theme and
 `NO_COLOR` handling, Android static shortcuts and localized AppStream
 metadata; their manual visual, rendering, launcher and device checks
-remain pending and are not established by static validators.
+remain pending and are not established by static validators. The 4.3.1
+maintenance candidate updates the visible product display name to
+`OpenI2Pd` across human-readable interfaces and current documentation while
+preserving lowercase technical identifiers; validation and publication
+remain pending.
 
 ## Distribution
 
 Maintain the shared Debian-family, Fedora/RPM, Arch/Artix, OpenBSD, Linux
 Homebrew and experimental local recipes. Every distribution path should
 distinguish published artifacts from local recipes and untested targets.
-The 4.3.0 candidate adds localized AppStream metadata with the TUI component
+The 4.3.0 release added localized AppStream metadata with the TUI component
 and static-package `ca-certificates`/`logrotate` recommendations without
 optional client provider dependencies; packaging, AppStream and desktop
 validation remain pending. Follow the
-[packaging compatibility matrix](docs/packaging/COMPATIBILITY.md) and
-[release notes](docs/releases/4.3.0.md) for current status.
+[packaging compatibility matrix](docs/packaging/COMPATIBILITY.md), the
+[4.3.0 release notes](docs/releases/4.3.0.md) for the published baseline and
+the [4.3.1 release notes](docs/releases/4.3.1.md) for candidate status.

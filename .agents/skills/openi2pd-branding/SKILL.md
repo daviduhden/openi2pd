@@ -1,6 +1,6 @@
 ---
 name: openi2pd-branding
-description: Use when changing the openi2pd visual identity, logo or wordmark variants, palette sources, branding assets or mirror, README banners, social preview, or provenance records, excluding Android screen implementation and terminal theme mechanics.
+description: Use when changing the OpenI2Pd visual identity, logo or wordmark variants, palette sources, branding assets or mirror, README banners, social preview, or provenance records, excluding Android screen implementation and terminal theme mechanics.
 ---
 
 ## Maintenance & Continuous Learning
@@ -114,10 +114,30 @@ Do not let specialists run renderers, `validate-branding.pl`,
 
 ## Conventions
 
-- Official name is always lowercase `openi2pd`; `open-i2pd` is a frozen
+- Official product display name is `OpenI2Pd` (capital O, lowercase pen,
+  capital I, digit 2, capital P, lowercase d; no space/hyphen; never
+  translated). Use exact `OpenI2Pd` in current human-readable interfaces and
+  documentation: README/docs prose, TUI/CLI/Android/Windows/desktop/installer
+  visible labels, dialogs/notifications/About/accessibility text, localized
+  strings/store metadata, new release notes/changelog entries and man-page
+  visible prose. Technical identifiers retain their existing spelling and are
+  never recast by this rule: executable/tool names (`i2pd`, `i2pd-tui`,
+  `i2pd-mail`, `i2pd-irc`, `tools/i2pdctl`), package names/revisions,
+  configuration/data paths, service/unit/account names, CMake
+  targets/options/namespaces, IPC/protocol identifiers, persisted formats,
+  environment variables (`OPENI2PD_*`), repository/artifact/workflow names,
+  icon/desktop/AppStream IDs, `dev.uhden.i2pd`/namespace/actions/style
+  identifiers, Ruby `Openi2pd`/Perl `Openi2pd::` namespaces and existing
+  `OpenI2Pd` technical identifiers (`OpenI2PdAndroid`,
+  `ThemeOverlay.OpenI2Pd.*`, `Widget.OpenI2Pd.*`). `open-i2pd` is a frozen
   technical token only (syslog identity, Android data directory/log tag,
   retained Windows installer directory/artifact names and legacy packaging
-  artwork filename). Never recase or translate `openi2pd`.
+  artwork filename). Never global-replace lowercase `openi2pd`. Historical
+  prose, release notes, changelog entries, audit/provenance records, prior
+  tags and artifacts retain their original spelling. Keep the supplied
+  canonical vector wordmark/logo artwork and `logo-original.png` unchanged (no
+  redesign or retyping of the vector wordmark in this release); terminal
+  live-text marks and SVG accessible titles use `OpenI2Pd`.
 - Numeric palette values live only in `assets/branding/colors.md`; exports
   and platform files must match. The palette and machine exports define four
   theme sets: `light`, `dark`, `high-contrast` and `oled` (OLED uses pure
@@ -143,14 +163,15 @@ Do not let specialists run renderers, `validate-branding.pl`,
   safe area; the badge never replaces or obscures the core mark. Optional
   mail/IRC badges do not imply published release support.
 - README uses `assets/branding/github/banner.svg` (or horizontal lockup) with
-  alt text; social preview source is 1280×640 and is rasterized/uploaded only
-  manually in authorized tooling. No external fonts, icon fonts, tracking
+  alt text; social preview source is 1280×640; raster generation occurs only
+  in authorized CI, never locally or in static-only sessions, and upload
+  requires explicit authorization. No external fonts, icon fonts, tracking
   pixels, counters, decorative animation or badge bloat.
 - Preserve `LICENSE`, `NOTICE`, upstream provenance and technical identifiers.
   `logo-original.png` is byte-unchanged with pinned SHA-256
   `9e8dc2d7a8e330112f28011ebfe993871a01e9cd8be70c8cb85cb29c0d76112f`.
 - Screenshot hygiene: no private keys/identities/paths/tokens; no stale purple
-  i2pd web-console image presented as current openi2pd UI. Inherited upstream
+  i2pd web-console image presented as current OpenI2Pd UI. Inherited upstream
   media is listed in `docs/REBRANDING.md`.
 - `docs/assets/README.md` documents the safe mirror workflow through
   `tools/scripts/sync-branding-assets.sh`; do not run it in a static-only
@@ -169,8 +190,8 @@ Do not let specialists run renderers, `validate-branding.pl`,
   AppStream localization, rendering or device behavior; confirm the script
   before claiming coverage.
 - `debian/copyright` attributes `assets/branding/*` and the
-  `docs/assets/branding/*` mirror to the openi2pd project (David Uhden Collado
-  and project contributors) as openi2pd-provided artwork under BSD-3-Clause,
+  `docs/assets/branding/*` mirror to the OpenI2Pd project (David Uhden Collado
+  and project contributors) as OpenI2Pd-provided artwork under BSD-3-Clause,
   not upstream i2pd assets. Keep the C2PA/provenance comment and the no
   exclusive human-authorship statement for the supplied `logo-original.png`.
 - On Windows builds with a resource compiler, `i2pd.exe`, `i2pd-tui.exe`,
@@ -186,7 +207,8 @@ Do not let specialists run renderers, `validate-branding.pl`,
   Read the Docs sidebar; the body lockup uses a canonical white contrast plate
   in `docs/stylesheets/brand.css` to remain readable in light and dark themes.
 - The social preview/banner SVG sources are navy-background 1280×640/1280×360
-  path documents; no raster generation is performed locally.
+  path documents; no raster generation is performed locally or in static-only
+  sessions; social-preview raster generation occurs only in authorized CI.
 - The three guideline files are byte-identical copies in `docs/design/`,
   `assets/branding/guidelines/` and `docs/assets/branding/guidelines/`; keep
   their cross-references working in all locations and keep documentation

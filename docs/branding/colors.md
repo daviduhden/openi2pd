@@ -29,10 +29,10 @@ and packaging.
 
 | Name | Value | Role |
 |---|---|---|
-| openi2pd teal | `#00B2B4` | Network/tunnel accent |
-| openi2pd blue | `#078DE4` | Interactive/action accent |
-| openi2pd navy | `#162737` | Text and dark surfaces |
-| openi2pd white | `#FFFFFF` | Node highlights and light surfaces |
+| OpenI2Pd teal (`openi2pd-teal`) | `#00B2B4` | Network/tunnel accent |
+| OpenI2Pd blue (`openi2pd-blue`) | `#078DE4` | Interactive/action accent |
+| OpenI2Pd navy (`openi2pd-navy`) | `#162737` | Text and dark surfaces |
+| OpenI2Pd white (`openi2pd-white`) | `#FFFFFF` | Node highlights and light surfaces |
 
 The normalized teal and blue are graphic accents and do not record literal
 pixel samples from the supplied reference artwork. Do not use them as
