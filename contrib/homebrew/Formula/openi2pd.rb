@@ -186,7 +186,7 @@ class Openi2pd < Formula
   end
 
   test do
-    assert_match "openi2pd version #{version}",
+    assert_match "OpenI2Pd version #{version}",
                  shell_output("#{bin}/i2pd --version")
     assert_match "i2pd-tui #{version}",
                  shell_output("#{bin}/i2pd-tui --version")
