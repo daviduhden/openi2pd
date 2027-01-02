@@ -44,15 +44,16 @@ SHA-pinned and checkout credentials are not persisted. `.github/dependabot.yml`
 controls version updates for `github-actions`, `gradle`, `docker`, and `vcpkg`;
 alerts and security updates are separate repository settings. Dependabot
 version-update PRs have no automatic CI and require manual workflow dispatch
-on the published revision. GitHub-managed CodeQL default setup was disabled
-on 2026-12-31 (`state=not-configured`) with explicit user authorization; the
-earlier remote configuration had `actions`, `c-cpp`, `go`, `java-kotlin` and
-`ruby`, and that five-language statement is historical. Do not add an advanced
-CodeQL workflow without updating policy/checkers. Before any authorized push,
-verify `gh api repos/<owner>/<repo>/code-scanning/default-setup` read-only and
-leave commits local if automatic scanning becomes configured outside the
-authorized scope. Actions SHA pinning is required and a minimal main ruleset blocks
-deletion and non-fast-forward updates. Security
+on the published revision. GitHub-managed CodeQL default setup is enabled
+(restored 2027-01-02 with explicit user authorization) for `actions`,
+`c-cpp`, `go`, `java-kotlin` and `ruby` with the default query suite; automatic
+push/schedule CodeQL runs are expected repository security scanning and must
+be recorded and reviewed separately from manual validation evidence. Do not
+add an advanced CodeQL workflow without updating policy/checkers. Before any
+authorized push, verify `gh api
+repos/<owner>/<repo>/code-scanning/default-setup` read-only; never disable
+remote scanning to unblock a push. Actions SHA pinning is required and a
+minimal main ruleset blocks deletion and non-fast-forward updates. Security
 reporting uses `.github/SECURITY.md` and GitHub Private Vulnerability
 Reporting; maintainer procedures and administrator decisions are in
 [`../docs/security/github-security.md`](../../../../docs/security/github-security.md)

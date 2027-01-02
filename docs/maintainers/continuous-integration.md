@@ -11,10 +11,12 @@ entry workflow. No workflow should add push, pull-request, schedule or other
 automatic triggers for builds or tests, and no workflow should use
 `pull_request_target`.
 
-GitHub-managed CodeQL default setup was disabled on 2026-12-31
-(`state=not-configured`) to preserve this manual-only workflow policy and
-prevent automatic push scanning. Its history and the optional manual-only
-CodeQL procedure are described in
+GitHub-managed CodeQL default setup is enabled (restored 2027-01-02 with
+explicit user authorization for `actions`, `c-cpp`, `go`, `java-kotlin` and
+`ruby`, default query suite). Automatic push and scheduled CodeQL analysis is
+expected repository security scanning and must be recorded and reviewed;
+repository-owned build and test workflows remain manual-only. Its history and
+the optional manual-only CodeQL procedure are described in
 [GitHub security integration](../security/github-security.md#codeql-default-setup-and-manual-workflows).
 
 ## Workflow purposes

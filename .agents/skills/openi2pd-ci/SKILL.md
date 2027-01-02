@@ -146,10 +146,11 @@ workflow, build or test.
   treat a cancelled run as validation or claim no workflow was dispatched
   without checking history. Before any authorized push, check
   `gh api repos/<owner>/<repo>/code-scanning/default-setup` read-only.
-  GitHub-managed CodeQL default setup was disabled on 2026-12-31
-  (`state=not-configured`) with explicit user authorization; if it becomes
-  configured again and automatic verification is outside the authorized
-  scope, leave commits local and document the pending push.
+  GitHub-managed CodeQL default setup is enabled (restored 2027-01-02 with
+  explicit user authorization for `actions`, `c-cpp`, `go`, `java-kotlin` and
+  `ruby`, default query suite); automatic push/schedule CodeQL runs are
+  expected repository security scanning and must be recorded and reviewed,
+  while repository-owned workflows remain manual-only.
 - If a run-level log download is empty, query job IDs and retrieve each
   `gh run view RUN_ID --job JOB_ID --log` before declaring a retention gap.
   Keep partial artifacts and full logs distinct; large debug archives can
@@ -231,12 +232,14 @@ workflow, build or test.
   the `VCPKG_COMMIT` env pin and both checkout steps synchronized. CMake
   system libraries, packaging manifests, and Android SDK/NDK/CMake versions
   are manual maintenance inputs.
-- CodeQL default setup is disabled remotely (`state=not-configured` since
-  2026-12-31, with explicit user authorization) to keep workflows manual-only;
-  no `.github/workflows/codeql.yml` is committed. If a manual-only CodeQL
-  workflow is later chosen, pin `github/codeql-action` by SHA, provide
-  explicit C++/Android build commands, verify Go and Ruby extraction, and
-  update the workflow checker and CI skill before publishing.
+- CodeQL default setup is enabled remotely (`state=configured`, restored
+  2027-01-02 with explicit user authorization) for `actions`, `c-cpp`, `go`,
+  `java-kotlin` and `ruby` with the default query suite; automatic
+  push/schedule CodeQL runs are expected and recorded/reviewed, while
+  repository-owned workflows remain manual-only and no
+  `.github/workflows/codeql.yml` is committed. Never disable CodeQL or
+  dismiss alerts merely to unblock a push; use manual workflow dispatch for
+  repository-owned validation and review CodeQL results separately.
 - Private vulnerability reporting is the supported security channel and is
   linked from `.github/SECURITY.md`, `.github/ISSUE_TEMPLATE/config.yml`, and
   the documentation entry points. Keep ordinary issues enabled; never put
@@ -1004,12 +1007,14 @@ and termination stack still do not identify the failing initializer.
   empty package-owned directory.
 
 - GitHub security integration decisions (2026-12-19, static; CodeQL state
-  superseded 2026-12-31): CodeQL default setup was then active remotely with
-  `actions`, `c-cpp`, `go` and `java-kotlin`, default suite and weekly
-  schedule, and was incompatible with an advanced workflow; no CodeQL workflow
-  or SARIF upload was added then. Default setup was disabled on 2026-12-31
-  (`state=not-configured`) with explicit user authorization; treat the old
-  configured state and language list as historical.
+  superseded 2026-12-31 and restored 2027-01-02): CodeQL default setup was
+  then active remotely with `actions`, `c-cpp`, `go` and `java-kotlin`,
+  default suite and weekly schedule, and was incompatible with an advanced
+  workflow; no CodeQL workflow or SARIF upload was added then. Default setup
+  was disabled on 2026-12-31 (`state=not-configured`) and restored on
+  2027-01-02 with explicit user authorization for `actions`, `c-cpp`, `go`,
+  `java-kotlin` and `ruby` (default query suite); treat earlier disabled and
+  partial language lists as historical.
   Dependency review is exposed only through manual `security.yml` because
   automatic pull-request triggers violate the repository policy. That workflow
   also exports a manual SPDX SBOM through the asynchronous generate/fetch
@@ -1063,8 +1068,8 @@ and termination stack still do not identify the failing initializer.
   Fedora `%check` as 211 selected = 203 passed + 8 capability skips (no
   clean-group rerun), never 211/211. At that historical point CodeQL default
   setup had five languages including `ruby` (later disabled 2026-12-31,
-  `state=not-configured`); `51494472215` was a remote JS/TS configuration
-  anomaly, not a code failure. The dependency-review failure used a malformed
+  `state=not-configured`, later restored 2027-01-02); `51494472215` was a
+  remote JS/TS configuration anomaly, not a code failure. The dependency-review failure used a malformed
   39-character SHA, not full-SHA incompatibility; `security.yml` resolves
   existing refs (including all-hex names) before SHA classification and passes
   only resolved commits to the action. `check-workflows.pl` enforces block scalars,
@@ -1134,11 +1139,12 @@ and termination stack still do not identify the failing initializer.
   separate from current worktree state.
   Manual-only repository workflows do not prove a push is quiet: verify
   read-only `gh api repos/<owner>/<repo>/code-scanning/default-setup`
-  before publishing. CodeQL default setup was disabled on 2026-12-31
-  (`state=not-configured`) with explicit user authorization; if it is
-  configured again, a push can start an automatic scan outside repository
-  scope, so leave commits local and record the pending push instead of
-  disabling or reconfiguring remote security without authorization.
+  before publishing. CodeQL default setup is enabled (restored 2027-01-02
+  with explicit user authorization for `actions`, `c-cpp`, `go`,
+  `java-kotlin` and `ruby`, default query suite); automatic push/schedule
+  CodeQL runs are expected repository security scanning and must be recorded
+  and reviewed, while repository-owned workflows stay manual-only. Never
+  disable or reconfigure remote security scanning without authorization.
 
 ## Do not
 
@@ -1156,8 +1162,10 @@ and termination stack still do not identify the failing initializer.
 - Do not add `push`, `pull_request`, `schedule`, `repository_dispatch` or
   other automatic triggers. Keep entry workflows `workflow_dispatch`-only and
   restrict `workflow_call` to dedicated `reusable-*.yml` files referenced by a
-  manual workflow. This includes CodeQL and dependency-review workflows; use
-  explicit manual inputs instead of automatic pull-request triggers.
+  manual workflow. GitHub-managed CodeQL default setup is a separate
+  repository security-scanning setting (enabled 2027-01-02), not a committed
+  workflow; dependency-review remains manual with explicit inputs instead of
+  automatic pull-request triggers.
 - Do not hide a failure by deleting a test, weakening an assertion or
   suppressing warnings.
 - Follow the coordinator-only Git, worktree, commit, push and release rules owned by [AGENTS.md](../../../AGENTS.md#hard-rules). Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists. Inspect `git status`/`git diff` before editing.

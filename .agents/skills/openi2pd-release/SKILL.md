@@ -228,8 +228,11 @@ and the RPM `source.sha256` manifest were updated to the verified 4.3.0
 archive by metadata run `53097192859`; post-release commit `4aed8768c`
 passed packaging-metadata `53098103552`, Homebrew `53098398827`, Arch/Artix
 `53098420079` and Fedora `53098443070` validation, and the tap was synchronized
-at `961eda9e565704097937ad268c14cd5a29733c4d` with run `53114167482` without moving the tag. CodeQL default setup remains
-`state=not-configured` (disabled 2026-12-31); any future campaign still needs
+at `961eda9e565704097937ad268c14cd5a29733c4d` with run `53114167482` without moving the tag. GitHub-managed CodeQL default setup is enabled
+(restored 2027-01-02 with explicit user authorization) for `actions`, `c-cpp`,
+`go`, `java-kotlin` and `ruby` with the default query suite; record and review
+its automatic push/schedule runs and alerts separately from manual validation.
+Repository-owned workflows remain manual-only; any future campaign still needs
 per-prompt authorization and exact-SHA evidence.
 
 - Current release state (2027-01-01, static): 4.3.0 is the latest published

@@ -101,7 +101,7 @@ repository ruleset view before relying on this table.
 | Dependabot version updates | Active, driven by `.github/dependabot.yml` | Dispatch affected manual workflows on the merged revision before merging a dependency update. |
 | Secret scanning and push protection | Enabled | Review alerts individually; never dismiss without analysis. |
 | Secret scanning optional features | Non-provider patterns and validity checks depend on the GitHub plan | Enable through the UI when available; do not add path exclusions that hide credentials. |
-| Code scanning alerts | CodeQL default setup disabled; manual workflows and static contracts cover the repository | Review future alerts individually if a manual-only workflow is added. |
+| Code scanning alerts | CodeQL default setup enabled (`actions`, `c-cpp`, `go`, `java-kotlin`, `ruby`; default query suite); automatic push/schedule scans expected | Review CodeQL runs and alerts individually; never disable scanning or dismiss alerts merely to clear a push. Manual workflows and static contracts remain additional checks. |
 | Repository security advisories | Published advisories only after coordinated disclosure | Follow [vulnerability management](vulnerability-management.md). |
 | Default workflow token permissions | Read-only | Keep read-only defaults; grant write only to a specific trusted job. |
 | Fork pull request workflow approval | First-time contributors require approval | Keep approval enabled; manual-only workflows avoid fork execution. |
@@ -112,18 +112,21 @@ repository ruleset view before relying on this table.
 
 ### CodeQL default setup and manual workflows
 
-GitHub-managed CodeQL default setup was disabled on 2026-12-31
-(`state=not-configured`) so pushes do not start automatic scanning and the
-repository's workflow policy remains manual-only. The previously configured
-automatic default-setup languages were `actions`, `c-cpp`, `go`, `java-kotlin` and `ruby` (default query suite).
-No `.github/workflows/codeql.yml` is included.
+GitHub-managed CodeQL default setup is enabled (restored on 2027-01-02 with
+explicit user authorization to fix repository scanning) for `actions`,
+`c-cpp`, `go`, `java-kotlin` and `ruby` with the default query suite. Automatic
+push and scheduled CodeQL analysis is expected repository security scanning;
+it does not change the manual-only policy for repository-owned build and test
+workflows, and no `.github/workflows/codeql.yml` is included. Review every
+CodeQL run and alert; never disable scanning or dismiss an alert merely to
+unblock a push.
 
-If the project later chooses manual-only CodeQL, add a manual-only advanced
-workflow using SHA-pinned `github/codeql-action` steps with explicit
-C/C++ and Java build commands, verify Go and Ruby extraction, and update
-workflow contract checks before publishing. Do not add Python setup or
-commands to workflows. A CodeQL scan is not a substitute for manual
-builds, sanitizers, fuzzers or static source contracts:
+If a manual-only advanced CodeQL workflow were ever chosen instead of default
+setup, pin `github/codeql-action` by SHA, provide explicit C++/Android build
+commands, verify Go and Ruby extraction, and update workflow contract checks
+before publishing. Do not add Python setup or commands to workflows. A CodeQL
+scan is not a substitute for manual builds, sanitizers, fuzzers or static
+source contracts:
 
 - C++ compiler warnings and sanitizer/fuzzer lanes are the primary C++
   checks.
@@ -198,10 +201,10 @@ administrator should confirm the following through the GitHub UI or API:
 1. Enable Private Vulnerability Reporting and confirm
    `.github/SECURITY.md` is recognized as the security policy.
 2. Enable Dependabot alerts, security updates, secret scanning and push
-   protection. Keep CodeQL default setup disabled while workflows remain
-   manual-only, or add the reviewed manual-only advanced workflow first.
-   Review every alert rather than hiding it with an ignore rule or path
-   exclusion.
+   protection. Keep CodeQL default setup enabled for `actions`, `c-cpp`, `go`,
+   `java-kotlin` and `ruby` with the default query suite, and review every
+   CodeQL run and alert rather than hiding it with an ignore rule, path
+   exclusion or disabled scanning.
 3. Enable `sha_pinning_required` and keep the `main` ruleset active with
    deletion and non-fast-forward protection. Do not add required
    automatic status checks that contradict manual-only CI; maintainers

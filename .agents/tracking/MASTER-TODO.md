@@ -33,7 +33,11 @@ identifiers preserved, canonical vector wordmark/`logo-original.png`
 unchanged, version 4.3.1/Android base `4030100`, predecessor `4.3.1 -> 4.3.0`
 source rule, v4.3.0 recovery baseline and CI `github-social-preview` artifact.
 No `v4.3.1` tag, published asset or fresh exact-SHA result exists yet;
-`VALIDATION-4538` is pending. The historical rows and dirty-snapshot
+`VALIDATION-4538` is pending. GitHub-managed CodeQL default setup was restored
+on 2027-01-02 (`actions`, `c-cpp`, `go`, `java-kotlin`, `ruby`; default query
+suite) with explicit user authorization to fix repository scanning; automatic
+push/schedule CodeQL analysis is expected and reviewed separately from manual
+workflows (`VALIDATION-4539`). The historical rows and dirty-snapshot
 descriptions below predate the final 4.3.0 campaign; residual manual
 visual/PE/installer/device and optional client/lane checks remain pending.
 Post-publication metadata/docs updates must not move either tag.
@@ -154,8 +158,11 @@ netDb/LeaseSet interop; `MAIL-4501` -> `MAIL-4502`/`MAIL-4503`/`PGP-4501`;
 optional Windows/ReactOS/FreeDOS packaging; future `VALIDATION-*` execution
 still requires per-prompt authorization, exact-SHA variables and protection
 review because the validation-supervisor environment has no protection rules;
-CodeQL default setup was disabled on 2026-12-31 (`state=not-configured`) so
-pushes do not trigger automatic scanning while workflows remain manual-only.
+CodeQL default setup was disabled on 2026-12-31 (`state=not-configured`) and
+restored on 2027-01-02 (`state=configured`, `actions`, `c-cpp`, `go`,
+`java-kotlin`, `ruby`, default query suite) to fix repository scanning with
+explicit user authorization; automatic push/schedule CodeQL runs are expected
+and reviewed separately while repository-owned workflows remain manual-only.
 
 ## Recovered complete work-package ledger
 

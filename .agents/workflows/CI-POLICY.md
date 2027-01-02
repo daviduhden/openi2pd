@@ -17,6 +17,14 @@ current local changes. Do not commit or
 push without authorization. When changes exist only locally, prepare the tests
 and leave their execution pending in CI.
 
+GitHub-managed CodeQL default setup is enabled separately as repository
+security scanning (restored 2027-01-02 with explicit user authorization for
+`actions`, `c-cpp`, `go`, `java-kotlin` and `ruby`, default query suite). It
+may run automatically on pushes or its weekly schedule outside
+`.github/workflows`; record and review those automatic CodeQL runs and alerts
+separately from manual validation evidence. Repository-owned build and test
+workflows remain `workflow_dispatch`-only and must not add automatic triggers.
+
 Every manual entry delegates approval to `reusable-supervisor.yml`. Each
 execution job must explicitly depend on the supervisor, check success
 and match the current run attempt before any optional input predicate.

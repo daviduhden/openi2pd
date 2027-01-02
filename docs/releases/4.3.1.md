@@ -76,6 +76,11 @@ This release preparation additionally:
   to a 1280×640 PNG in GitHub Actions and upload it as the
   `github-social-preview` artifact for manual upload. No local renderer was
   added and the PNG is not a release asset.
+- restores GitHub-managed CodeQL default setup scanning for `actions`,
+  `c-cpp`, `go`, `java-kotlin` and `ruby` (default query suite) with automatic
+  push/schedule analysis recorded and reviewed separately; repository-owned
+  workflows remain manual-only. Validator regular expressions are corrected so
+  the manual validation lane passes without Perl::Critic warnings.
 
 ## Version and update notes
 

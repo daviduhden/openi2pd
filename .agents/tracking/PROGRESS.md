@@ -10,6 +10,28 @@ Documents project documentation.
 
 # Progress log
 
+## January 2, 2027 — OpenI2Pd 4.3.1 validator fixes and CodeQL scanning restoration
+
+- Fixed the remaining `validation.yml` Perl::Critic findings: the new desktop
+  label patterns in `scripts/packaging/check-packaging-inventory.pl` now use
+  extended `/x` formatting with `\Q...\E` literal variables, and
+  `tools/scripts/validate-branding.pl`/inventory fixture regexes use explicit
+  escaped spaces so they pass both validator behavior and Perl::Critic.
+- Investigated the `build-linux.yml` I2PSnark NJ failure on candidate
+  `fe5053c32`: the failure was a transient `curl` connection reset while
+  fetching Homebrew `openssl@4`, not a source or test failure; the workflow
+  is rerun on the final frozen candidate SHA.
+- With explicit user authorization to fix repository CodeQL scanning,
+  prepared policy/documentation/skill/tracking synchronization to restore
+  GitHub-managed CodeQL default setup (`actions`, `c-cpp`, `go`,
+  `java-kotlin`, `ruby`; default query suite) while repository-owned
+  workflows remain manual-only; the remote default setup is enabled after the
+  final candidate commit is pushed, and its automatic CodeQL run/alerts are
+  verified separately (`VALIDATION-4539`).
+- Candidate `f3c35940c` campaign was superseded before publication because
+  `validation.yml` still reported the two `/x` formatting findings; no
+  `v4.3.1` tag or release was created from it.
+
 ## January 1, 2027 — OpenI2Pd 4.3.1 display-name and release preparation (static)
 
 - Reconnaissance completed through eight read-only specialists (core/TUI/CLI,

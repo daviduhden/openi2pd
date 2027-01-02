@@ -4241,8 +4241,8 @@ sub validate_appstream_metadata {
         my $desktop_name = 'Name=OpenI2Pd TUI';
         my $desktop_comment =
           'Comment=Monitor and control the running OpenI2Pd router in a terminal';
-        my $desktop_name_pattern = qr/^\Q$desktop_name\E\s*$/m;
-        my $desktop_comment_pattern = qr/^\Q$desktop_comment\E\s*$/m;
+        my $desktop_name_pattern = qr/^\Q$desktop_name\E\s*$/mx;
+        my $desktop_comment_pattern = qr/^\Q$desktop_comment\E\s*$/mx;
         for my $required (
             [ qr/^Type=Application\s*$/mx, 'Type=Application' ],
             [ $desktop_name_pattern, $desktop_name ],

@@ -12,8 +12,8 @@ openi2pd: Changelog.
 - **Display name.** Use the exact visible product name `OpenI2Pd` across
   CLI/TUI/mail/IRC/Windows text, terminal marks, accessible SVG titles,
   manual pages, desktop/AppStream entries, PE metadata, installer labels,
-  Android labels and all four localized catalogs/Fastlane metadata, Sass
-  service descriptions and current documentation while preserving lowercase
+  Android labels and all four localized catalogs/Fastlane metadata, service
+  descriptions and current documentation while preserving lowercase
   technical identifiers, executables, package/artifact/path/URL names,
   services, IPC/protocol formats, Android IDs/actions/storage/signing, the
   legacy `open-i2pd` token and historical records. Canonical vector wordmark
@@ -31,8 +31,11 @@ openi2pd: Changelog.
   fixes and Android shortcut device-test corrections. Extend
   `validation.yml` `visual-assets` to render the canonical GitHub social
   preview SVG to a 1280×640 PNG artifact in Actions for manual upload.
-  No I2P 0.9.71/network 2/worker IPC 8/TUI protocol 1/ABI or dependency
-  floor changes.
+  Restore GitHub-managed CodeQL default setup scanning for `actions`,
+  `c-cpp`, `go`, `java-kotlin` and `ruby` (default query suite) while
+  repository-owned workflows remain manual-only, and fix the validator
+  regexes so validation passes without warnings. No I2P 0.9.71/network
+  2/worker IPC 8/TUI protocol 1/ABI or dependency floor changes.
 
 ## 4.3.0 — 2027-01-01
 

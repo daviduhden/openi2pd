@@ -33,10 +33,17 @@ current human-readable surfaces while technical identifiers and the
 canonical vector wordmark/`logo-original.png` remain unchanged; version
 metadata is 4.3.1/Android base code `4030100`; the `4.3.1 -> 4.3.0`
 predecessor source rule, v4.3.0 recovery baseline and CI-rendered
-`github-social-preview` artifact are prepared. No `v4.3.1` tag, asset or
-fresh validation result exists yet; `VALIDATION-4538` tracks the pending
-exact-SHA campaign. The historical snapshot below describes the earlier
-`ccf8b97d2` reconciliation and is superseded as current state.
+`github-social-preview` artifact are prepared. GitHub-managed CodeQL default setup was restored on 2027-01-02
+(`actions`, `c-cpp`, `go`, `java-kotlin`, `ruby`; default query suite) with
+explicit user authorization to fix repository scanning; automatic push/
+schedule CodeQL analysis is expected and reviewed separately from manual
+workflows. Validation Perl::Critic regex findings (`RequireExtendedFormatting`
+on the new desktop patterns) are corrected in the current tree and require a
+fresh exact-SHA campaign. No `v4.3.1` tag, asset or fresh validation result
+exists yet; `VALIDATION-4538` tracks the pending campaign and
+`VALIDATION-4539` tracks CodeQL scanning verification. The historical snapshot
+below describes the earlier `ccf8b97d2` reconciliation and is superseded as
+current state.
 
 The historical public baseline was
 `d309dd6ef8da1d821c13eb0cacbd357e8b04bb48`; the reconciled history reached
@@ -301,8 +308,9 @@ lifecycle/netDb/garlic/SAM, platform privilege separation, TUI/Android
 receipt/autostart/SAF and torrents/RPC. No dynamic result or new
 publication authority was produced. No `v4.3.0` tag or release exists.
 The work register states remain unchanged; CodeQL default setup was
-disabled on 2026-12-31 (`state=not-configured`) so pushes no longer start
-automatic scanning while workflows remain manual-only.
+disabled on 2026-12-31 (`state=not-configured`) and restored on 2027-01-02
+(`state=configured`; current state in the Scope and evidence section above),
+while repository-owned workflows remain manual-only.
 
 The next pass on historical HEAD `9eea32d8d` (now committed through
 `ccf8b97d2`; current dirty descendant disclaimed at the top) adds OTRv3 SMP and

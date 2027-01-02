@@ -15,7 +15,9 @@ OpenI2Pd display-name standardization across visible interfaces, metadata
 and current documentation with technical identifiers preserved; 4.3.1
 product/Android/packaging version bump; post-4.3.0 validation workflow,
 test and script maintenance; CI-rendered GitHub social preview artifact;
-and v4.3.0 upgrade baseline. No I2P wire, persisted-format, network, worker
+v4.3.0 upgrade baseline, validator regex fixes for warning-free validation
+and restored GitHub-managed CodeQL default setup scanning (repository-owned
+workflows remain manual-only). No I2P wire, persisted-format, network, worker
 IPC, ABI or dependency-floor changes. See [CHANGELOG.md](CHANGELOG.md) and
 [docs/releases/4.3.1.md](docs/releases/4.3.1.md). Publication and exact-SHA
 validation are pending until the release campaign completes.

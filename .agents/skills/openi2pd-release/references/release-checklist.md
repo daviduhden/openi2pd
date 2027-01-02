@@ -55,10 +55,7 @@ runs only in manually dispatched GitHub Actions.
   archive by metadata run `53097192859`; post-release commit `4aed8768c`
   passed packaging-metadata `53098103552`, Homebrew `53098398827`, Arch/Artix
   `53098420079` and Fedora `53098443070` validation, and the tap was
-  synchronized at `961eda9e565704097937ad268c14cd5a29733c4d` with run `53114167482`. CodeQL default setup
-  is `state=not-configured`; future dispatch still needs per-prompt
-  authorization and exact-SHA evidence. Record blocks instead of bypassing
-  protections.
+  synchronized at `961eda9e565704097937ad268c14cd5a29733c4d` with run `53114167482`. GitHub-managed CodeQL default setup is enabled (restored 2027-01-02 with explicit user authorization for `actions`, `c-cpp`, `go`, `java-kotlin` and `ruby`, default query suite); record and review automatic CodeQL runs/alerts separately from manual validation. Repository-owned workflows remain manual-only; future dispatch still needs per-prompt authorization and exact-SHA evidence. Record blocks instead of bypassing protections.
 
 ## 2. Commit and publish the candidate
 
@@ -68,13 +65,7 @@ runs only in manually dispatched GitHub Actions.
   small coherent commits using the configured user identity. Do not add agent
   authorship or co-author trailers; authorization does not carry over.
 - Before any authorized push, check
-  `gh api repos/<owner>/<repo>/code-scanning/default-setup` read-only; the
-  current state is `not-configured` (disabled 2026-12-31). If it becomes
-  configured again and automatic analysis is outside the authorized scope,
-  leave commits local and record the pending push. Push only `main` with a
-  normal fast-forward push (`git push origin main`) after explicit
-  active-prompt authorization. Never force-push, create a version branch or
-  rewrite published history.
+  `gh api repos/<owner>/<repo>/code-scanning/default-setup` read-only; GitHub-managed CodeQL default setup is enabled (restored 2027-01-02 with explicit user authorization for `actions`, `c-cpp`, `go`, `java-kotlin` and `ruby`, default query suite). Automatic push/schedule CodeQL runs are expected repository security scanning and must be recorded and reviewed; repository-owned workflows remain manual-only. Push only `main` with a normal fast-forward push (`git push origin main`) after explicit active-prompt authorization. Never force-push, create a version branch or rewrite published history.
 - Record the exact candidate SHA and leave `main` at that SHA while
   validation runs.
 
