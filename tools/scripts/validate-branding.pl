@@ -319,6 +319,9 @@ sub check_windows_languages {
 sub check_windows_core_resources {
     my $rc      = launcher_source('Win32/Resource.rc');
     my $version = launcher_source('Win32/Resource.rc2');
+    my $description = 'OpenI2Pd I2P router';
+    my $description_pattern =
+      qr/^\h*VALUE\h+"FileDescription",\h*"\Q$description\E"$/mx;
     launcher_error('Windows application icon')
       unless $rc =~ /^MAINICON\h+ICON\h+"openi2pd\.ico"$/mx;
     launcher_error('Windows product name')
@@ -326,7 +329,7 @@ sub check_windows_core_resources {
     launcher_error('Windows company name')
       unless $version =~ /^\h*VALUE\h+"CompanyName",\h*"OpenI2Pd"$/mx;
     launcher_error('Windows file description')
-      unless $version =~ /^\h*VALUE\h+"FileDescription",\h*"OpenI2Pd\x20I2P\x20router"$/mx;
+      unless $version =~ $description_pattern;
     return;
 }
 
@@ -408,10 +411,13 @@ sub check_windows_installer_identity {
         OutputBaseFilename   => 'setup_open-i2pd_v{#I2Pd_TextVer}',
         UninstallDisplayIcon => '{app}\i2pd.exe',
     );
+    my $publisher = 'OpenI2Pd contributors';
+    my $publisher_pattern =
+      qr/^\#define\h+I2Pd_Publisher\h+"\Q$publisher\E"$/mx;
     launcher_error('installer product name')
       unless $setup =~ /^\#define\h+I2Pd_AppName\h+"OpenI2Pd"$/mx;
     launcher_error('installer publisher')
-      unless $setup =~ /^\#define\h+I2Pd_Publisher\h+"OpenI2Pd\x20contributors"$/mx;
+      unless $setup =~ $publisher_pattern;
     for my $key ( sort keys %identity ) {
         launcher_error("installer $key")
           unless ( $settings->{$key} // '' ) eq $identity{$key};

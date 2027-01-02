@@ -4238,13 +4238,15 @@ sub validate_license_notice_paths {
 sub validate_appstream_metadata {
     my $desktop = read_required($DESKTOP_ENTRY);
     if ( defined $desktop ) {
+        my $desktop_name = 'Name=OpenI2Pd TUI';
+        my $desktop_comment =
+          'Comment=Monitor and control the running OpenI2Pd router in a terminal';
+        my $desktop_name_pattern = qr/^\Q$desktop_name\E\s*$/m;
+        my $desktop_comment_pattern = qr/^\Q$desktop_comment\E\s*$/m;
         for my $required (
             [ qr/^Type=Application\s*$/mx, 'Type=Application' ],
-            [ qr/^Name=OpenI2Pd\x20TUI\s*$/mx, 'Name=OpenI2Pd TUI' ],
-            [
-                qr/^Comment=Monitor\x20and\x20control\x20the\x20running\x20OpenI2Pd\x20router\x20in\x20a\x20terminal\s*$/mx,
-                'Comment=Monitor and control the running OpenI2Pd router in a terminal'
-            ],
+            [ $desktop_name_pattern, $desktop_name ],
+            [ $desktop_comment_pattern, $desktop_comment ],
             [ qr/^Exec=i2pd-tui\s*$/mx, 'Exec=i2pd-tui' ],
             [ qr/^Icon=openi2pd\s*$/mx, 'Icon=openi2pd' ],
           )
