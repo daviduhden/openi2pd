@@ -174,6 +174,10 @@ workflow, build or test.
   validator contract and structural checks, never native/JVM builds or product
   tests. `check-workflows.pl` rejects every other trigger, so adding one needs
   an explicit policy and checker update.
+- Include a newline-bearing Git path and a diagnostic containing a tab
+  in the supervised Perl checks. Verify the raw path only after decoding
+  JSON. Text output must identify the character without printing it.
+  Keep the Windows file name skip count aligned with the path assertions.
 - Pin third-party actions to commit SHAs with a version comment; set
   `persist-credentials: false` on checkout. The reviewed pins are
   `actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1` (v7.0.1),

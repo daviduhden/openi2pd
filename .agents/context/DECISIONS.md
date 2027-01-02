@@ -7,6 +7,7 @@ and license details.
 
 | Decision | Scope | Revisit when |
 |---|---|---|
+| CONT-4506 | Escape control characters when rendering diagnostics and keep decoded paths exact in JSON | The validator gains another output format |
 | ADR-001 and ADR-005 | Supervised workers, bounded capability delegation, legacy core still privileged | An enforced role split and negative evidence exist |
 | ADR-002 | Typed IPC with per-operation version floors | A new operation needs a negotiated contract |
 | ADR-003 | Java 25 Android, Material 3 Views, stable installation identity | Android runtime and toolchain evidence changes |

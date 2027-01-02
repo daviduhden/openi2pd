@@ -10,6 +10,13 @@ Documents project documentation.
 
 # Progress log
 
+## Validator output review (REG-0516)
+
+The shared validator now escapes control characters at display time.
+The tests compare text and JSON for the same path and cover the separate
+execution diagnostic. The schema, status codes and Git path processing
+are unchanged. Static review only. No local validator or test ran.
+
 ## January 2, 2027 — OpenI2Pd 4.3.1 validator fixes and CodeQL scanning restoration
 
 - Fixed the remaining `validation.yml` Perl::Critic findings: the new desktop

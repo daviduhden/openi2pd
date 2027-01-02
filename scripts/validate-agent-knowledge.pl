@@ -1049,6 +1049,14 @@ sub run_validation {
     ];
 }
 
+# Keep the structured data unchanged for JSON and escape only display fields.
+sub terminal_text {
+    my ($text) = @_;
+    my $control = qr/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/x;
+    $text =~ s/($control)/sprintf( '\\x{%X}', ord($1) )/xge;
+    return $text;
+}
+
 sub print_report {
     my ( $checks, $format ) = @_;
     my @errors   = grep { $_->{status} eq 'FAIL' } @{$checks};
@@ -1067,10 +1075,11 @@ sub print_report {
     }
     else {
         for my $check ( @{$checks} ) {
-            print "[$check->{status}] $check->{rule_id} - $check->{message}\n";
-            print '  Files: ' . join( ', ', @{ $check->{files} } ) . "\n"
-              if @{ $check->{files} };
-            print "  Action: $check->{remediation}\n"
+            print "[$check->{status}] $check->{rule_id} - ",
+              terminal_text( $check->{message} ), "\n";
+            my @files = map { terminal_text($_) } @{ $check->{files} };
+            print '  Files: ', join( ', ', @files ), "\n" if @files;
+            print '  Action: ', terminal_text( $check->{remediation} ), "\n"
               if defined $check->{remediation};
         }
         print
@@ -1154,7 +1163,8 @@ sub main {
     if ($@) {
         my $detail = trim($@);
         print_report( error_checks(), $args{format} );
-        print STDERR "validator execution error: $detail\n"
+        print STDERR 'validator execution error: ', terminal_text($detail),
+          "\n"
           if $args{format} eq 'json';
         return 2;
     }

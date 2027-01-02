@@ -647,6 +647,17 @@ contract_case 'JSON errors preserve failure and execution exit codes' => sub {
         'execution error details retain AK005' );
     isnt( $result->{stderr}, '',
         'execution detail is separate from JSON stdout' );
+    my $diagnostic = $f->run_validator(
+        '--scope', 'range', '--base',   "missing\tref",
+        '--head',  'HEAD',  '--format', 'json'
+    );
+    exit_is( $diagnostic, 2, 'invalid reference preserves exit two' );
+    ok( index( $diagnostic->{stderr}, "\t" ) < 0,
+        'execution detail contains no literal tab' );
+    ok(
+        index( $diagnostic->{stderr}, 'missing\x{9}ref' ) >= 0,
+        'execution detail identifies the tab'
+    );
 };
 
 sub shell_quote {
@@ -951,7 +962,7 @@ contract_case 'UTF-8 repository paths and encoded Markdown links agree' => sub {
 contract_case 'Git NUL-delimited changes preserve newline filenames' => sub {
     my ($f) = @_;
   SKIP: {
-        skip 'Win32 filenames cannot contain newline characters', 2
+        skip 'Win32 filenames cannot contain newline characters', 5
           if $^O eq 'MSWin32';
         $f->write_fixture( '.agent-knowledge-validator.toml',
             "[validator]\ninstruction_globs = ['policies/*.md']\n" );
@@ -972,6 +983,14 @@ contract_case 'Git NUL-delimited changes preserve newline filenames' => sub {
         ok(
             scalar( grep { $_ eq $name } @{ $synchronization->{files} } ),
             'JSON retains the exact newline-containing filename'
+        );
+        my $text = $f->run_validator( '--scope', 'worktree' );
+        exit_is( $text, 0, 'text preserves synchronization status' );
+        ok( index( $text->{stdout}, $name ) < 0,
+            'the file name cannot split the diagnostic' );
+        ok(
+            index( $text->{stdout}, 'policies/line\x{A}break.md' ) >= 0,
+            'text identifies the newline in the file name'
         );
     }
 };

@@ -72,6 +72,9 @@ their reasons and drop out of active membership.
 
 ## Keeping the matrix current
 
+REG-0516 extends the existing CONT-4506 validator cases. Its technical
+state remains `TESTS_PREPARED` and its membership is unchanged.
+
 The 4.3.1 maintenance preparation extends existing `BRAND-4501` (display
 name/assets/policy) and `REL-4501` (release/version/notes/workflows) without
 adding package IDs, so the matrix membership and counts above remain

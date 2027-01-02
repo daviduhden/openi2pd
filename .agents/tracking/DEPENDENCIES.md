@@ -15,6 +15,9 @@ explicit dependency is satisfied or the supervisor authorizes validation.
 
 ## External and authorization blockers
 
+VALIDATION-4541 depends on independent supervisor review of each manual
+entry on the selected commit. It does not depend on a new release.
+
 | Blocker | Affected work | Required evidence / next action |
 |---|---|---|
 | CodeQL default setup (restored 2027-01-02) | `REL-4501`, any push/tag/release/publication | Default setup was restored to `state=configured` with explicit user authorization to fix repository CodeQL scanning (`actions`, `c-cpp`, `go`, `java-kotlin`, `ruby`; default query suite); automatic push/schedule CodeQL analysis is expected and recorded/reviewed separately from manual validation. Recheck read-only before each authorized push; validation-supervisor protections and campaign variables remain required for validation and publication. |

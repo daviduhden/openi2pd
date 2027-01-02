@@ -5,6 +5,16 @@ and license details.
 
 # Resume work
 
+## Validator maintenance handoff (CONT-4506)
+
+Based on `ee73c813d375ebc586ac343dd6498cc00b90d658`. The coordinator
+integrated the changes in `scripts/validate-agent-knowledge.pl` and
+`tests/agent_knowledge_validator/test_validator.t` after a separate review
+of path handling. The contract, CI skill and tracking records accompany
+these changes. The next step is supervised VALIDATION-4541 on the exact
+maintenance revision. This work does not replace the 4.3.1 candidate,
+change its release status or reuse validation from its base.
+
 ## Release handoff — January 2, 2027 (OpenI2Pd 4.3.1 candidate finalization)
 
 - Baseline published stable/latest remains `v4.3.0` (tag object

@@ -7,6 +7,13 @@ openi2pd: pending manual validation campaign.
 
 # Pending validations
 
+## VALIDATION-4541 (validator terminal output)
+
+For REG-0516, run the manual maintenance workflow and the Perl quality
+job on the reviewed maintenance revision. Check the newline path on Unix,
+the Windows skip count, the decoded JSON path, stderr and the unchanged
+exit codes. Keep these results separate from the release campaign.
+
 ## VALIDATION-4539 (GitHub-managed CodeQL scanning restoration)
 
 On 2027-01-02, with explicit user authorization to fix repository CodeQL
@@ -556,6 +563,7 @@ implementation requires revalidation.
 | VALIDATION-4538 | OpenI2Pd 4.3.1 display-name/version/release preparation and exact-SHA campaign (REL-4501, BRAND-4501) | frozen candidate `main` SHA pending; 4.3.0 baseline `089cd1795` | build-linux.yml, build-linux-openssl3.yml, build-linux-openssl4.yml, build-openbsd.yml, build-windows.yml, build-android.yml, validation.yml, crypto-tsan.yml, release-preparation.yml, security.yml, agent-maintenance.yml, packaging.yml, rpm-distribution.yml, debian-derivatives.yml, arch-artix.yml, apparmor-reproducibility.yml, packaging-metadata.yml, homebrew-formula.yml | Linux GCC/Clang, OpenSSL 3/4, OpenBSD, Windows MSVC/MSYS2, Android API 29/current, packaging containers, Homebrew Linux | P0 | Run the full required matrix after commit/push: verify `OpenI2Pd` visible branding and preserved technical IDs/mirrors/aliases/`logo-original.png`, version 4.3.1/Android `4030100`+`4030103`–`4030105`, `4.3.1 -> 4.3.0` predecessor rule, v4.3.0 recovery baseline, `github-social-preview` 1280×640 PNG artifact, unchanged production APK signing certificate, source archive digest reproducibility, artifact/checksum assembly, signed `v4.3.1` tag/release publication and post-publication metadata/tap validation. No 4.3.1 evidence exists before dispatch. | AWAITING_SUPERVISOR_APPROVAL |
 | VALIDATION-4539 | GitHub-managed CodeQL scanning restoration and verification | `54e3c4da9e11390462d67637db7bf93804b31e17` first automatic run; final candidate pending | remote `code-scanning/default-setup` and automatic dynamic `CodeQL` run(s) | GitHub Actions, C/C++, Go, Java/Kotlin, Ruby | P1 | Default setup is `state=configured` for `actions`, `c-cpp`, `go`, `java-kotlin` and `ruby` (default query suite); automatic run `53275401993` succeeded for all five languages and surfaced heuristic `cpp/cleartext-transmission` alert #7 caused by `QuoteMailbox` matching the private-data `email` name heuristic. Verify the automatic scan and zero open alerts on the renamed final candidate; keep repository-owned workflows manual-only. | IN_PROGRESS |
 | VALIDATION-4540 | GCC ignored-attributes warning and CodeQL mailbox-name heuristic corrections (REG-0515) | final candidate `main` SHA pending | build-linux.yml (GCC 13 floor), validation.yml, automatic `CodeQL` run | Linux GCC 13, CodeQL `c-cpp` | P1 | Verify `irc/Otr.cpp` uses the local `FileCloser` deleter without `-Wignored-attributes`, `imap::QuoteImapFolder` and `test-mail-imap` pass, no first-party warnings remain in Linux/validation logs (record external runner/Java notices separately), and the automatic CodeQL scan reports zero open alerts. | IN_PROGRESS |
+| VALIDATION-4541 | Validator display and JSON fidelity (REG-0516) | reviewed maintenance revision | agent-maintenance.yml, validation.yml | Perl contract and quality checks | P5 | Text escapes controls, JSON preserves paths and errors retain their exit codes. | TESTS_PREPARED |
 
 ### Published 4.3.0 exact-SHA evidence (2027-01-01)
 

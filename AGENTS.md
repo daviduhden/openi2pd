@@ -254,6 +254,10 @@ authorized CI; static-only sessions never rasterize, render or upload them.
 
 ## Continuous Agent & Skills Maintenance
 
+When reviewing the Perl validator, compare the rendered text, decoded JSON
+and stderr separately. Keep Git paths intact in JSON and escape controls
+in terminal diagnostics. Reserve the contract suite for supervised CI.
+
 Agent instructions and skills are living repository artifacts.
 
 Every repository modification MUST include an agent/skills synchronization step.

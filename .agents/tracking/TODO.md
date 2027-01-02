@@ -10,6 +10,13 @@ Documents project documentation.
 
 # Master TODO
 
+## REG-0516 — Terminal output for Git paths
+
+Under CONT-4506, check that a Git file name cannot add a diagnostic line.
+Keep the original path in the JSON record. The coordinator prepared the
+Perl checks for [VALIDATION-4541](PENDING-VALIDATIONS.md). Review both
+output formats and the exit code before closing this item.
+
 Use the [cumulative work register](TASKS.md) for current ownership,
 dependencies and next actions across requests. This file owns detailed
 backlog entries and historical IDs. Reconcile dated claims with current
