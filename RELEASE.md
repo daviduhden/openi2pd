@@ -64,6 +64,8 @@ Every required manual workflow succeeded on commit `ee73c813d375ebc586ac343dd649
 
 The recovery run exercised an upgrade from 4.3.0, preserved router and transport keys, and completed the 30-minute soak. Linux mixed scenarios used synthetic data on isolated networks with OpenSSL 3 and 4, including native/Java exchanges and expected refusals. Windows MSVC and MSYS2 jobs built and ran the TUI, worker IPC/supervisor, restricted-token and manual/install checks. Android ran JVM, Lint, UI/accessibility instrumentation and production signing on API 29. Results do not establish every transport role, long-term renewal, live Java I2PSnark shifts, Windows optional-client runtime, device-only Android migration/shortcut/theme behavior, pixels/SVG rendering, enforcing SELinux/AppArmor or booted Atomic behavior.
 
+Post-publication metadata and recipe validation on `942358557` passed packaging-metadata check `53302581219`, Homebrew formula `53302644514` (after correcting the test assertion for the `OpenI2Pd` version banner), Arch/Artix `53321324171` (fresh pass after a transient test port-bind failure in `53303844522`) and Fedora RPM `53303921190`; the synchronized Homebrew tap commit `4337827` passed formula run `53302665808` on both Linux architectures without moving either release tag.
+
 ## Downloads and verification
 
 - Linux x86_64 and OpenBSD amd64 users can download the corresponding component or installation archive. Windows x86_64 ships as a ZIP with runtime libraries and offline help.

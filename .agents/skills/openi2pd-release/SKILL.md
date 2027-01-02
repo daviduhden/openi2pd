@@ -231,8 +231,9 @@ release artifacts until separately validated. Arch/Artix stable recipes, the
 Linux Homebrew formula and the RPM `source.sha256` manifest were updated to
 the verified 4.3.1 archive by metadata run `53299564819`; the rolling
 Arch/Artix `openi2pd-git` recipes were refreshed to reviewed main commit
-`3d8f7e374`. Post-publication recipe/formula/tap validation is tracked under
-`VALIDATION-4542`. GitHub-managed CodeQL default setup is enabled
+`3d8f7e374`. Post-publication recipe/formula/tap validation under
+`VALIDATION-4542` passed on `942358557` and tap commit `4337827`.
+GitHub-managed CodeQL default setup is enabled
 (restored 2027-01-02 with explicit user authorization) for `actions`, `c-cpp`,
 `go`, `java-kotlin` and `ruby` with the default query suite; record and review
 its automatic push/schedule runs and alerts separately from manual validation.
@@ -253,8 +254,10 @@ per-prompt authorization and exact-SHA evidence.
   passed (zero open alerts); validation/Linux logs had no first-party
   warnings. Metadata write run `53299564819` updated Arch/Artix/Homebrew/RPM
   pins on `main` above `3d8f7e374` without moving either tag; post-publication
-  recipe/formula validation and tap synchronization remain tracked under
-  `VALIDATION-4542`. The previous `v4.3.0` remains immutable at tag object
+  recipe/formula validation and tap synchronization passed under
+  `VALIDATION-4542` on `942358557` (packaging-metadata `53302581219`,
+  Homebrew `53302644514`, Arch/Artix `53321324171`, Fedora `53303921190`)
+  and tap commit `4337827` (`53302665808`). The previous `v4.3.0` remains immutable at tag object
   `f10597a4aa577bb576b607ceaa308306e1ce0616` on
   `089cd1795af0a3ed90bff25fcda3a1b0bda32d08`; preserve its historical
   evidence below. Residual manual visual/PE/installer/device and

@@ -177,8 +177,9 @@ Ask for exact paths and package names. Do not let them run `dpkg-buildpackage`,
   automation on `ee73c813d`. Arch/Artix stable recipes, the Linux Homebrew
   formula and `contrib/rpm/source.sha256` were updated to the verified 4.3.1
   archive digest by post-publication metadata run `53299564819` on `main`
-  above `3d8f7e374`; post-publication recipe/formula/tap validation is
-  tracked under `VALIDATION-4542`. The historical 4.3.0 metadata update
+  in `a60879e25` above `3d8f7e374`; post-publication recipe/formula/tap
+  validation passed under `VALIDATION-4542` on `942358557` and tap commit
+  `4337827`. The historical 4.3.0 metadata update
   `53097192859`, post-release commit `4aed8768c`, validation runs
   `53098103552`/`53098398827`/`53098420079`/`53098443070` and tap commit
   `961eda9e565704097937ad268c14cd5a29733c4d`/run `53114167482` remain dated

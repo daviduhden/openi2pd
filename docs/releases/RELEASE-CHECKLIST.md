@@ -7,8 +7,9 @@ and license details.
 
 See the [4.3.0 release record](4.3.0.md#release-evidence) for the previous
 published run IDs, skipped jobs and exact scope. This checklist tracks
-the OpenI2Pd 4.3.1 release on the exact validated commit; unchecked
-boxes remain open for pending post-publication or manual/residual checks.
+the OpenI2Pd 4.3.1 release on the exact validated commit; manual visual,
+PE-resource/installer, device-only Android and optional-lane residual checks
+remain pending and are not claimed.
 Tags are immutable annotated `vX.Y.Z` tags on validated `main`; create no
 release branches. Use the [release process](../maintainers/release-process.md)
 and [reproducible builds](../maintainers/reproducible-builds.md) for the
@@ -26,7 +27,7 @@ assets and signed annotated tag `v4.3.1` (object
 `089cd1795af0a3ed90bff25fcda3a1b0bda32d08`. The 4.3.1 source archive
 SHA-256 is `3b3bfd910cc7b7540eef7a480dbb7e4304cd92fc6dbbac42f9a214bd086d6fdd`.
 Post-publication metadata, recipe/formula validation and Homebrew tap
-synchronization are tracked in `.agents/tracking/PENDING-VALIDATIONS.md`.
+synchronization completed on post-release commit `942358557` and tap commit `4337827`, recorded under `VALIDATION-4542`.
 
 ## Freeze the candidate
 
@@ -87,8 +88,7 @@ Review successful jobs and failures. Missing evidence keeps the gate open.
   runs `53281656244`, `53281690959`, `53281865452`, `53281992091`,
   `53282228479`, `53283990205` and `53283040268`. The pre-publication
   Homebrew formula run tested the previous 4.3.0 archive by design;
-  post-publication metadata/formula/recipe validation is tracked
-  separately.
+  post-publication metadata/formula/recipe validation is recorded below.
 - [x] `release-preparation.yml` with `long_soak=true` and `security.yml`
   from v4.3.0 to the candidate; runs `53281240509` and `53281443987`.
   Confirmed upgrade from v4.3.0, recovery, nondefault bandwidth,
@@ -124,11 +124,18 @@ pending and those clients are not staged by the release helper.
   applied it on `main` without moving `v4.3.1`; refreshed the rolling
   Arch/Artix `openi2pd-git` recipe pin to reviewed main commit
   `3d8f7e374` and updated its adjacent package READMEs.
-- [ ] Post-publication `packaging-metadata.yml` check mode,
-  `homebrew-formula.yml`, `arch-artix.yml`, `rpm-distribution.yml` and
-  Homebrew tap synchronization/formula validation on that post-release
-  commit. These remain open under `VALIDATION-4542` until exact run IDs,
-  commit SHAs and review are recorded in the tracking registers.
+- [x] Post-publication validation on `9423585571c9fb8d45bcf1b8ecaa3e04d1bfe19d`:
+  `packaging-metadata.yml` check mode `53302581219`, `homebrew-formula.yml`
+  `53302644514`, `arch-artix.yml` `53321324171` and `rpm-distribution.yml`
+  `53303921190` passed. Homebrew run `53301174348` failed only the obsolete
+  lowercase banner assertion, fixed in `942358557`; Arch/Artix run
+  `53303844522` failed one transient `test-clientcontext-registry`
+  port-bind job, with nine jobs passing and a fresh dispatch `53321324171`
+  passing all ten. Optional Fedora VM/Atomic and Arch clean-chroot jobs were
+  skipped. The synchronized tap commit
+  `4337827967f7861dabe9277d9f08ecceab71a857` passed its manual formula run
+  `53302665808` on both Linux architectures; `v4.3.0` and `v4.3.1` did not
+  move.
 
 ## Downloads and verification
 

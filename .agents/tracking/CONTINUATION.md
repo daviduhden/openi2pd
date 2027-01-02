@@ -22,24 +22,24 @@ and license details.
   plus automatic CodeQL `53280121217` passed on the tagged commit; see
   [VALIDATION-4538](PENDING-VALIDATIONS.md#published-431-exact-sha-evidence-2027-01-02)
   for exact run IDs, manifest digests and residual manual limits.
-- Current `origin/main` was `3d8f7e374bd3ab1b7aee531d4a3180c969fea5a8`
-  (validator terminal-control escaping, REG-0516 / pending
-  VALIDATION-4541). The working tree carries the post-publication metadata
-  patch from run `53299564819` applied above that commit plus published
-  documentation/tracking updates, including the rolling Arch/Artix
-  `openi2pd-git` recipe pin refresh to `3d8f7e374`; it has not yet been
-  committed/pushed. Neither release tag may move.
-- Next concrete actions: review and commit/fast-forward push this
-  post-release metadata/docs commit; dispatch `packaging-metadata.yml` check
-  mode, `homebrew-formula.yml`, `arch-artix.yml` and `rpm-distribution.yml`
-  on its exact commit; synchronize `daviduhden/homebrew-openi2pd` to the
-  verified 4.3.1 formula/digest and run its manual formula validation; record
-  those run IDs/commit under `VALIDATION-4542` and update release notes,
-  checklist and tracking in a second docs commit; then deliver the Spanish
-  release report. Keep `VALIDATION-4541` pending separately. Residual
-  manual visual/AppStream/rendering, Windows PE-resource/installer and
-  optional-client runtime, device-only Android and optional VM/clean-chroot/
-  lifecycle/piuparts checks remain unclaimed.
+- Post-release metadata/docs commit `a60879e25a7293a508d34b2840c1ec3664016e5f`
+  was pushed on `main` above `3d8f7e374` and applied the metadata patch from
+  run `53299564819` plus published docs/tracking and the rolling Arch/Artix
+  `openi2pd-git` pin refresh to `3d8f7e374`. Follow-up commit
+  `9423585571c9fb8d45bcf1b8ecaa3e04d1bfe19d` fixed the Homebrew formula test
+  assertion for the `OpenI2Pd` version banner.
+- Post-publication validation on `942358557` passed `packaging-metadata.yml`
+  check mode `53302581219`, `homebrew-formula.yml` `53302644514`,
+  `arch-artix.yml` `53321324171` (fresh dispatch after transient port-bind
+  failure in `53303844522`) and `rpm-distribution.yml` `53303921190`; the
+  synchronized tap commit `4337827` passed formula run `53302665808` on both
+  Linux architectures. `VALIDATION-4542` is validated; neither release tag
+  moved.
+- Next concrete actions: finish the evidence/tracking commit and remaining
+  Spanish report; keep `VALIDATION-4541` pending separately on the
+  maintenance revision. Residual manual visual/AppStream/rendering, Windows
+  PE-resource/installer and optional-client runtime, device-only Android and
+  optional VM/clean-chroot/lifecycle/piuparts checks remain unclaimed.
 
 ## Validator maintenance handoff (CONT-4506)
 

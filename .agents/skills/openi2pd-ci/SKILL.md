@@ -476,8 +476,8 @@ release from tag `v4.3.1` (object `8233b9c7`) on validated commit
 `ee73c813d375ebc586ac343dd6498cc00b90d658`; all 18 required manual workflows
 plus automatic CodeQL `53280121217` passed and 104 public assets were
 verified. The previous 4.3.0 release remains immutable on `089cd1795`;
-post-publication metadata write `53299564819` updated distribution pins and
-`VALIDATION-4542` tracks remaining recipe/formula/tap validation. Preserve
+post-publication metadata write `53299564819` was applied in `a60879e25`;
+`VALIDATION-4542` passed on `942358557` and tap commit `4337827`. Preserve
 historical evidence and do not infer validation on later commits.
 Use exact `OpenI2Pd` in current human-readable transition/release text,
 documentation and visible labels; keep workflow names, action/artifact names,

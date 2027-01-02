@@ -55,8 +55,10 @@ runs only in manually dispatched GitHub Actions.
   `089cd1795af0a3ed90bff25fcda3a1b0bda32d08`. Post-publication metadata
   write `53299564819` updated Arch/Artix/Homebrew/RPM pins on `main` above
   `3d8f7e374` without moving either tag; post-publication recipe/formula/tap
-  validation is tracked under `VALIDATION-4542`. Do not present preparation
-  or unrun validation as publication or dynamic evidence.
+  validation passed under `VALIDATION-4542` on `942358557` (packaging-metadata
+  `53302581219`, Homebrew `53302644514`, Arch/Artix `53321324171`, Fedora
+  `53303921190`) and tap commit `4337827` (`53302665808`). Do not present
+  preparation or unrun validation as publication or dynamic evidence.
 - For 4.3.1, optional Windows mail/IRC clients remain source-only and
   unstaged by the Windows release helper; ReactOS/FreeDOS remain excluded
   from release artifacts. Manual visual/PE-resource/installer, device-only

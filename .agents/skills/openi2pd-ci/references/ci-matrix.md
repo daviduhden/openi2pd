@@ -11,8 +11,9 @@ Current operational state: OpenI2Pd 4.3.1 is latest published from tag
 `v4.3.1` object `8233b9c7` on validated commit `ee73c813d375ebc586ac343dd6498cc00b90d658`;
 all 18 required manual workflows plus automatic CodeQL `53280121217` passed,
 104 public assets were verified, and post-publication metadata write
-`53299564819` updated distribution pins (recipe/formula/tap validation is
-tracked under `VALIDATION-4542`). The previous 4.3.0 release remains
+`53299564819` was applied in `a60879e25` (post-publication recipe/formula/tap
+validation passed under `VALIDATION-4542` on `942358557` and tap `4337827`).
+The previous 4.3.0 release remains
 immutable on `089cd1795`; preserve historical evidence below. Current
 human-readable release text uses
 `OpenI2Pd`, while workflow/artifact/tag/technical identifiers keep existing

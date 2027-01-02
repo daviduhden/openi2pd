@@ -564,7 +564,7 @@ implementation requires revalidation.
 | VALIDATION-4539 | GitHub-managed CodeQL scanning restoration and verification | first automatic `53275401993` on `54e3c4da9`; final automatic `53280121217` on published `ee73c813d375ebc586ac343dd6498cc00b90d658` | remote `code-scanning/default-setup` and automatic dynamic `CodeQL` run(s) | GitHub Actions, C/C++, Go, Java/Kotlin, Ruby | P1 | Default setup is `state=configured` for `actions`, `c-cpp`, `go`, `java-kotlin` and `ruby` (default query suite); automatic run `53275401993` succeeded for all five languages and surfaced heuristic `cpp/cleartext-transmission` alert #7 caused by `QuoteMailbox` matching the private-data `email` name heuristic. Final automatic run `53280121217` succeeded for all five languages with zero open alerts after the `QuoteImapFolder` rename; repository-owned workflows remain manual-only and no CodeQL workflow is committed. | VALIDATED |
 | VALIDATION-4540 | GCC ignored-attributes warning and CodeQL mailbox-name heuristic corrections (REG-0515) | validated `ee73c813d375ebc586ac343dd6498cc00b90d658`; published `v4.3.1` | build-linux.yml (GCC 13 floor), validation.yml, automatic `CodeQL` run | Linux GCC 13, CodeQL `c-cpp` | P1 | Linux `53285016033` and Validation `53280448898` logs contain no first-party compiler warnings (external pinned Java and runner Landlock notices only); local `FileCloser` deleter removes `-Wignored-attributes` without suppression, `imap::QuoteImapFolder` and `test-mail-imap` passed, and automatic CodeQL `53280121217` reports zero open alerts. | VALIDATED |
 | VALIDATION-4541 | Validator display and JSON fidelity (REG-0516) | reviewed maintenance revision | agent-maintenance.yml, validation.yml | Perl contract and quality checks | P5 | Text escapes controls, JSON preserves paths and errors retain their exit codes. | TESTS_PREPARED |
-| VALIDATION-4542 | Post-publication 4.3.1 metadata, recipe/formula and Homebrew tap validation | post-release main commit pending (metadata patch above `3d8f7e374bd3ab1b7aee531d4a3180c969fea5a8`); tap commit pending | packaging-metadata.yml, homebrew-formula.yml, arch-artix.yml, rpm-distribution.yml, homebrew-openi2pd formula.yml | Linux x86_64/arm64, Arch/Artix containers, Fedora 44/45/Rawhide | P1 | Run packaging-metadata check, Homebrew formula, Arch/Artix and Fedora RPM validation on the post-release main commit, synchronize `daviduhden/homebrew-openi2pd` to the verified 4.3.1 formula/digest and validate its formula workflow. `v4.3.0`/`v4.3.1` must not move; optional VM/clean-chroot and manual residual checks remain pending. | IN_PROGRESS |
+| VALIDATION-4542 | Post-publication 4.3.1 metadata, recipe/formula and Homebrew tap validation | post-release main commit `9423585571c9fb8d45bcf1b8ecaa3e04d1bfe19d` (metadata/docs `a60879e25`; Homebrew assertion fix `942358557`); tap commit `4337827967f7861dabe9277d9f08ecceab71a857` | packaging-metadata.yml, homebrew-formula.yml, arch-artix.yml, rpm-distribution.yml, homebrew-openi2pd formula.yml | Linux x86_64/arm64, Arch/Artix containers, Fedora 44/45/Rawhide | P1 | Packaging metadata check `53302581219`, Homebrew formula `53302644514`, Arch/Artix `53321324171` (fresh dispatch after transient `test-clientcontext-registry` port-bind failure in `53303844522`; nine jobs had passed, clean-chroot skipped) and Fedora RPM `53303921190` (Fedora 44/45/Rawhide, Mock and SELinux policy compile; Cloud/bootc VM skipped) succeeded on `942358557`; the synchronized tap commit `4337827` validated in run `53302665808` on both architectures. Earlier project Homebrew run `53301174348` and tap run `53301280872` failed only the obsolete lowercase version-banner assertion, fixed in `942358557`/`4337827`. Tags `v4.3.0`/`v4.3.1` remained unchanged; optional VM/clean-chroot and manual residual checks remain pending. | VALIDATED |
 
 ### Published 4.3.1 exact-SHA evidence (2027-01-02)
 
@@ -625,15 +625,38 @@ implementation requires revalidation.
 
 ### Post-publication metadata and tap validation (2027-01-02)
 
-- Post-release main commit: pending; metadata patch from run
-  `53299564819` is applied above `3d8f7e374`; tags `v4.3.0` and `v4.3.1`
-  remain unchanged.
-- `packaging-metadata.yml` check mode: pending.
-- `homebrew-formula.yml`: pending.
-- `arch-artix.yml`: pending.
-- `rpm-distribution.yml`: pending.
-- Homebrew tap `daviduhden/homebrew-openi2pd`: pending synchronization and
-  formula validation.
+- First post-release commit `a60879e25a7293a508d34b2840c1ec3664016e5f`
+  applied the metadata patch from run `53299564819` plus published docs and
+  tracking above `3d8f7e374` without moving `v4.3.0` or `v4.3.1`. The
+  Homebrew formula test assertion for the renamed `OpenI2Pd` version banner
+  was fixed in `9423585571c9fb8d45bcf1b8ecaa3e04d1bfe19d`; this is the final
+  post-release validation commit.
+- `packaging-metadata.yml` check mode: run `53302581219` on `942358557`,
+  success.
+- `homebrew-formula.yml`: run `53302644514` on `942358557`, success on
+  Linux x86_64 and arm64 against the published 4.3.1 source archive. Earlier
+  runs `53301174348` on `a60879e25` and tap run `53301280872` on `80068ea`
+  failed only `brew test` because the formula asserted lowercase
+  `openi2pd version` instead of the published `OpenI2Pd version` banner.
+- `arch-artix.yml`: first run `53303844522` on `942358557` had nine of ten
+  container rows pass and the `arch` row fail transiently in
+  `test-clientcontext-registry` with `bind: Address already in use`; an
+  attempt to rerun only that job produced a skipped matrix job and is not
+  evidence. Fresh dispatch `53321324171` on `942358557` passed all ten
+  Arch/Artix container rows; clean-chroot was skipped.
+- `rpm-distribution.yml`: run `53303921190` on `942358557`, success on
+  Fedora 44, 45 and Rawhide builds, Mock rebuild and SELinux policy
+  compilation; Cloud and bootc VM jobs were skipped.
+- Homebrew tap `daviduhden/homebrew-openi2pd`: synchronization commit
+  `80068eaab9623b87f6cb0aa92c01d0e885ce691e` updated the formula and version
+  references; follow-up `4337827967f7861dabe9277d9f08ecceab71a857` fixed
+  the same formula version assertion. Manual `formula.yml` run
+  `53302665808` on `4337827` passed on both Linux architectures.
+- Tags remained unchanged: `v4.3.1` object
+  `8233b9c76f0738ccd7cdd90964629b202d9bb2ea` on
+  `ee73c813d375ebc586ac343dd6498cc00b90d658`; `v4.3.0` object
+  `f10597a4aa577bb576b607ceaa308306e1ce0616` on
+  `089cd1795af0a3ed90bff25fcda3a1b0bda32d08`.
 
 ### Published 4.3.0 exact-SHA evidence (2027-01-01)
 

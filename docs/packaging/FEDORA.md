@@ -26,9 +26,9 @@ The project does not operate a Fedora repository or COPR project.
 passed the Fedora 44, Fedora 45 and Rawhide builds, Mock rebuild and SELinux
 policy compilation on `089cd1795`; the Cloud and bootc VM jobs were skipped.
 The 4.3.1 campaign repeated those builds on `ee73c813d` in run
-`53281690959`, and the post-publication metadata validation is recorded in
-the tracking registers; booted system upgrades, service lifecycle and
-SELinux enforcing mode require separate verification. See the
+`53281690959`, and post-publication RPM validation run `53303921190` on
+`942358557` passed; booted system upgrades, service lifecycle and SELinux
+enforcing mode require separate verification. See the
 [packaging overview](README.md), [compatibility matrix](COMPATIBILITY.md),
 [reproducibility notes](REPRODUCIBILITY.md),
 [init systems](INIT-SYSTEMS.md) and [SELinux policy](SELINUX.md).
@@ -416,8 +416,11 @@ The published 4.3.1 exact-SHA campaign
 [run 53281690959](https://github.com/daviduhden/openi2pd/actions/runs/53281690959)
 on `ee73c813d` built RPMs on Fedora 44, 45 and Rawhide, rebuilt in Mock and
 compiled the SELinux policy; the optional VM jobs were skipped.
-Post-publication RPM validation after the metadata update is recorded in the
-release tracking registers. The historical 4.3.0
+Post-publication RPM validation
+[run 53303921190](https://github.com/daviduhden/openi2pd/actions/runs/53303921190)
+passed on `942358557` with Fedora 44, 45 and Rawhide builds, Mock rebuild and
+SELinux policy compilation; Cloud and bootc VM jobs were skipped. The
+historical 4.3.0
 [run 53075895259](https://github.com/daviduhden/openi2pd/actions/runs/53075895259)
 on `089cd1795` covered the same build and policy jobs. Verify installation,
 service startup, upgrades and SELinux enforcement on a booted target.

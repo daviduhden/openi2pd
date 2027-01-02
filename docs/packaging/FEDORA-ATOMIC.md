@@ -290,7 +290,10 @@ unvalidated until dedicated multi-deployment VM tests pass.
 - The published 4.3.1 exact-SHA campaign
   [run 53281690959](https://github.com/daviduhden/openi2pd/actions/runs/53281690959)
   on `ee73c813d` built RPMs and compiled the policy; the Fedora VM/Atomic
-  jobs were skipped. The historical 4.3.0
+  jobs were skipped. Post-publication validation
+  [run 53303921190](https://github.com/daviduhden/openi2pd/actions/runs/53303921190)
+  on `942358557` repeated the builds, Mock rebuild and policy compilation,
+  with both VM jobs skipped. The historical 4.3.0
   [run 53075895259](https://github.com/daviduhden/openi2pd/actions/runs/53075895259)
   on `089cd1795` and
   [4.2.0 Fedora jobs](https://github.com/daviduhden/openi2pd/actions/runs/52054829416)

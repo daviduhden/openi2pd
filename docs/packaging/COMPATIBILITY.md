@@ -55,8 +55,12 @@ passed the exact-SHA manual campaign on commit `ee73c813d` (Linux
 `53280448898`, packaging `53281656244`, Debian derivatives `53281865452`,
 Arch/Artix `53281992091`, Fedora `53281690959`, AppArmor/reproducibility
 `53282228479` and Homebrew `53283040268`), and metadata update
-`53299564819` updated the distribution pins without moving `v4.3.1`. The
-table below retains the historical 4.3.0 rows where noted.
+`53299564819` updated the distribution pins without moving `v4.3.1`.
+Post-publication validation on `942358557` passed packaging-metadata
+`53302581219`, Homebrew `53302644514`, Arch/Artix `53321324171` (fresh pass
+after transient port-bind failure in `53303844522`) and Fedora RPM
+`53303921190`; tap commit `4337827` passed formula `53302665808`. The table
+below retains the historical 4.3.0 rows where noted.
 
 The manual Debian stable matrix includes the default packages, both
 clients, both clients with OTR and a separate OpenPGP mail configuration.

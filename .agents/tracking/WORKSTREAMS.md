@@ -81,8 +81,8 @@ adding package IDs, so the matrix membership and counts above remain
 unchanged. `BRAND-4501` and `REL-4501` retain technical status `PARTIAL`
 because manual visual/PE/device and optional-lane checks remain pending;
 `VALIDATION-4538`/`4539`/`4540` validated the published 4.3.1 exact-SHA
-campaign and `VALIDATION-4542` tracks remaining post-publication
-recipe/formula/tap validation. See
+campaign and `VALIDATION-4542` validated post-publication
+recipe/formula/tap checks on `942358557` and tap commit `4337827`. See
 [PENDING-VALIDATIONS](PENDING-VALIDATIONS.md).
 
 Update affected rows when adding a work package or changing its technical

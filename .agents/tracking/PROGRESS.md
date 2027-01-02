@@ -56,10 +56,18 @@ Documents project documentation.
   rolling Arch/Artix `openi2pd-git` recipes were refreshed to reviewed main
   commit `3d8f7e374` and the Arch/Artix/RPM READMEs updated to the published
   4.3.1 pins.
-  Post-publication recipe/formula validation and Homebrew tap synchronization
-  continue under `VALIDATION-4542`; `VALIDATION-4541` remains separately
-  pending. No local build, configure, test, validator, script, generator or
-  renderer ran.
+  The post-publication docs/metadata commit is `a60879e25`. Post-publication
+  validation on `942358557` passed packaging-metadata `53302581219`,
+  Homebrew `53302644514`, Arch/Artix `53321324171` and Fedora `53303921190`;
+  the Homebrew formula assertion fix in `942358557` was needed because the
+  first runs `53301174348`/`53301280872` expected the old lowercase version
+  banner. Arch/Artix run `53303844522` passed nine jobs and failed the arch
+  row transiently in `test-clientcontext-registry` with an address-in-use
+  bind; a fresh dispatch `53321324171` passed all ten container rows. Tap
+  commit `4337827` passed formula `53302665808` on both Linux
+  architectures. `VALIDATION-4542` is validated; `VALIDATION-4541` remains
+  separately pending. No local build, configure, test, validator, script,
+  generator or renderer ran.
 
 ## Validator output review (REG-0516)
 

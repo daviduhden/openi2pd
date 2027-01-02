@@ -206,8 +206,11 @@ passed the eight Artix container rows with the stricter checks on
 `083c2f235`. The published 4.3.1 exact-SHA campaign passed the strict Artix container
 checks on `ee73c813d` in
 [run 53281992091](https://github.com/daviduhden/openi2pd/actions/runs/53281992091);
-post-publication recipe validation after the metadata update is recorded in
-the release tracking registers. The historical 4.3.0
+the post-publication recipe validation
+[run 53321324171](https://github.com/daviduhden/openi2pd/actions/runs/53321324171)
+passed on `942358557` after a transient `test-clientcontext-registry`
+port-bind failure in `53303844522` (fresh dispatch; clean-chroot skipped).
+The historical 4.3.0
 [run 53075127925](https://github.com/daviduhden/openi2pd/actions/runs/53075127925)
 passed on `089cd1795`, and its post-publication validation
 [run 53098420079](https://github.com/daviduhden/openi2pd/actions/runs/53098420079)

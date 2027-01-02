@@ -18,9 +18,10 @@ the standard `/home/linuxbrew/.linuxbrew` prefix and x86_64/arm64 Linux hosts.
 Check the version in the tap with `brew info daviduhden/openi2pd/openi2pd`
 before upgrading. The [4.3.1 release](../releases/4.3.1.md) is the latest
 published release. The checked-in project formula uses the verified 4.3.1
-source archive. Tap synchronization to that same verified digest and its
-separate formula validation are pending; results are recorded in the project
-release tracking after they complete. For the historical 4.3.0 release,
+source archive; post-publication Homebrew validation run `53302644514` on
+commit `942358557` passed both Linux architectures. The synchronized tap
+commit `4337827` uses the same formula and passed its manual formula run
+`53302665808` on both architectures. For the historical 4.3.0 release,
 post-publication formula validation passed on both Linux architectures. No
 prebuilt bottles are published.
 The Linux formula builds from source. See the [packaging overview](README.md),
@@ -296,6 +297,16 @@ you no longer need the router identity. Do not delete the router keys or
 `i2pd.lock` while the daemon may be running.
 
 ## Validation status
+
+[Run 53302644514](https://github.com/daviduhden/openi2pd/actions/runs/53302644514)
+on post-release commit `942358557` built the published 4.3.1 archive and
+passed Linux x86_64 and ARM64 style, strict audit, source build, version,
+linkage and formula tests after the formula test was corrected to expect the
+`OpenI2Pd version` banner. The
+[official tap](https://github.com/daviduhden/homebrew-openi2pd/commit/4337827967f7861dabe9277d9f08ecceab71a857)
+uses the same formula; its independent formula validation run `53302665808`
+passed on both architectures. Earlier project run `53301174348` and tap
+run `53301280872` failed only that pre-fix version assertion.
 
 [Run 53098398827](https://github.com/daviduhden/openi2pd/actions/runs/53098398827)
 on post-release commit `4aed8768c` built the published 4.3.0 archive and

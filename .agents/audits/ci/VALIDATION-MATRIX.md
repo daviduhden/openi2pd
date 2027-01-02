@@ -27,9 +27,12 @@ signed arm64 APK SHA-256 is
 `7af5a4be2a66dfedfa467161fb88b09fd8cc5ec88346fe8c9054825e7f437709`
 (production certificate
 `7d601c2bdf73a438589234156e85aad24d431e27d030488419f6289e2c30332e`).
-Post-publication metadata write `53299564819` updated distribution pins on
-`main` above `3d8f7e374` without moving either tag; post-publication
-recipe/formula/tap validation is `VALIDATION-4542`. Optional Fedora
+Post-publication metadata write `53299564819` was applied in `a60879e25`
+above `3d8f7e374` without moving either tag, and `942358557` fixed the
+Homebrew `OpenI2Pd` version-banner assertion. Validation on `942358557`
+passed packaging-metadata `53302581219`, Homebrew `53302644514`, Arch/Artix
+`53321324171` and Fedora `53303921190`; tap commit `4337827` passed formula
+`53302665808` (`VALIDATION-4542`). Optional Fedora
 VM/Atomic, Arch clean-chroot, Ubuntu lifecycle and Debian piuparts jobs
 were skipped; manual visual/PE/installer/device and optional-client checks
 remain pending. See

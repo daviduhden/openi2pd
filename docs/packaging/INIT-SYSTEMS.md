@@ -122,8 +122,10 @@ validation passed on `4aed8768c` in packaging-metadata `53098103552`,
 Homebrew `53098398827`, Arch/Artix `53098420079` and Fedora
 `53098443070`. The published 4.3.1 release passed the corresponding
 exact-SHA packaging and service campaign (runs `53281656244`, `53281865452`,
-`53281992091`, `53281690959`, `53282228479` and `53283040268`); the
-[4.3.1 release record](../releases/4.3.1.md#release-evidence) links the
+`53281992091`, `53281690959`, `53282228479` and `53283040268`), and the
+post-publication recipe validation on `942358557` passed Arch/Artix
+`53321324171` and Fedora `53303921190` (optional VM/clean-chroot skipped);
+the [4.3.1 release record](../releases/4.3.1.md#release-evidence) links the
 final evidence. Remaining checks include
 
 - live `systemctl`, `rc-service`, `sv`, `s6-svc`/`s6-rc`, `dinitctl`, `herd`,
