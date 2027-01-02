@@ -1869,8 +1869,18 @@ flag (REG-0515). The Linux OpenSSL 3.x/4.x runs and the available
 validation logs contained no first-party compiler warning; `javac`
 deprecation/dep-ann notices from pinned I2P Java 2.14.1, Homebrew runner
 Landlock ABI 8 notices and test-only diagnostics are external/toolchain
-notices recorded separately. No local compile, test or validator ran;
-inspect the next exact-SHA logs before claiming a warning-free matrix.
+notices recorded separately. No local compile, test or validator ran at
+that review point; the final published confirmation below supersedes the
+provisional instruction to inspect the next exact-SHA logs.
+
+Final published 4.3.1 confirmation: the fresh Linux run `53285016033` on
+`ee73c813d375ebc586ac343dd6498cc00b90d658` passed all jobs after the earlier
+transient `53280173572` I2PSnark recheck timeout, and Validation run
+`53280448898` passed on the same commit. Reviewed logs contain no first-party
+compiler warnings; only external pinned Java `javac` notices and Homebrew
+runner Landlock ABI 8 diagnostics remain. Automatic CodeQL run
+`53280121217` succeeded with zero open alerts. Manual visual/PE/device and
+optional Windows-client checks remain pending.
 
 ## December 30, 2026 local warning/compile audit
 

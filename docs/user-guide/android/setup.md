@@ -42,10 +42,10 @@ install apps from this source, grant it only to the app you used to open
 the file. Remove that permission after installation.
 
 If the update fails, keep the installed version and its data. Check the
-processor, Android version, package ID, signer and version code. The 4.3.1
-candidate targets version code `4030103` (base `4030100`) for the
-`arm64-v8a` split; the latest published 4.3.0 release uses `4030003` and
-the earlier 4.2.0 release used `4020003`. Older apps
+processor, Android version, package ID, signer and version code. The
+published 4.3.1 release uses version code `4030103` (base `4030100`) for the
+`arm64-v8a` split; the earlier 4.3.0 release uses `4030003` and the 4.2.0
+release used `4020003`. Older apps
 with IDs `org.openi2pd.router` or `org.purplei2p.i2pd` have their own
 storage; installing OpenI2Pd leaves that data in the old app and does not
 import it. Avoid running two routers on the same local ports.

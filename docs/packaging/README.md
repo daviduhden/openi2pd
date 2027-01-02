@@ -17,17 +17,15 @@ each build, installation, service and upgrade, including untested paths.
 
 ## Choosing a source
 
-The 4.3.1 preparation targets Debian, Devuan, Ubuntu, Fedora/RPM, OpenBSD
-and the local Gentoo, Guix and Nix templates at 4.3.1. The checked-in
+The published 4.3.1 release targets Debian, Devuan, Ubuntu, Fedora/RPM,
+OpenBSD and the local Gentoo, Guix and Nix templates at 4.3.1. The checked-in
 Arch/Artix recipes, Linux Homebrew formula and RPM `source.sha256` manifest
-remain pinned to the verified published 4.3.0 source archive until the
-post-publication metadata workflow updates them after verified 4.3.1
-release publication; do not pre-seed an unverified 4.3.1 digest. Check the
-recipe URL and digest before comparing results with a local checkout. The
-[4.3.0 release record](../releases/4.3.0.md) remains the latest published
-release with binaries and historical evidence; see the
-[4.3.1 release record](../releases/4.3.1.md) for pending 4.3.1 preparation
-and [4.2.0](../releases/4.2.0.md) for earlier history. A local template does
+were updated from the verified 4.3.1 source archive after publication; check
+the recipe URL and digest before comparing results with a local checkout.
+The [4.3.1 release record](../releases/4.3.1.md) is the latest published
+release with binaries and validation evidence; see the
+[4.3.0 release record](../releases/4.3.0.md) and
+[4.2.0](../releases/4.2.0.md) for earlier history. A local template does
 not establish availability in a distribution repository.
 
 ## Documentation in packages
@@ -48,7 +46,7 @@ release helper does not yet stage those clients.
 
 ## Optional Unix clients
 
-The 4.3.1 preparation and the published 4.3.0 release can build
+The published 4.3.1 and 4.3.0 releases can build
 [terminal mail](../user-guide/mail/terminal.md)
 and [IRC](../user-guide/irc/README.md) independently through opt-in build
 profiles. Each requires wide ncurses. The default packages and the earlier
@@ -188,8 +186,7 @@ never include them in logs, reports or package payloads.
   `openi2pd-git` packages.
 - `contrib/artix/` contains the Artix packages with OpenRC, runit, s6 and
   dinit init variants. Choose one matching prefix for all files from the
-  published [4.3.0 release downloads](https://github.com/daviduhden/openi2pd/releases/tag/v4.3.0);
-  4.3.1 artifacts follow after release publication and metadata update.
+  published [4.3.1 release downloads](https://github.com/daviduhden/openi2pd/releases/tag/v4.3.1).
 - `contrib/homebrew/` contains the Linux-only Homebrew formula and its
   maintainer notes.
 - `contrib/gentoo/` contains the local Gentoo/Portage overlay template
@@ -295,9 +292,9 @@ only and never publish packages, repositories, bottles or images. See
 - [Dependencies](../dependencies.md)
 - [SELinux policy on Fedora](SELINUX.md)
 - [SELinux and AppArmor scope note](../security/privilege-separation.md)
-- [4.3.1 release record](../releases/4.3.1.md) (pending 4.3.1
-  preparation and validation)
-- [4.3.0 release record](../releases/4.3.0.md) (latest published release
+- [4.3.1 release record](../releases/4.3.1.md) (latest published release
+  with exact evidence)
+- [4.3.0 release record](../releases/4.3.0.md) (previous published release
   with exact evidence)
 - [4.2.0 release record](../releases/4.2.0.md) (published,
   validated historical evidence)

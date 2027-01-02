@@ -20,11 +20,10 @@ provide and conflict with its names:
   be used with the git base; check upstream service-file changes when
   switching variants.
 
-The source is the `openi2pd` git repository pinned to the reviewed commit in
-the `#commit=` source fragment, with no fixed source checksum (`SKIP`). The
-reviewed commit and static `pkgver` pin remain unchanged during 4.3.1
-preparation until a reviewed refresh is published.
-`pkgver()` removes the `v` tag prefix and emits
+The source is the `openi2pd` git repository pinned in the `#commit=`
+source fragment to reviewed main commit
+`3d8f7e374bd3ab1b7aee531d4a3180c969fea5a8`, with no fixed source checksum
+(`SKIP`). `pkgver()` removes the `v` tag prefix and emits
 `RELEASE.rREVISION.gHASH` during a build; the static `pkgver` and `.SRCINFO`
 hold the product release base used by metadata synchronization. Refresh
 the pinned commit only after reviewing a new upstream revision. The build

@@ -40,7 +40,8 @@ and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md) s
   `build/CMakeLists.txt`, `build/windows-manual/`, `Win32/Resource.rc2`,
   `build/win_installer.iss`, `android/app/build.gradle` and
   `android/tools/java25-probe/check-config.sh`.
-- `RELEASE.md`, `docs/releases/4.3.0.md`, `docs/releases/4.2.0.md`,
+- `RELEASE.md`, `docs/releases/4.3.1.md`, `docs/releases/4.3.0.md`,
+  `docs/releases/4.2.0.md`,
   `CHANGELOG.md`, `ChangeLog`, `SECURITY.md`, `.github/SECURITY.md`,
   `README.md`, `docs/release/4.1.0-readiness.md`,
   `docs/release/4.0.0-readiness.md`, `docs/ci.md`, `.agents/audits/ci/*`,
@@ -64,11 +65,13 @@ and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md) s
 
 - [`../../../RELEASE.md`](../../../RELEASE.md) — release notes and the
   maintainer publication checklist.
+- [`../../../docs/releases/4.3.1.md`](../../../docs/releases/4.3.1.md)
+  — latest published 4.3.1 release record (exact runs, assets, digests and
+  residual manual limits).
 - [`../../../docs/releases/4.3.0.md`](../../../docs/releases/4.3.0.md)
-  — latest published 4.3.0 release record; 4.3.1 preparation is in progress
-  with no published 4.3.1 tag, artifacts or results yet.
+  — previous published 4.3.0 evidence and artifact baseline.
 - [`../../../docs/releases/4.2.0.md`](../../../docs/releases/4.2.0.md)
-  — previous published 4.2.0 evidence and artifact baseline.
+  — earlier published 4.2.0 evidence and artifact baseline.
 - [`../../../docs/release/4.1.0-readiness.md`](../../../docs/release/4.1.0-readiness.md)
   — published 4.1.0 evidence register, artifacts and coverage limits.
 - [`../../../docs/release/4.0.0-readiness.md`](../../../docs/release/4.0.0-readiness.md)
@@ -213,35 +216,50 @@ Keep package and APK upgrades separate from the daemon-only result.
 
 Follow [the release checklist](../../../docs/releases/RELEASE-CHECKLIST.md).
 Keep isolated tunnel exchanges separate from router startup and static
-vectors. Use the [4.3.0 published notes](../../../docs/releases/4.3.0.md)
-and [4.2.0 previous evidence](../../../docs/releases/4.2.0.md#release-evidence)
+vectors. Use the [4.3.1 published notes](../../../docs/releases/4.3.1.md),
+the [4.3.0 previous evidence](../../../docs/releases/4.3.0.md#release-evidence)
+and the [4.2.0 earlier evidence](../../../docs/releases/4.2.0.md#release-evidence)
 for the Android certificate provenance and version-code progression;
-4.3.0 uses `4030003` after `4020003`. Verify the signed APK digest
-independently of the artifact ZIP digest. Select only base Pacman packages
-and prefix each filename by its distribution and init variant before
-computing checksums. Identically named Artix packages can have different
-bytes. Exclude upgrade fixtures and debug packages. Optional Windows
-mail/IRC clients are source-reviewed only and not staged by the Windows
-release helper; ReactOS/FreeDOS remain excluded from release artifacts until
-separately validated. Arch/Artix stable recipes, the Linux Homebrew formula
-and the RPM `source.sha256` manifest were updated to the verified 4.3.0
-archive by metadata run `53097192859`; post-release commit `4aed8768c`
-passed packaging-metadata `53098103552`, Homebrew `53098398827`, Arch/Artix
-`53098420079` and Fedora `53098443070` validation, and the tap was synchronized
-at `961eda9e565704097937ad268c14cd5a29733c4d` with run `53114167482` without moving the tag. GitHub-managed CodeQL default setup is enabled
+4.3.1 uses `4030103` after `4030003` (4.3.0) and `4020003` (4.2.0).
+Verify the signed APK digest independently of the artifact ZIP digest.
+Select only base Pacman packages and prefix each filename by its
+distribution and init variant before computing checksums. Identically named
+Artix packages can have different bytes. Exclude upgrade fixtures and debug
+packages. Optional Windows mail/IRC clients are source-reviewed only and not
+staged by the Windows release helper; ReactOS/FreeDOS remain excluded from
+release artifacts until separately validated. Arch/Artix stable recipes, the
+Linux Homebrew formula and the RPM `source.sha256` manifest were updated to
+the verified 4.3.1 archive by metadata run `53299564819`; the rolling
+Arch/Artix `openi2pd-git` recipes were refreshed to reviewed main commit
+`3d8f7e374`. Post-publication recipe/formula/tap validation is tracked under
+`VALIDATION-4542`. GitHub-managed CodeQL default setup is enabled
 (restored 2027-01-02 with explicit user authorization) for `actions`, `c-cpp`,
 `go`, `java-kotlin` and `ruby` with the default query suite; record and review
 its automatic push/schedule runs and alerts separately from manual validation.
 Repository-owned workflows remain manual-only; any future campaign still needs
 per-prompt authorization and exact-SHA evidence.
 
-- Current release state (2027-01-01, static): 4.3.0 is the latest published
-  release and 4.3.1 preparation is in progress; no 4.3.1 tag, artifact,
-  validation result, readiness claim or published notes exist yet. Preserve
-  the historical 4.3.0 evidence below and do not present preparation as
-  validation or publication.
-
-- openi2pd 4.3.0 is published at
+- Current release state (2027-01-02): OpenI2Pd 4.3.1 is the latest
+  published stable/latest release at
+  <https://github.com/daviduhden/openi2pd/releases/tag/v4.3.1>, with signed
+  annotated tag `v4.3.1` object
+  `8233b9c76f0738ccd7cdd90964629b202d9bb2ea` on validated commit
+  `ee73c813d375ebc586ac343dd6498cc00b90d658`, 104 verified assets, source
+  archive SHA-256
+  `3b3bfd910cc7b7540eef7a480dbb7e4304cd92fc6dbbac42f9a214bd086d6fdd`
+  and arm64 APK SHA-256
+  `7af5a4be2a66dfedfa467161fb88b09fd8cc5ec88346fe8c9054825e7f437709`.
+  All 18 required manual workflows plus automatic CodeQL `53280121217`
+  passed (zero open alerts); validation/Linux logs had no first-party
+  warnings. Metadata write run `53299564819` updated Arch/Artix/Homebrew/RPM
+  pins on `main` above `3d8f7e374` without moving either tag; post-publication
+  recipe/formula validation and tap synchronization remain tracked under
+  `VALIDATION-4542`. The previous `v4.3.0` remains immutable at tag object
+  `f10597a4aa577bb576b607ceaa308306e1ce0616` on
+  `089cd1795af0a3ed90bff25fcda3a1b0bda32d08`; preserve its historical
+  evidence below. Residual manual visual/PE/installer/device and
+  optional-lane checks remain pending and unclaimed.
+- openi2pd 4.3.0 is the previous published baseline at
   <https://github.com/daviduhden/openi2pd/releases/tag/v4.3.0> with 104
   assets; signed tag `v4.3.0` (object
   `f10597a4aa577bb576b607ceaa308306e1ce0616`) points to
@@ -254,7 +272,7 @@ per-prompt authorization and exact-SHA evidence.
   network ID 2, I2P 0.9.71, IPC 8 and Android base versionCode 4030000
   (arm64 split 4030003). Check ABI offsets and the production certificate
   before accepting an upgrade.
-- openi2pd 4.2.0 remains the prior published baseline at
+- openi2pd 4.2.0 is an earlier published baseline at
   <https://github.com/daviduhden/openi2pd/releases/tag/v4.2.0> on
   `083c2f2357a6ffb9a871787410053f7f80e20a60`.
 - openi2pd 4.1.0 is published at

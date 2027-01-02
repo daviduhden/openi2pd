@@ -10,6 +10,12 @@ Documents project documentation.
 
 # I2P Java interoperability audit
 
+Current release state (2027-01-02): OpenI2Pd 4.3.1 is published from tag
+`v4.3.1` on validated commit `ee73c813d375ebc586ac343dd6498cc00b90d658`
+with isolated mixed exchanges repeated on OpenSSL 3 and 4 in runs
+`53280244530` and `53280275787`; the 4.3.0 release and the snapshots below
+remain historical.
+
 ## December 30 source comparison
 
 The older findings below describe their original revisions. PROTO-4501
@@ -50,8 +56,8 @@ VALIDATION-4529 through VALIDATION-4535. All remain
 `ccf8b97d2`; the current worktree is a dirty unpublished descendant whose
 final reconciliation snapshot has 212 paths (211 tracked
 modifications plus one untracked Android test; concurrent writers may
-still have been finishing when counted). Latest published release remains v4.2.0; no `v4.3.0` tag
-exists. Existing CI run `52887020976` on `ccf8b97d2` is failure
+still have been finishing when counted). At that historical snapshot the latest published release was v4.2.0; no `v4.3.0` tag
+existed. Existing CI run `52887020976` on `ccf8b97d2` is failure
 evidence only (supervisor/install components succeeded; OpenSSL 3/4 Java
 interop failed only `snark-interop-static` on the old Snark helper
 variable-name dereference, fixed uncommitted; reduced build failed

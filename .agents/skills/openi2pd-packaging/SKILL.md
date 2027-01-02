@@ -171,14 +171,18 @@ Ask for exact paths and package names. Do not let them run `dpkg-buildpackage`,
   manifests, direct static sysusers/tmpfiles install (do not pass
   `--no-scripts` to `dh_installsysusers` or call `dh_installtmpfiles`), and
   standard `dh_installsystemd` snippets while preserving non-systemd SysV
-  support. `debian/` serves Debian, Devuan and Ubuntu revision `4.3.1-1`
-  prepared in the current tree; 4.3.0 is the latest published release and
-  4.3.1 preparation has no published packaging validation results yet.
-  Arch/Artix stable recipes, the Linux Homebrew formula and
-  `contrib/rpm/source.sha256` were updated to the verified published 4.3.0
-  archive digest by metadata run `53097192859`; post-release commit
-  `4aed8768c` passed packaging-metadata, Homebrew, Arch/Artix and Fedora
-  validation, and the tap was synchronized at `961eda9e565704097937ad268c14cd5a29733c4d` with run `53114167482`.
+  support. `debian/` serves Debian, Devuan and Ubuntu revision `4.3.1-1` in
+  the published 4.3.1 release; the exact-SHA 4.3.1 campaign passed packaging,
+  Debian/Devuan/Ubuntu, Arch/Artix, Fedora and AppArmor/reproducibility
+  automation on `ee73c813d`. Arch/Artix stable recipes, the Linux Homebrew
+  formula and `contrib/rpm/source.sha256` were updated to the verified 4.3.1
+  archive digest by post-publication metadata run `53299564819` on `main`
+  above `3d8f7e374`; post-publication recipe/formula/tap validation is
+  tracked under `VALIDATION-4542`. The historical 4.3.0 metadata update
+  `53097192859`, post-release commit `4aed8768c`, validation runs
+  `53098103552`/`53098398827`/`53098420079`/`53098443070` and tap commit
+  `961eda9e565704097937ad268c14cd5a29733c4d`/run `53114167482` remain dated
+  evidence.
   Devuan uses SysVinit/`/etc/default/i2pd`, lacks the `systemd` package and
   uses the adapted DEP-8 `systemd | sysvinit-core` dependency; its runit
   paths are `update-service --add /etc/sv/i2pd`/`/etc/service`/`/etc/runit/runsvdir/default`,
@@ -828,9 +832,8 @@ of manager startup and of the existing start-limit settings.
 - SysVinit `prepare_directory` validates an existing directory's owner
   (`$I2PD_USER`), group (`$I2PD_GROUP`) and exact `0700`/`700` mode instead
   of accepting it; keep `debian/i2pd.init` (symlink) identical. SELinux
-  guide installation examples must match the current candidate package
-  version (4.3.1 preparation; 4.3.0 latest published), not obsolete earlier
-  RPM examples.
+  guide installation examples must match the published package version
+  (4.3.1), not obsolete earlier RPM examples.
 - `check_irc_example` in `tests/check-packaging.cmake` must parse the
   commented example format (optional leading whitespace and one optional `#`
   per line before `[section]`/keys), reject duplicate keys/sections and

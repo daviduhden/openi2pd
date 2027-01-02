@@ -11,7 +11,7 @@
 
 pkgbase=openi2pd-git
 pkgname=('openi2pd-git' 'openi2pd-git-tui' 'openi2pd-git-tools' 'openi2pd-git-doc')
-pkgver=4.3.0
+pkgver=4.3.1
 pkgrel=1
 pkgdesc='C++ I2P router with native TUI, BitTorrent client and tools (git)'
 arch=('x86_64')
@@ -31,7 +31,7 @@ makedepends=(
 )
 options=('!debug')
 source=(
-  'openi2pd::git+https://github.com/daviduhden/openi2pd.git#commit=ecdff1fa6e4d38c2d79a628ce0fc973187f20e99'
+  'openi2pd::git+https://github.com/daviduhden/openi2pd.git#commit=3d8f7e374bd3ab1b7aee531d4a3180c969fea5a8'
 )
 sha256sums=('SKIP')
 

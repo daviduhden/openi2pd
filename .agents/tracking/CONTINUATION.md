@@ -5,17 +5,55 @@ and license details.
 
 # Resume work
 
+## Current release and metadata handoff (2027-01-02, OpenI2Pd 4.3.1 published)
+
+- Published stable/latest OpenI2Pd 4.3.1 as
+  <https://github.com/daviduhden/openi2pd/releases/tag/v4.3.1> from signed
+  annotated tag `v4.3.1` (object
+  `8233b9c76f0738ccd7cdd90964629b202d9bb2ea`) on validated main commit
+  `ee73c813d375ebc586ac343dd6498cc00b90d658`; previous `v4.3.0` remains
+  immutable at tag object `f10597a4aa577bb576b607ceaa308306e1ce0616` on
+  `089cd1795af0a3ed90bff25fcda3a1b0bda32d08`. The release has 104 verified
+  assets; source archive SHA-256
+  `3b3bfd910cc7b7540eef7a480dbb7e4304cd92fc6dbbac42f9a214bd086d6fdd`;
+  arm64 APK SHA-256
+  `7af5a4be2a66dfedfa467161fb88b09fd8cc5ec88346fe8c9054825e7f437709`
+  with unchanged production certificate. All 18 required manual workflows
+  plus automatic CodeQL `53280121217` passed on the tagged commit; see
+  [VALIDATION-4538](PENDING-VALIDATIONS.md#published-431-exact-sha-evidence-2027-01-02)
+  for exact run IDs, manifest digests and residual manual limits.
+- Current `origin/main` was `3d8f7e374bd3ab1b7aee531d4a3180c969fea5a8`
+  (validator terminal-control escaping, REG-0516 / pending
+  VALIDATION-4541). The working tree carries the post-publication metadata
+  patch from run `53299564819` applied above that commit plus published
+  documentation/tracking updates, including the rolling Arch/Artix
+  `openi2pd-git` recipe pin refresh to `3d8f7e374`; it has not yet been
+  committed/pushed. Neither release tag may move.
+- Next concrete actions: review and commit/fast-forward push this
+  post-release metadata/docs commit; dispatch `packaging-metadata.yml` check
+  mode, `homebrew-formula.yml`, `arch-artix.yml` and `rpm-distribution.yml`
+  on its exact commit; synchronize `daviduhden/homebrew-openi2pd` to the
+  verified 4.3.1 formula/digest and run its manual formula validation; record
+  those run IDs/commit under `VALIDATION-4542` and update release notes,
+  checklist and tracking in a second docs commit; then deliver the Spanish
+  release report. Keep `VALIDATION-4541` pending separately. Residual
+  manual visual/AppStream/rendering, Windows PE-resource/installer and
+  optional-client runtime, device-only Android and optional VM/clean-chroot/
+  lifecycle/piuparts checks remain unclaimed.
+
 ## Validator maintenance handoff (CONT-4506)
 
-Based on `ee73c813d375ebc586ac343dd6498cc00b90d658`. The coordinator
-integrated the changes in `scripts/validate-agent-knowledge.pl` and
+Based on `ee73c813d375ebc586ac343dd6498cc00b90d658` and committed in
+`3d8f7e374bd3ab1b7aee531d4a3180c969fea5a8`. The coordinator integrated the
+changes in `scripts/validate-agent-knowledge.pl` and
 `tests/agent_knowledge_validator/test_validator.t` after a separate review
 of path handling. The contract, CI skill and tracking records accompany
 these changes. The next step is supervised VALIDATION-4541 on the exact
-maintenance revision. This work does not replace the 4.3.1 candidate,
-change its release status or reuse validation from its base.
+maintenance revision. This maintenance commit follows the tagged 4.3.1
+release; it does not change the published release or reuse validation from
+its base.
 
-## Release handoff — January 2, 2027 (OpenI2Pd 4.3.1 candidate finalization)
+## Historical release handoff — January 2, 2027 (4.3.1 candidate finalization, superseded by publication)
 
 - Baseline published stable/latest remains `v4.3.0` (tag object
   `f10597a4aa577bb576b607ceaa308306e1ce0616` on
@@ -83,7 +121,7 @@ change its release status or reuse validation from its base.
   Download the final-SHA `github-social-preview` 1280×640 PNG from the
   green validation run for manual upload.
 
-## Release handoff — January 1, 2027 (OpenI2Pd 4.3.1 preparation)
+## Historical release handoff — January 1, 2027 (OpenI2Pd 4.3.1 preparation)
 
 - Baseline: `main` at `a4f41144079c101b25a16f436e57f09affb698ee` (`origin/main`)
   with `v4.3.0` published stable/latest and immutable (tag object

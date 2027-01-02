@@ -23,25 +23,22 @@ Check the live subscription file under the data directory and the
 
 ## Release status
 
-The latest published stable release is **4.3.0**. Read the
-[4.3.0 release notes](../releases/4.3.0.md) and the
-[4.2.0 upgrade record](../releases/4.2.0.md). The 4.3.0 release includes
-branding/accessibility, platform-hardening and storage changes whose manual
-visual, PE-resource/installer and device validation remains pending.
+The latest published stable release is **4.3.1**. Read the
+[4.3.1 release notes](../releases/4.3.1.md) and the
+[4.3.0 upgrade record](../releases/4.3.0.md). The 4.3.1 release includes the
+display-name update and validation maintenance; manual visual,
+PE-resource/installer and device validation remains pending.
 
-The next maintenance release, **4.3.1**, is in release preparation. No
-`v4.3.1` tag, published asset, checksum or fresh validation result exists yet.
-Until publication, Debian/Fedora/OpenBSD/Arch/Artix/Homebrew source pins and
-manifests retain the verified 4.3.0 source archive because no real 4.3.1
-source digest exists yet. Do not use 4.2.0 checksums for 4.3.0 files, or reuse
-4.2.0 or 4.3.0 checksums for 4.3.1 artifacts.
+The published 4.3.1 release records its exact source archive digest and
+updated Arch/Artix, Fedora RPM, Homebrew and OpenBSD source pins. Do not use
+4.2.0 or 4.3.0 checksums or signatures for 4.3.1 artifacts.
 
-## Installing the stable release (4.3.0)
+## Installing the stable release (4.3.1)
 
-Read the [4.3.0 release notes](../releases/4.3.0.md) and
-[changelog](https://github.com/daviduhden/openi2pd/blob/v4.3.0/CHANGELOG.md).
+Read the [4.3.1 release notes](../releases/4.3.1.md) and
+[changelog](https://github.com/daviduhden/openi2pd/blob/v4.3.1/CHANGELOG.md).
 Choose a file for your platform and architecture from the
-[4.3.0 downloads](https://github.com/daviduhden/openi2pd/releases/tag/v4.3.0).
+[4.3.1 downloads](https://github.com/daviduhden/openi2pd/releases/tag/v4.3.1).
 Get `SHA256SUMS` and `SHA512SUMS` from the same release and verify any
 detached signature against the expected signing identity. Compare the digest
 of the downloaded file **before extraction** with the corresponding entry in
@@ -57,11 +54,11 @@ filename and compare both entries manually. On Windows use PowerShell
 `Get-FileHash -Algorithm SHA256 -Path FILE` and repeat with `SHA512`. Stop on
 any mismatch or missing entry. Compare the revision in the matching
 `.BUILDINFO` file (for example,
-`openi2pd-4.3.0-android-arm64-v8a.BUILDINFO`) with the
-[tagged 4.3.0 commit](https://github.com/daviduhden/openi2pd/commit/089cd1795af0a3ed90bff25fcda3a1b0bda32d08).
-The 4.3.0 upgrade path retains configuration and router, NTCP2 and SSU2 keys;
-check application data and paused downloads separately. For the 4.2.0
-update history, see the [4.2.0 release record](../releases/4.2.0.md).
+`openi2pd-4.3.1-android-arm64-v8a.BUILDINFO`) with the
+[tagged 4.3.1 commit](https://github.com/daviduhden/openi2pd/commit/ee73c813d375ebc586ac343dd6498cc00b90d658).
+The 4.3.1 upgrade path retains configuration and router, NTCP2 and SSU2 keys;
+check application data and paused downloads separately. For the 4.3.0
+update history, see the [4.3.0 release record](../releases/4.3.0.md).
 
 ### Upgrade and recovery
 
@@ -99,8 +96,8 @@ Verify cryptographic provider support before upgrading.
    helper does not package `i2pdctl` or a Perl runtime. Android upgrades
    require the same package `dev.uhden.i2pd`, the same production signing
    identity and an increasing version code. The signed 4.2.0 arm64-v8a code
-   is `4020003`; the published 4.3.0 code is `4030003`; the 4.3.1 candidate
-   targets `4030103` (base `4030100`).
+   is `4020003`; the 4.3.0 code is `4030003`; the published 4.3.1 code is
+   `4030103` (base `4030100`).
 4. Verify `i2pd --version`, service startup, the existing router identity,
    configured clients, tunnel health and storage access. Recheck incomplete
    payloads before resuming uploads. Never disclose key material in reports.
@@ -185,7 +182,7 @@ package `i2pdctl` or a Perl runtime.
 Optional native Windows mail/IRC clients can be built separately from source
 with `-DI2PD_BUILD_MAIL=ON -DI2PD_BUILD_IRC=ON`. They are source-reviewed
 only, are not staged by the release helper and require manual Windows
-compilation and runtime validation before use. The 4.3.0 build and
+compilation and runtime validation before use. The 4.3.1 and 4.3.0 build and
 installer sources attach per-executable `VERSIONINFO`/icon resources with
 an interim `Win32/openi2pd.ico` resource fallback and add conditional
 Mail/IRC Start menu shortcuts whose shortcut icon falls back to `i2pd.exe`;
@@ -199,12 +196,11 @@ experimental only and FreeDOS is blocked; see
 ## Android
 
 For an existing installation, use the latest published signed
-`openi2pd-4.3.0-android-arm64-v8a.apk`. It supports Android 10 (API 29) or
+`openi2pd-4.3.1-android-arm64-v8a.apk`. It supports Android 10 (API 29) or
 later on `arm64-v8a` devices, uses application ID `dev.uhden.i2pd`, and has
-version code `4030003` (base `4030000`, arm64-v8a split `4030003`). The 4.3.1
-candidate targets versionName `4.3.1` and version code `4030103` (base
-`4030100`, arm64-v8a split `4030103`); `openi2pd-4.3.1-android-arm64-v8a.apk`
-is not yet published or validated. Check the package ID and
+versionName `4.3.1` and version code `4030103` (base `4030100`, arm64-v8a
+split `4030103`). The earlier 4.3.0 APK uses version code `4030003` (base
+`4030000`). Check the package ID and
 [signing identity](../android-release-signing.md) before installing over a
 previous version. If Android rejects an update, keep the installed app and
 its data while investigating the mismatch. Older apps with different IDs
@@ -216,7 +212,7 @@ router keys before clearing app storage, keep the existing installation until
 About reports a verified status, and treat unsafe or conflicting trees as
 fail-closed. Device migration, shortcut and appearance rendering validation
 remain pending. Do not use 4.2.0 or 4.3.0 checksums or signatures for 4.3.1
-candidate builds.
+artifacts.
 
 Build the integrated Android app from `android/` with OpenJDK 25, Android SDK
 platform 37, Build Tools 37.0.0, the pinned CMake version and NDK r30 LTS+.
@@ -251,9 +247,9 @@ release suffix before `.deb`. Install both with `sudo apt install` using local
 paths prefixed with `./`. The separate `linux-all` package is a static build;
 avoid installing it alongside the regular packages.
 
-The published 4.3.0 packages use revision `4.3.0-1`; the earlier 4.2.0
-packages use `4.2.0-1`. For a local build from the 4.3.1 source tree
-(candidate, not yet published):
+The published 4.3.1 packages use revision `4.3.1-1`; the 4.3.0 packages
+use `4.3.0-1` and the earlier 4.2.0 packages use `4.2.0-1`. For a local
+build from the 4.3.1 source tree:
 
 ```sh
 dpkg-buildpackage -us -uc -b
@@ -314,10 +310,9 @@ around a path or ownership error.
 
 Arch and Artix recipes live under `contrib/arch/` and `contrib/artix/` and use
 `PKGBUILD`/`.SRCINFO` with `openi2pd` package names that provide/conflict with
-upstream `i2pd`. The stable Arch/Artix recipes target the 4.3.1 source tree
-for release preparation while their source pins remain on the verified 4.3.0
-archive until publication; use the `openi2pd-git` variant to package a
-reviewed `main` commit. For downloaded
+upstream `i2pd`. The stable Arch/Artix recipes target the published 4.3.1
+source archive and carry its verified checksum; use the `openi2pd-git`
+variant to package a reviewed `main` commit. For downloaded
 packages, choose a single filename prefix matching your distribution and
 service manager. Use `arch-` on Arch or one of `artix-openrc-`,
 `artix-runit-`, `artix-s6-` and `artix-dinit-` on Artix. For example, install
@@ -362,17 +357,16 @@ directory creation (`/usr/lib/sysusers.d/i2pd.conf` and
 `/usr/lib/tmpfiles.d/i2pd.conf`), avoid package-owned `/var` payload or
 service start on install, and run unit-labeled tests in `%check`. Select RPMs
 for the same Fedora release and architecture. Include the matching policy
-package on systems with `selinux-policy-targeted`. For the published 4.3.0
+package on systems with `selinux-policy-targeted`. For the published 4.3.1
 release on Fedora 45 x86_64, for example:
 
 ```sh
-sudo dnf install ./i2pd-4.3.0-1.fc45.x86_64.rpm \
-  ./i2pd-selinux-4.3.0-1.fc45.noarch.rpm
+sudo dnf install ./i2pd-4.3.1-1.fc45.x86_64.rpm \
+  ./i2pd-selinux-4.3.1-1.fc45.noarch.rpm
 ```
 
-The 4.3.1 spec targets Fedora 44, 45 and Rawhide; before publication its
-source pin and tracked checksum manifest remain on the verified `v4.3.0`
-source archive because no real 4.3.1 source digest exists yet. For a source
+The 4.3.1 spec targets Fedora 44, 45 and Rawhide; its source pin and tracked
+checksum manifest carry the verified 4.3.1 source archive. For a source
 build use `rpmbuild` or Mock as described in
 [Fedora RPM packages](../packaging/FEDORA.md). Confirm the policy loads on the
 target machine before relying on SELinux confinement. Installation does not
@@ -443,9 +437,7 @@ and [GNU Guix](../packaging/GUIX.md) before using them.
 ## OpenBSD
 
 On amd64, the latest published archive is
-`openi2pd-4.3.0-openbsd-amd64.tar.gz` for OpenBSD 8.0. The 4.3.1 candidate
-targets `openi2pd-4.3.1-openbsd-amd64.tar.gz` for the same platform; it is
-not yet published or validated. Build
+`openi2pd-4.3.1-openbsd-amd64.tar.gz` for OpenBSD 8.0. Build
 from source with the [Unix guide](../devs/building/unix.md), or use the local
 service files and sandbox notes in `contrib/openbsd/`. The upstream `net/i2pd`
 port is separate from this fork, and the OpenI2Pd port template under

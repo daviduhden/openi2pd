@@ -40,10 +40,11 @@ belong to manual CI or a maintainer's Fedora/Mock environment.
    ```
 
    Do not run this step or edit the manifest until the exact release source
-   archive exists and its digest has been independently verified. During
-   4.3.1 preparation the tracked manifest remains pinned to the published
-   4.3.0 asset (`openi2pd-4.3.0-source.tar.gz`); update it only after the
-   4.3.1 source archive is published and its digest is verified.
+   archive exists and its digest has been independently verified. The
+   tracked manifest pins the published 4.3.1 asset
+   (`openi2pd-4.3.1-source.tar.gz`) following post-publication metadata run
+   `53299564819`; update it only after a new release archive is published
+   and its digest is verified.
 
 3. Update `Version:` in both specs and add a `%changelog` entry. The
    stable `Version:` must match `libi2pd/version.h`; the git spec keeps
@@ -199,11 +200,11 @@ checksum manifest and leaves the published source asset unchanged.
 The stable and git spec `%prep` blocks
 explicitly fail with a clear diagnostic if the source archive lacks
 `contrib/selinux/openi2pd.{te,if,fc}` or `docs/packaging/SELINUX.md`.
-The published 4.3.0 source archive contains both and its post-release
-`source.sha256` matches that archive. The 4.3.1 preparation keeps the
-4.3.0 manifest pinned until the 4.3.1 archive is published and the
-verified metadata update is reviewed; pre-release CI uses a temporary manifest.
-Keep the SELinux subpackage and checksum check enabled. See
+The published 4.3.1 source archive contains both and its post-publication
+`source.sha256` matches that archive (metadata run `53299564819`). The
+historical 4.3.0 archive also contained both. Pre-release CI uses a
+temporary manifest without modifying the tracked checksum. Keep the SELinux
+subpackage and checksum check enabled. See
 `docs/packaging/FEDORA.md` and `contrib/ci/README.md`. The Mock job uses a
 larger timeout and captures container/mock build logs and an explicit
 no-RPMs diagnostic on failure; its tracked `source.sha256` is not modified

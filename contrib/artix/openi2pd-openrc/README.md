@@ -27,9 +27,7 @@ modes on start.
 
 ## Local validation and use
 
-The artifact names below show the expected 4.3.1 build after the
-post-publication version bump; the tracked recipe remains pinned to the
-4.3.0 source archive until then.
+The artifact names below match the published 4.3.1 build.
 
 ```sh
 cd contrib/artix/openi2pd-openrc
@@ -47,8 +45,8 @@ environment for package validation; no package build, chroot run or service
 start is performed by these files. Upgrade by rebuilding for a new
 `pkgver`/`pkgrel` and installing with `pacman -U`; `/etc/conf.d/i2pd` is in
 `backup` for normal `.pacnew` handling. For a new release update `pkgver`,
-source URL and `sha256sums` from the official asset after publication while
-keeping the tracked 4.3.0 pin until then, keep the copied
+source URL and `sha256sums` from the official asset while keeping the
+tracked pin aligned with the verified published asset, keep the copied
 upstream paths synchronized, and regenerate `.SRCINFO` with
 `makepkg --printsrcinfo > .SRCINFO`. AUR/repository publication is not
 implied.

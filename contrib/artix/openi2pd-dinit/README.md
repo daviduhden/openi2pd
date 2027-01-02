@@ -25,9 +25,7 @@ and `dinitctl stop i2pd` according to the installed Artix dinit setup.
 
 ## Local validation and use
 
-The artifact names below show the expected 4.3.1 build after the
-post-publication version bump; the tracked recipe remains pinned to the
-4.3.0 source archive until then.
+The artifact names below match the published 4.3.1 build.
 
 ```sh
 cd contrib/artix/openi2pd-dinit
@@ -44,8 +42,8 @@ Validate in an Artix `artools`/`artix-chroot` clean chroot or disposable
 environment; these files do not build, install or start services locally.
 Upgrade by rebuilding for a new `pkgver`/`pkgrel` and installing with
 `pacman -U`. Update `pkgver`, source URL and `sha256sums` from the official
-release asset after publication for a new release while keeping the tracked
-4.3.0 pin until then, keep the upstream `contrib/dinit/i2pd`
+release asset for a new release while keeping the tracked pin aligned with
+the verified published asset, keep the upstream `contrib/dinit/i2pd`
 path synchronized, and regenerate `.SRCINFO` with
 `makepkg --printsrcinfo > .SRCINFO`. No AUR or repository publication is
 implied.

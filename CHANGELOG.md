@@ -7,7 +7,7 @@ openi2pd: Changelog.
 
 # Changelog
 
-## 4.3.1 — 2027-01-01
+## 4.3.1 — 2027-01-02
 
 - **Display name.** Use the exact visible product name `OpenI2Pd` across
   CLI/TUI/mail/IRC/Windows text, terminal marks, accessible SVG titles,
@@ -21,10 +21,10 @@ openi2pd: Changelog.
 - **Version and packaging metadata.** Advance product, Android, manual,
   `i2pdctl`, Windows resource source and distribution recipes to 4.3.1;
   Android uses `versionName "4.3.1"`, base `versionCode 4030100` with
-  arm64-v8a `4030103`, x86_64 `4030104` and universal `4030105`. Keep
-  Arch/Artix/Homebrew/RPM source pins on the verified 4.3.0 archive until
-  the post-publication metadata write uses the real 4.3.1 digest, and
-  update the release-preparation recovery baseline to v4.3.0.
+  arm64-v8a `4030103`, x86_64 `4030104` and universal `4030105`. The
+  published source archive digest was applied to Arch/Artix, Homebrew and
+  RPM metadata after publication, and the release-preparation
+  recovery/upgrade baseline is v4.3.0.
 - **Validation maintenance since 4.3.0.** Include the post-4.3.0
   deterministic visual/Android device/Windows PE validation workflows,
   tests and script fixes, optional packaging validation-lane prerequisite

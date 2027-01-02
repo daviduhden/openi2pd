@@ -360,11 +360,10 @@ command line. Verify the resulting signer against the approved identity.
 Review runtime-licenses/PACKAGES in each architecture before distribution.
 
 For the rolling RPM spec supply the same full reviewed main SHA as the
-git_hash macro to both spectool and rpmbuild. The stable RPM spec targets
-4.3.1 while its tracked checksum manifest still pins the published immutable
-`v4.3.0` source asset during preparation; the OpenBSD port template targets
-the `v4.3.1` version tag, which does not exist yet. Update checksums only from
-a verified published archive.
+git_hash macro to both spectool and rpmbuild. The stable RPM spec and its
+tracked checksum manifest target the published 4.3.1 source archive; the
+OpenBSD port template targets the `v4.3.1` version tag. Update checksums only
+from a verified published archive.
 
 Open **OpenI2Pd Manual** from the Start menu or open
 `openi2pd.chm` from an extracted ZIP on a local drive. Windows HTML Help
@@ -569,7 +568,7 @@ service/sandbox files and validation notes are in
   Loading and enforcing the profiles remain pending manual CI and real-host
   validation.
 - The Linux-only Homebrew tap `daviduhden/homebrew-openi2pd` builds the
-  published v4.3.0 source asset with CMake/Ninja, Homebrew Boost (including
+  published v4.3.1 source asset with CMake/Ninja, Homebrew Boost (including
   JSON/URL), OpenSSL, MiniUPnPc, ncurses, `zlib-ng-compat` and Perl, and keeps
   configuration/state under the Homebrew prefix rather than the Cellar. It is
   not a macOS package; see [Homebrew on Linux](packaging/HOMEBREW.md).

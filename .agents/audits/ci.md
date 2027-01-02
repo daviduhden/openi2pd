@@ -701,13 +701,13 @@ validation is pending for the current revision. Historical `v4.1.0` and
 
 ## December 31, 2026 current-series CI triage (failure evidence only)
 
-Current HEAD is `ccf8b97d2b2de8959c9174c1c4903334d33223b3` (1850 commits,
-equal to `origin/main`); the worktree is a dirty unpublished descendant
-whose final reconciliation snapshot has 212 paths (211 tracked
-modifications plus one untracked Android test; concurrent docs/skills/
-tracking writers may still have been finishing when counted, so recheck
-`git status`). Latest
-published release remains v4.2.0 and no `v4.3.0` tag exists. Run
+At that historical snapshot, HEAD was
+`ccf8b97d2b2de8959c9174c1c4903334d33223b3` (1850 commits, equal to
+`origin/main`); the worktree was a dirty unpublished descendant whose final
+reconciliation snapshot had 212 paths (211 tracked modifications plus one
+untracked Android test; concurrent docs/skills/tracking writers may still
+have been finishing when counted, so recheck `git status`). The latest
+published release was then v4.2.0 and no `v4.3.0` tag existed. Run
 `52887020976` on `ccf8b97d2` is not a green campaign:
 supervisor and install-component jobs succeeded, but OpenSSL 3.x/4.x Java
 interop failed only `snark-interop-static` on the old Snark helper

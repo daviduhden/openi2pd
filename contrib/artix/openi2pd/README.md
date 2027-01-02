@@ -6,25 +6,23 @@ and license details.
 # OpenI2Pd base package (Artix Linux)
 
 This directory builds the stable OpenI2Pd base packages for Artix without a
-systemd dependency. The recipe is prepared for the 4.3.1 release but remains
-pinned to the published 4.3.0 source archive and checksum until publication:
+systemd dependency. The recipe is pinned to the published 4.3.1 source
+archive and verified checksum:
 
 - `openi2pd`: router daemon, configuration/certificates, logrotate
   fragment, `i2pd.1`, `sysusers.d`/`tmpfiles.d` policy, license and notice
   in `/usr/share/licenses/openi2pd/`.
-- `openi2pd-tui`: TUI binary, manual, desktop entry, icons and license;
-  the 4.3.1 update also installs
-  `/usr/share/metainfo/openi2pd.metainfo.xml` (the tracked 4.3.0 source
-  keeps the 4.3.0 payload).
+- `openi2pd-tui`: TUI binary, manual, desktop entry, icons, license and
+  `/usr/share/metainfo/openi2pd.metainfo.xml` from the 4.3.1 source.
 - `openi2pd-tools`: native tools, `i2pdctl`, manuals, tools README and
   tools license; independent of the daemon and requiring `perl`.
 - `openi2pd-doc`: filtered docs, branding assets, README/changelog,
   preserved LICENSE/NOTICE files and documentation license/notice copies.
 
-While prepared for 4.3.1, the tracked source archive remains the official
-v4.3.0 release asset with the same SHA-256 as `contrib/rpm/source.sha256`
-and the recipe's `PKGBUILD`; update it only after the 4.3.1 asset is
-published and verified. The build uses CMake/Ninja with
+The tracked source archive is the official v4.3.1 release asset with the
+same SHA-256 as `contrib/rpm/source.sha256` and the recipe's `PKGBUILD`;
+update it only after a new release asset is published and verified. The
+build uses CMake/Ninja with
 `WITH_LIBRARY=OFF`, `I2PD_SERVICE_MANAGER=none`, and installs no `/var`
 state directories. There are no `libs`, `devel` or `snark` packages;
 I2PSnark is integrated into the daemon. The base package installs the canonical
@@ -38,9 +36,7 @@ separately and enable it with the local init system.
 
 ## Local validation and use
 
-The artifact names below show the expected 4.3.1 build after the
-post-publication version bump; the tracked recipe still builds the pinned
-4.3.0 asset.
+The artifact names below match the published 4.3.1 build.
 
 ```sh
 cd contrib/artix/openi2pd
@@ -71,8 +67,8 @@ and staging directories, and `check()` runs the CTest `unit` label.
 ## Updating and AUR notes
 
 Update `pkgver`/URL and `sha256sums` from the official release asset (never
-use `SKIP` for the stable archive), keep the tracked 4.3.0 pin and checksum
-until the 4.3.1 asset is published and verified, keep the build options and
+use `SKIP` for the stable archive), keep the tracked pin and checksum
+aligned with the verified published asset, keep the build options and
 dependencies aligned with current Artix package names, and regenerate
 `makepkg --printsrcinfo > .SRCINFO` after metadata changes. The service
 packages are separate directories and share the release archive rather than

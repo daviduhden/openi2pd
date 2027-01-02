@@ -120,9 +120,11 @@ Arch/Artix run `53075127925`, Debian-derivatives run `53075190207`, Fedora run
 `53075064470` passed the automated lanes; post-publication metadata
 validation passed on `4aed8768c` in packaging-metadata `53098103552`,
 Homebrew `53098398827`, Arch/Artix `53098420079` and Fedora
-`53098443070`. The
-[4.3.0 release record](../releases/4.3.0.md#release-evidence) links the final
-evidence. Remaining checks include
+`53098443070`. The published 4.3.1 release passed the corresponding
+exact-SHA packaging and service campaign (runs `53281656244`, `53281865452`,
+`53281992091`, `53281690959`, `53282228479` and `53283040268`); the
+[4.3.1 release record](../releases/4.3.1.md#release-evidence) links the
+final evidence. Remaining checks include
 
 - live `systemctl`, `rc-service`, `sv`, `s6-svc`/`s6-rc`, `dinitctl`, `herd`,
   `service`/`update-rc.d`, `rcctl`, Gentoo `openrc`/systemd, NixOS

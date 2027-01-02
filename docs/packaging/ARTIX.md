@@ -27,10 +27,10 @@ same release archive. The base package ships
 repository); their pacman hooks create the `i2pd` account and private
 directories without systemd.
 
-The stable recipe targets 4.3.1 while the checked-in recipe remains pinned
-to the verified published 4.3.0 source archive until the post-publication
-metadata update runs after verified 4.3.1 release publication. Use the Git
-variant to package a reviewed commit from `main`. Install one init package alongside the router.
+The stable recipe targets the published 4.3.1 release source archive; the
+checked-in recipe and digest carry the verified 4.3.1 archive from the
+post-publication metadata update. Use the Git variant to package a reviewed
+commit from `main`. Install one init package alongside the router.
 The project does not operate a binary repository. See the
 [Pacman guide](PACMAN.md) for the common package checks.
 
@@ -151,14 +151,14 @@ a clean Artix chroot/VM for the matching init (`artix-chroot` or the
 Install local archives with `sudo pacman -U`, inspect with `pacman -Ql`/
 `pacman -Qkk`, then start the service through the selected init only. Do
 not enable or start a different init's service. For
-[4.3.0 downloads](https://github.com/daviduhden/openi2pd/releases/tag/v4.3.0),
+[4.3.1 downloads](https://github.com/daviduhden/openi2pd/releases/tag/v4.3.1),
 keep the same prefix on every package in the transaction. Choose
 `artix-openrc-`, `artix-runit-`, `artix-s6-` or `artix-dinit-` to match
 your host. The following example uses locally built OpenRC packages.
 
 ```sh
-sudo pacman -U ./openi2pd-4.3.0-1-x86_64.pkg.tar.zst \
-  ./openi2pd-openrc-4.3.0-1-any.pkg.tar.zst
+sudo pacman -U ./openi2pd-4.3.1-1-x86_64.pkg.tar.zst \
+  ./openi2pd-openrc-4.3.1-1-any.pkg.tar.zst
 sudo rc-update add i2pd default
 sudo rc-service i2pd start
 sudo rc-service i2pd status
@@ -167,8 +167,8 @@ sudo rc-service i2pd stop
 
 Replace `openi2pd-openrc` and the commands with the runit, s6 or dinit
 variant for that test. Exact package filenames come from
-`makepkg --packagelist`; 4.3.1 target filenames use 4.3.1 after the
-post-publication metadata update, without a pre-seeded digest.
+`makepkg --packagelist`; published 4.3.1 filenames use 4.3.1 and match the
+verified source archive digest.
 
 ## Validation status and limits
 
@@ -203,10 +203,13 @@ step only logged output without enforcing `E:` diagnostics or the package
 set, so it does not validate the stricter helper or corrected recipes on
 this revision. [Run 52054829482](https://github.com/daviduhden/openi2pd/actions/runs/52054829482)
 passed the eight Artix container rows with the stricter checks on
-`083c2f235`. The 4.3.0
+`083c2f235`. The published 4.3.1 exact-SHA campaign passed the strict Artix container
+checks on `ee73c813d` in
+[run 53281992091](https://github.com/daviduhden/openi2pd/actions/runs/53281992091);
+post-publication recipe validation after the metadata update is recorded in
+the release tracking registers. The historical 4.3.0
 [run 53075127925](https://github.com/daviduhden/openi2pd/actions/runs/53075127925)
-passed the strict Artix container checks on `089cd1795`;
-post-publication recipe validation
+passed on `089cd1795`, and its post-publication validation
 [run 53098420079](https://github.com/daviduhden/openi2pd/actions/runs/53098420079)
 passed on `4aed8768c`.
 The `perl-packaging-inventory` and

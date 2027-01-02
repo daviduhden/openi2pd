@@ -14,15 +14,16 @@ the AUR or in an Arch Linux official repository.
 
 - `openi2pd-git`: router daemon, configuration/certificates, systemd unit,
   sysusers/tmpfiles policy, logrotate fragment, manual page and licenses.
-- `openi2pd-git-tui`: TUI binary, manual page, desktop entry, icons and
-  license copy; depends on the exact `openi2pd-git` build. The 4.3.1
-  preparation expects `/usr/share/metainfo/openi2pd.metainfo.xml`; the
-  pinned commit keeps its original payload until refreshed.
+- `openi2pd-git-tui`: TUI binary, manual page, desktop entry, icons,
+  license copy and `/usr/share/metainfo/openi2pd.metainfo.xml`; depends on
+  the exact `openi2pd-git` build.
 - `openi2pd-git-tools`: native tools, `i2pdctl`, manuals, tools README and
   tools license; independent of the router package and requires `perl`.
 - `openi2pd-git-doc`: documentation and branding assets, preserving the
   packaged LICENSE/NOTICE files and documentation license/notice copies.
 
+The recipe is pinned to reviewed main commit
+`3d8f7e374bd3ab1b7aee531d4a3180c969fea5a8` and mirrors the 4.3.1 payload.
 The git sources contain no library/development package split and no
 separate `snark` package. The build uses `WITH_LIBRARY=OFF` and I2PSnark is
 integrated into the daemon. No `/var` directories are installed by the

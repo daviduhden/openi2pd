@@ -20,10 +20,11 @@ Read [the handoff](../../tracking/CONTINUATION.md) for updated revisions.
 - Reference: I2P Java `i2p-2.14.1`, peeled commit
   `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`, published 2026-11-06.
 - Reference checkout was external and read-only.
-- Product version: openi2pd 4.3.0 is the latest published stable release
-  from signed tag `v4.3.0` on validated commit
-  `089cd1795af0a3ed90bff25fcda3a1b0bda32d08` (2027-01-01); 4.2.0 remains the
-  prior baseline. This program did not itself create the release or tag.
+- Product version: OpenI2Pd 4.3.1 is the latest published stable release
+  from signed tag `v4.3.1` (object `8233b9c7`) on validated commit
+  `ee73c813d375ebc586ac343dd6498cc00b90d658` (2027-01-02); 4.3.0 (tag
+  `v4.3.0` on `089cd1795`) and 4.2.0 remain prior baselines. This program
+  did not itself create the release or tag.
 - The historical committed series through
   `ccf8b97d2b2de8959c9174c1c4903334d33223b3` (1850 commits) includes the
   reconciled UI/branding and parity fixes and preceded the 4.3.0 release

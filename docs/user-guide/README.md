@@ -19,13 +19,12 @@ compatibility notes live in the [documentation index](../index.md).
 | Manage a system service | [Service management](../service-management.md) and [administration](../administration/README.md) |
 | Install and use the Android app | [Android guide](android.md) and [install/update steps](android/setup.md) |
 
-The latest published stable release is **4.3.0**. Features such as optional
+The latest published stable release is **4.3.1**. Features such as optional
 mail/IRC clients, non-interactive TUI commands and the
 branding/accessibility refresh should be checked against the binaries and
 package contents you actually installed. Manual visual, launcher, theme and
-Android storage-migration checks remain pending. The next maintenance
-release, 4.3.1, is in preparation and is not yet published or validated;
-see the [pending 4.3.1 release notes](../releases/4.3.1.md).
+Android storage-migration checks remain pending; see the
+[4.3.1 release notes](../releases/4.3.1.md).
 
 ## Connect applications and configure the router
 
@@ -94,7 +93,7 @@ installed.
 
 Windows native mail/IRC paths are source-reviewed only, are not staged by the
 Windows release helper and require manual Windows validation. Android mail
-and IRC screens are part of the published 4.3.0 release.
+and IRC screens are part of the published 4.3.0 and 4.3.1 releases.
 
 ## Android
 

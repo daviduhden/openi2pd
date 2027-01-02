@@ -91,10 +91,8 @@ other applications, [command-line status](command-line.md) for scripts,
 `i2pd --help` and `i2pd-tui --help` for the options supported by your
 installed binaries.
 
-The latest published stable release is 4.3.0. Manual visual,
+The latest published stable release is 4.3.1. Manual visual,
 PE-resource/installer and device-only Android checks remain pending; see the
-[4.3.0 release notes](../releases/4.3.0.md). The next maintenance release,
-4.3.1, is in preparation and is not yet published or validated; see the
-[pending 4.3.1 release notes](../releases/4.3.1.md). Check
+[4.3.1 release notes](../releases/4.3.1.md). Check
 [installation](install.md) and the [FAQ](FAQ.md) for version and package
 details.

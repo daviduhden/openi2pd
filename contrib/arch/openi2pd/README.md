@@ -6,10 +6,9 @@ and license details.
 # OpenI2Pd on Arch Linux
 
 This directory contains the native pacman/makepkg recipe for OpenI2Pd.
-The recipe is prepared for the 4.3.1 release but remains pinned to the
-published 4.3.0 source archive and checksum until that release asset is
-published and verified. It is maintained in-tree and is not claimed to be
-published in the AUR or in an Arch Linux official repository.
+The recipe is pinned to the published 4.3.1 source archive and verified
+checksum. It is maintained in-tree and is not claimed to be published in
+the AUR or in an Arch Linux official repository.
 
 ## Package split
 
@@ -17,9 +16,8 @@ published in the AUR or in an Arch Linux official repository.
   systemd unit, sysusers/tmpfiles policy, logrotate fragment, `i2pd.1` and
   the router license/notice in `/usr/share/licenses/openi2pd/`.
 - `openi2pd-tui`: `/usr/bin/i2pd-tui`, its manual page, desktop entry,
-  hicolor icons and its license copy; the 4.3.1 update also installs
-  `/usr/share/metainfo/openi2pd.metainfo.xml`, while the tracked 4.3.0
-  source retains the 4.3.0 payload.
+  hicolor icons, license copy and
+  `/usr/share/metainfo/openi2pd.metainfo.xml` from the 4.3.1 source.
 - `openi2pd-tools`: the native auxiliary tools, `i2pdctl`, their manual
   pages, tools README and upstream tools license. It is independent of the
   daemon package and depends on `perl`.
@@ -47,8 +45,7 @@ the package; enable and start the service explicitly after reviewing it.
 Run from this directory on an Arch/Arch-based build host. The build
 functions use only the local release archive and installed dependencies;
 they perform no network fetch or host installation. The artifact names
-below show the expected 4.3.1 build after the post-publication version
-bump; the tracked recipe still builds the pinned 4.3.0 asset.
+below match the published 4.3.1 build.
 
 ```sh
 cd contrib/arch/openi2pd
@@ -90,9 +87,8 @@ state of `i2pd.service`. Uninstalling preserves locally modified files as
 
 1. Update `pkgver` and the release asset URL after a published vX.Y.Z
    release, then update `sha256sums` from the official asset. Never use
-   `SKIP` for the stable archive; during 4.3.1 preparation the tracked
-   value remains the 4.3.0 asset checksum matching
-   `contrib/rpm/source.sha256` until publication.
+   `SKIP` for the stable archive; keep the tracked value aligned with
+   `contrib/rpm/source.sha256` and the verified published asset.
 2. Review dependencies against current Arch package metadata with
    `pacman -Si` and `namcap`.
 3. Regenerate `makepkg --printsrcinfo > .SRCINFO` after every metadata

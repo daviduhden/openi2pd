@@ -11,7 +11,7 @@
 # Maintainer: OpenI2Pd maintainers <daviduhden@users.noreply.github.com>
 
 pkgname=openi2pd-openrc
-pkgver=4.3.0
+pkgver=4.3.1
 pkgrel=1
 pkgdesc='OpenRC init script for OpenI2Pd'
 arch=('any')
@@ -24,7 +24,7 @@ backup=('etc/conf.d/i2pd')
 source=(
   "https://github.com/daviduhden/openi2pd/releases/download/v${pkgver}/openi2pd-${pkgver}-source.tar.gz"
 )
-sha256sums=('bd49a6ab6289d3bd563976fc7b5216290132bba692a315dfc6c4d5ec6837d38a')
+sha256sums=('3b3bfd910cc7b7540eef7a480dbb7e4304cd92fc6dbbac42f9a214bd086d6fdd')
 
 prepare() {
   local path

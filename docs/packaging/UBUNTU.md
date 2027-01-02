@@ -18,9 +18,9 @@ separate `i2pd-tui` package. Development sources also support
 [optional build profiles](DEBIAN.md#optional-build-profiles) for Mail and
 IRC. Verify the selected build dependencies in your Ubuntu release.
 
-Use local packages built for your Ubuntu release. The 4.3.1 packaging
-preparation targets the `4.3.1-1` revision while `4.3.0-1` remains the
-latest published revision. The project does not operate a PPA or apt
+Use local packages built for your Ubuntu release. The published 4.3.1
+packages use the `4.3.1-1` revision while the earlier 4.3.0 revision is
+`4.3.0-1`. The project does not operate a PPA or apt
 repository. Earlier container tests covered package operations and payload
 checks. Booted service startup, upgrades and AppArmor enforcement still
 require separate testing.

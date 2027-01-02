@@ -11,12 +11,14 @@ Documents project documentation.
 # OpenBSD dynamic validation checklist
 
 **Status: reusable checklist with automated release CI evidence.** The manual
-OpenBSD 8.0 workflow passed on the published 4.3.0 release commit
-`089cd1795af0a3ed90bff25fcda3a1b0bda32d08` (run `53074699610`), including the
-300-second slow-host maintenance-fixture budget; the historical 4.1.0 run
-`51190985222` on `ebc9f39c1506e5052de67c0719190cdfd6dcc0fa` recorded Clang and
-LibreSSL build, full CTest, unprivileged credential checks, privileged drop
-check, POSIX Make front end and staged install/port checks. The commands below
+OpenBSD 8.0 workflow passed on the published 4.3.1 release commit
+`ee73c813d375ebc586ac343dd6498cc00b90d658` (run `53280301470`), including the
+300-second slow-host maintenance-fixture budget. The historical 4.3.0 release
+commit `089cd1795af0a3ed90bff25fcda3a1b0bda32d08` passed in run `53074699610`,
+and the historical 4.1.0 run `51190985222` on
+`ebc9f39c1506e5052de67c0719190cdfd6dcc0fa` recorded Clang and LibreSSL build,
+full CTest, unprivileged credential checks, privileged drop check, POSIX Make
+front end and staged install/port checks. The commands below
 remain a reusable operator checklist, not a claim that every optional runtime
 scenario or hardware environment was executed; record the OpenBSD release,
 package revision, probe output and logs with every run. Results from another

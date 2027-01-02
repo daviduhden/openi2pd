@@ -11,8 +11,7 @@ administrator checks.
 # GitHub security integration
 
 This page explains the repository's public security configuration for the
-latest published `v4.3.0` release and the `v4.3.1` maintenance candidate in
-preparation (no `v4.3.1` tag or release artifacts exist yet), and the
+latest published `v4.3.1` release and the current source tree, and the
 parts a maintainer or repository administrator must verify
 on GitHub. Repository settings are not stored in Git and can change without
 a commit; verify them directly on the repository rather than treating this
@@ -123,14 +122,15 @@ unblock a push.
 
 The first automatic run after restoration, `53275401993` on
 `54e3c4da9e11390462d67637db7bf93804b31e17`, completed successfully for
-all five languages. It reported one heuristic
+all five languages and reported one heuristic
 `cpp/cleartext-transmission` alert (#7) on the numeric loopback mail
 client socket because the helper name `QuoteMailbox` matched the query's
 private-data function-name heuristic on the `email` substring, while the
 value is an IMAP folder name sent only to `127.0.0.1` for forwarding
-through the I2P tunnel. The helper is renamed to `QuoteImapFolder` in
-the next candidate (REG-0515); verify the final run and zero open alerts
-under `VALIDATION-4539`.
+through the I2P tunnel. The helper was renamed to `QuoteImapFolder`
+(REG-0515); the automatic run `53280121217` on the published 4.3.1 commit
+`ee73c813d375ebc586ac343dd6498cc00b90d658` completed successfully for all
+five languages with zero open code-scanning alerts.
 
 If a manual-only advanced CodeQL workflow were ever chosen instead of default
 setup, pin `github/codeql-action` by SHA, provide explicit C++/Android build

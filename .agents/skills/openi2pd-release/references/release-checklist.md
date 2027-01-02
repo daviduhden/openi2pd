@@ -45,17 +45,35 @@ runs only in manually dispatched GitHub Actions.
   provenance records, prior tags and artifacts, keep technical identifiers
   and package/artifact names unchanged, never global-replace lowercase
   `openi2pd`, and leave the supplied vector wordmark artwork unchanged.
-- Current release state: 4.3.0 is latest published; 4.3.1 preparation is in
-  progress with no published 4.3.1 tag, artifacts, validation results or
-  notes yet. Do not present preparation as validation or publication.
-- For 4.3.0, optional Windows mail/IRC clients remain source-only and
+- Current release state: OpenI2Pd 4.3.1 is latest published from signed
+  annotated tag `v4.3.1` (object
+  `8233b9c76f0738ccd7cdd90964629b202d9bb2ea`) on validated main commit
+  `ee73c813d375ebc586ac343dd6498cc00b90d658`; all 18 required manual
+  workflows plus automatic CodeQL `53280121217` passed and 104 public assets
+  were verified. The previous `v4.3.0` remains immutable at tag object
+  `f10597a4aa577bb576b607ceaa308306e1ce0616` on
+  `089cd1795af0a3ed90bff25fcda3a1b0bda32d08`. Post-publication metadata
+  write `53299564819` updated Arch/Artix/Homebrew/RPM pins on `main` above
+  `3d8f7e374` without moving either tag; post-publication recipe/formula/tap
+  validation is tracked under `VALIDATION-4542`. Do not present preparation
+  or unrun validation as publication or dynamic evidence.
+- For 4.3.1, optional Windows mail/IRC clients remain source-only and
   unstaged by the Windows release helper; ReactOS/FreeDOS remain excluded
-  from release artifacts. Arch/Artix stable recipes, the Linux Homebrew
+  from release artifacts. Manual visual/PE-resource/installer, device-only
+  Android and optional VM/clean-chroot/lifecycle/piuparts checks remain
+  pending. GitHub-managed CodeQL default setup is enabled (restored
+  2027-01-02 with explicit user authorization for `actions`, `c-cpp`, `go`,
+  `java-kotlin` and `ruby`, default query suite); record and review automatic
+  CodeQL runs/alerts separately from manual validation. Repository-owned
+  workflows remain manual-only; future dispatch still needs per-prompt
+  authorization and exact-SHA evidence. Record blocks instead of bypassing
+  protections.
+- Historical 4.3.0 metadata: Arch/Artix stable recipes, the Linux Homebrew
   formula and `contrib/rpm/source.sha256` were updated to the verified 4.3.0
   archive by metadata run `53097192859`; post-release commit `4aed8768c`
   passed packaging-metadata `53098103552`, Homebrew `53098398827`, Arch/Artix
   `53098420079` and Fedora `53098443070` validation, and the tap was
-  synchronized at `961eda9e565704097937ad268c14cd5a29733c4d` with run `53114167482`. GitHub-managed CodeQL default setup is enabled (restored 2027-01-02 with explicit user authorization for `actions`, `c-cpp`, `go`, `java-kotlin` and `ruby`, default query suite); record and review automatic CodeQL runs/alerts separately from manual validation. Repository-owned workflows remain manual-only; future dispatch still needs per-prompt authorization and exact-SHA evidence. Record blocks instead of bypassing protections.
+  synchronized at `961eda9e565704097937ad268c14cd5a29733c4d` with run `53114167482`.
 
 ## 2. Commit and publish the candidate
 

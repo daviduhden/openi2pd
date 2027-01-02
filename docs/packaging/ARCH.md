@@ -22,10 +22,10 @@ Each directory contains a `PKGBUILD`, its generated `.SRCINFO` and a
 maintainer `README.md`. The recipes use CMake and Ninja, install the
 systemd unit, sysusers/tmpfiles snippets, configuration and notices under
 the preserved `i2pd` identifiers, and use `backup=()` for configuration
-files. The stable recipe targets 4.3.1 while the checked-in recipe remains
-pinned to the verified published 4.3.0 source archive until the
-post-publication metadata update runs after verified 4.3.1 release
-publication. Use the Git variant to package a reviewed commit from `main`.
+files. The stable recipe targets the published 4.3.1 release source archive;
+the checked-in recipe and digest carry the verified 4.3.1 archive from the
+post-publication metadata update. Use the Git variant to package a reviewed
+commit from `main`.
 See the [Pacman guide](PACMAN.md) for the
 package split and the [compatibility matrix](COMPATIBILITY.md) for the
 limits of the container tests. This project does not publish an AUR entry
@@ -54,18 +54,17 @@ extracted package payload that still embeds the temporary build path.
 
 ## Source and version contract
 
-The checked-in stable recipe currently pins the verified published 4.3.0
-release source asset; the target 4.3.1 pin follows the post-publication
-metadata update after verified release publication:
+The checked-in stable recipe pins the verified published 4.3.1 release
+source asset, updated by the post-publication metadata run `53299564819`:
 
 ```text
-https://github.com/daviduhden/openi2pd/releases/download/v4.3.0/openi2pd-4.3.0-source.tar.gz
+https://github.com/daviduhden/openi2pd/releases/download/v4.3.1/openi2pd-4.3.1-source.tar.gz
 ```
 
 Its `sha256sums=()` value must be the real SHA-256 of that published asset
-(`bd49a6ab6289d3bd563976fc7b5216290132bba692a315dfc6c4d5ec6837d38a`),
+(`3b3bfd910cc7b7540eef7a480dbb7e4304cd92fc6dbbac42f9a214bd086d6fdd`),
 matching `contrib/rpm/source.sha256`, the Homebrew formula and the
-[release checksums](https://github.com/daviduhden/openi2pd/releases/download/v4.3.0/SHA256SUMS). Never invent or
+[release checksums](https://github.com/daviduhden/openi2pd/releases/download/v4.3.1/SHA256SUMS). Never invent or
 copy a checksum from a different version or a locally generated archive.
 The rolling `openi2pd-git` recipe uses a pinned
 `openi2pd::git+https://github.com/daviduhden/openi2pd.git#commit=<reviewed-sha>`
@@ -118,20 +117,20 @@ from the developer's installed system.
 
 ## Install, upgrade and removal
 
-The [4.3.0 downloads](https://github.com/daviduhden/openi2pd/releases/tag/v4.3.0)
+The [4.3.1 downloads](https://github.com/daviduhden/openi2pd/releases/tag/v4.3.1)
 for Arch use the `arch-` prefix. Keep that prefix when verifying and
 installing downloaded files. Locally built packages use these names.
 
 ```sh
-sudo pacman -U ./openi2pd-4.3.0-1-x86_64.pkg.tar.zst \
-  ./openi2pd-tui-4.3.0-1-x86_64.pkg.tar.zst \
-  ./openi2pd-tools-4.3.0-1-x86_64.pkg.tar.zst \
-  ./openi2pd-doc-4.3.0-1-any.pkg.tar.zst
+sudo pacman -U ./openi2pd-4.3.1-1-x86_64.pkg.tar.zst \
+  ./openi2pd-tui-4.3.1-1-x86_64.pkg.tar.zst \
+  ./openi2pd-tools-4.3.1-1-x86_64.pkg.tar.zst \
+  ./openi2pd-doc-4.3.1-1-any.pkg.tar.zst
 ```
 
 Use the exact filenames printed by `makepkg --packagelist` for the split
-package names in the recipe; the 4.3.1 target package names use 4.3.1 after
-the post-publication metadata update, and no 4.3.1 digest is pre-seeded.
+package names in the recipe; the published 4.3.1 package names use 4.3.1
+and match the verified source archive digest.
 Inspect ownership and file integrity:
 
 ```sh
@@ -226,12 +225,16 @@ logged output without enforcing `E:` diagnostics or the package set, so it
 does not validate the strict helper or the corrected recipes on the current
 revision. [Run 52054829482](https://github.com/daviduhden/openi2pd/actions/runs/52054829482)
 passed both Arch container rows with the stricter checks on `083c2f235`.
-The 4.3.0 [run 53075127925](https://github.com/daviduhden/openi2pd/actions/runs/53075127925)
-passed the strict Arch and Artix container checks on `089cd1795`;
-post-publication recipe validation
+The published 4.3.1 exact-SHA campaign passed the strict Arch and Artix
+container checks on `ee73c813d` in
+[run 53281992091](https://github.com/daviduhden/openi2pd/actions/runs/53281992091);
+post-publication recipe validation after the metadata update is recorded in
+the release tracking registers. The historical 4.3.0
+[run 53075127925](https://github.com/daviduhden/openi2pd/actions/runs/53075127925)
+passed on `089cd1795`, and its post-publication validation
 [run 53098420079](https://github.com/daviduhden/openi2pd/actions/runs/53098420079)
-passed on `4aed8768c`. The opt-in `arch-clean-chroot` job
-was not selected and remains pending. No init-manager service start/stop,
+passed on `4aed8768c`. The opt-in `arch-clean-chroot` job was not selected
+and remains pending. No init-manager service start/stop,
 sysusers manager runtime, `.pacnew` interactive merge or booted-host runtime
 test has run; no AUR or official Arch repository submission exists. See the
 [compatibility matrix](COMPATIBILITY.md) for scope and remaining

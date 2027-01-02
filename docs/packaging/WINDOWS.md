@@ -19,12 +19,13 @@ manual release helper [`build/build_mingw.cmd`](https://github.com/daviduhden/op
 the compiled HTML Help target under
 [`build/windows-manual/`](https://github.com/daviduhden/openi2pd/blob/main/build/windows-manual/CMakeLists.txt)
 and the Inno Setup script [`build/win_installer.iss`](https://github.com/daviduhden/openi2pd/blob/main/build/win_installer.iss).
-The 4.3.0 Windows ZIP and the
-[Windows build record](../releases/4.3.0.md#release-evidence) are the current
+The 4.3.1 Windows ZIP and the
+[Windows build record](../releases/4.3.1.md#release-evidence) are the current
 release evidence; automated MSVC/MSYS2 build and manual/install checks passed
-on `089cd1795`, but manual PE-resource inspection, installer,
-upgrade/uninstall, service-start and AppContainer runtime checks remain
-pending and are not claimed.
+on `ee73c813d`, while the historical 4.3.0 record remains in the
+[4.3.0 release evidence](../releases/4.3.0.md#release-evidence). Manual
+PE-resource inspection, installer, upgrade/uninstall, service-start and
+AppContainer runtime checks remain pending and are not claimed.
 
 ## Architecture and toolchain
 

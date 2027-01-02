@@ -2,6 +2,10 @@
 
 # Evidence still needed
 
+Current release state (2027-01-02): OpenI2Pd 4.3.1 is published from tag
+`v4.3.1` on validated commit `ee73c813d375ebc586ac343dd6498cc00b90d658`;
+the December 31 dirty-descendant snapshot below remains historical.
+
 Current dirty-descendant static changes (REG-0489–REG-0513,
 VALIDATION-4515–VALIDATION-4535) join this evidence backlog: Snark helper/
 harness fixes, SEC-4503 TLS credential policy, SU3 DSA-SHA1, clove/I2NP/
@@ -17,8 +21,8 @@ compression fixtures and RouterInfo legacy NTCP2 IPv4 fallback, and final
 docs/skills synchronization with intentional boundary records. Existing
 CI run `52887020976` on `ccf8b97d2` is failure evidence only (Snark static
 helper dereference and I2PControl test const `X509_NAME` compile, fixed
-uncommitted); no green claim is made; latest published release is v4.2.0
-and no `v4.3.0` tag exists.
+uncommitted); no green claim was made at that snapshot; the latest published
+release was then v4.2.0 and no `v4.3.0` tag existed.
 
 1. Distinguish SAM greeting parity from successful session creation and
    binary stream transfer in both directions. The probe stops at HELLO.

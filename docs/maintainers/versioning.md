@@ -21,21 +21,21 @@ intentional release change:
 - the supported-version table in `.github/SECURITY.md` and the root
   `SECURITY.md`.
 
-The current published stable release is 4.3.0, signed annotated tag `v4.3.0`
-(object `f10597a4aa577bb576b607ceaa308306e1ce0616`) on commit
-`089cd1795af0a3ed90bff25fcda3a1b0bda32d08`, recorded in
-[the 4.3.0 release notes](../releases/4.3.0.md). The next maintenance
-release, 4.3.1, is in preparation; no `v4.3.1` tag, published asset,
-checksum or fresh exact-SHA validation result exists yet, as recorded in
-[the pending 4.3.1 release notes](../releases/4.3.1.md). The previous release
-was 4.2.0, recorded in [the 4.2.0 release notes](../releases/4.2.0.md). A
-version string in `version.h`, a changelog entry or a readiness page is not a
-published release. Name a version as stable, supported or fixed only when the
-matching immutable tag and verified assets exist, or when the fix is on
-`main` as described by the security policy. Keep future candidate changelog
-headings and release notes explicitly pending publication until a tag and
-verified assets exist; static validators, prepared tests and source review do
-not establish runtime, visual or device validation.
+The current published stable release is 4.3.1, signed annotated tag `v4.3.1`
+(object `8233b9c76f0738ccd7cdd90964629b202d9bb2ea`) on commit
+`ee73c813d375ebc586ac343dd6498cc00b90d658`, recorded in
+[the 4.3.1 release notes](../releases/4.3.1.md). The previous releases were
+4.3.0 (tag object `f10597a4aa577bb576b607ceaa308306e1ce0616` on
+`089cd1795af0a3ed90bff25fcda3a1b0bda32d08`) and 4.2.0, recorded in
+[the 4.3.0 release notes](../releases/4.3.0.md) and
+[the 4.2.0 release notes](../releases/4.2.0.md). A version string in
+`version.h`, a changelog entry or a readiness page is not a published
+release. Name a version as stable, supported or fixed only when the matching
+immutable tag and verified assets exist, or when the fix is on `main` as
+described by the security policy. Keep future candidate changelog headings
+and release notes explicitly pending publication until a tag and verified
+assets exist; static validators, prepared tests and source review do not
+establish runtime, visual or device validation.
 
 ## Independent version contracts
 

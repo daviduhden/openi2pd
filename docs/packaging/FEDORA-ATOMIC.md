@@ -81,9 +81,8 @@ not introduced; changing persisted paths requires a separate migration.
 
 ## rpm-ostree: install, override, rebase and rollback
 
-Use `rpm-ostree` from a non-root account with `sudo`. Layer the locally built
-4.3.1 target RPMs (or the published 4.3.0 RPMs until 4.3.1 publication) and
-reboot into the new deployment:
+Use `rpm-ostree` from a non-root account with `sudo`. Layer the published
+4.3.1 RPMs or locally built matching RPMs and reboot into the new deployment:
 
 ```sh
 sudo rpm-ostree install ./i2pd-4.3.1-1.fc44.x86_64.rpm \
@@ -288,9 +287,12 @@ unvalidated until dedicated multi-deployment VM tests pass.
   confuse the package name with the policy module name `openi2pd` or the
   product name OpenI2Pd. Do not author `/usr/etc` defaults or write `/usr`
   at runtime; no `/var` package payload or SELinux ghost entry is intended.
-- The [4.3.0 Fedora run](https://github.com/daviduhden/openi2pd/actions/runs/53075895259)
-  on `089cd1795` built RPMs and compiled the policy; the Fedora VM/Atomic jobs
-  were skipped. The historical
+- The published 4.3.1 exact-SHA campaign
+  [run 53281690959](https://github.com/daviduhden/openi2pd/actions/runs/53281690959)
+  on `ee73c813d` built RPMs and compiled the policy; the Fedora VM/Atomic
+  jobs were skipped. The historical 4.3.0
+  [run 53075895259](https://github.com/daviduhden/openi2pd/actions/runs/53075895259)
+  on `089cd1795` and
   [4.2.0 Fedora jobs](https://github.com/daviduhden/openi2pd/actions/runs/52054829416)
   on `083c2f235` also skipped both VM jobs. Before deploying, verify
   enforcement, service startup and state preservation on the target image.

@@ -32,10 +32,10 @@ Fedora 45 and Rawhide provide GPGME 2.3.1 while Fedora 44's patched
 2.0.1-6.fc44 remains below the CMake floor, and Guix selects its
 `gpgme-2` variable because `gpgme` still names 1.24.1. Client runtime
 behavior, provider selection on hosts, package ownership and install or
-removal remain pending. The default 4.3.0 packages and the 4.3.1
-fixed-source preparation for Pacman, Gentoo, Linux Homebrew and OpenBSD do
-not include this opt-in split; the earlier 4.2.0 packages did not provide
-it either. The static
+removal remain pending. The default 4.3.1 and 4.3.0 packages and the
+fixed-source recipes for Pacman, Gentoo, Linux Homebrew and OpenBSD do not
+include this opt-in split; the earlier 4.2.0 packages did not provide it
+either. The static
 bundles and Windows installer remain outside its scope, and optional Windows
 clients are source-reviewed only.
 All build/install/reproducibility results in the table below from the
@@ -48,9 +48,15 @@ workflow updated Arch/Artix, Homebrew and RPM source references to the
 verified 4.3.0 archive. On post-release commit `4aed8768c`, packaging-metadata
 `53098103552`, Homebrew `53098398827`, Arch/Artix `53098420079` and Fedora
 RPM `53098443070` validation passed; the Homebrew tap was synchronized at
-`961eda9e` and validated in `53114167482`. The 4.3.1 preparation has no
-public run evidence yet; the evidence below retains the historical 4.3.0
-results and pins.
+`961eda9e` and validated in `53114167482`. The published 4.3.1 release
+passed the exact-SHA manual campaign on commit `ee73c813d` (Linux
+`53285016033`, OpenSSL 3/4 `53280244530`/`53280275787`, OpenBSD
+`53280301470`, Windows `53280331152`, Android `53280355531`, validation
+`53280448898`, packaging `53281656244`, Debian derivatives `53281865452`,
+Arch/Artix `53281992091`, Fedora `53281690959`, AppArmor/reproducibility
+`53282228479` and Homebrew `53283040268`), and metadata update
+`53299564819` updated the distribution pins without moving `v4.3.1`. The
+table below retains the historical 4.3.0 rows where noted.
 
 The manual Debian stable matrix includes the default packages, both
 clients, both clients with OTR and a separate OpenPGP mail configuration.
@@ -70,7 +76,7 @@ The [next Windows run on `6a67a2fbd`](https://github.com/daviduhden/openi2pd/act
 completed the manual, MSVC and MSYS2 jobs. A rebuild with a different
 workflow commit needs [separate provenance](../maintainers/continuous-integration.md#dispatching-a-workflow).
 
-Start with the [4.3.0 release evidence](../releases/4.3.0.md#release-evidence).
+Start with the [4.3.1 release evidence](../releases/4.3.1.md#release-evidence).
 The tagged source and distribution jobs used the same commit. Check
 the published archive digest when updating recipes. The daemon upgrade
 check covers configuration and transport keys. See the package jobs

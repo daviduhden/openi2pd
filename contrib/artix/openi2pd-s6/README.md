@@ -29,9 +29,7 @@ is `660000` ms to match the router's graceful drain budget.
 
 ## Local validation and use
 
-The artifact names below show the expected 4.3.1 build after the
-post-publication version bump; the tracked recipe remains pinned to the
-4.3.0 source archive until then.
+The artifact names below match the published 4.3.1 build.
 
 ```sh
 cd contrib/artix/openi2pd-s6
@@ -48,8 +46,8 @@ Validate in an Artix `artools`/`artix-chroot` clean chroot or disposable
 environment; the package is data-only and no service is started here.
 Upgrade by rebuilding for a new `pkgver`/`pkgrel` and installing with
 `pacman -U`. Update `pkgver`, source URL and `sha256sums` from the official
-release asset after publication while keeping the tracked 4.3.0 pin until
-then, keep the upstream `contrib/s6-rc/source/i2pd` paths
+release asset while keeping the tracked pin aligned with the verified
+published asset, keep the upstream `contrib/s6-rc/source/i2pd` paths
 synchronized, and regenerate `.SRCINFO` with
 `makepkg --printsrcinfo > .SRCINFO`. No AUR or repository publication is
 implied.

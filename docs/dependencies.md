@@ -237,7 +237,7 @@ bootc](packaging/FEDORA-ATOMIC.md), [SELinux policy](packaging/SELINUX.md) and
   including compiled JSON/URL, `openssl@4`, `miniupnpc`, `ncurses`,
   `zlib-ng-compat` (Homebrew Linux's zlib compatibility package, also linked
   by Boost; plain `zlib` causes a linkage mismatch) and the runtime `perl`
-  needed by `i2pdctl`. The formula builds the published v4.3.0 source archive
+  needed by `i2pdctl`. The formula builds the published v4.3.1 source archive
   with CMake and Ninja; that does not validate newer `main` commits.
   Source installation and prebuilt bottles require separate checks. The
   formula is Linux-only; macOS is available only through the opt-in

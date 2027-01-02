@@ -16,9 +16,9 @@ peeled commit, not by a product version alone.
 | Annotated tag object | `1e85daffd1d5ab4add91a0fc7af30525dcca2808` |
 | Router wire/API version | `0.9.71` |
 | Network ID | `2` on the public network; isolated mixed tests use `42` |
-| Latest published release | `4.3.0` |
-| Next maintenance candidate | `4.3.1` (publication pending; no fresh mixed run yet) |
-| Previous published release | `4.2.0` |
+| Latest published release | `4.3.1` (isolated mixed exchanges repeated on OpenSSL 3 and 4) |
+| Previous published release | `4.3.0` |
+| Earlier published release | `4.2.0` |
 
 The authoritative revision pins and comparison rules are in
 [the interoperability reference](../interoperability/reference.md) and
@@ -55,7 +55,8 @@ The detailed per-interface checks are in
   provenance. The static validator checks their hashes and Java source
   citations against that reference corpus; it does not re-derive them for
   2.14.1.
-- The `i2p-2.14.1` pin is a source comparison target. The 4.3.0 release on
+- The `i2p-2.14.1` pin is a source comparison target. The 4.3.1 release and
+  4.3.0 release on
   `089cd1795` recorded I2CP round trips, Java/native router exchanges and the
   tightened HTTP/SOCKS/tunnel-proxy matrix with OpenSSL 3 and 4 in run
   `53074756065`; no differential parser run against re-derived 2.14.1

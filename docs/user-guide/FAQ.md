@@ -7,14 +7,14 @@ and license details.
 
 ## Which version is current?
 
-The latest published stable release is **4.3.0**. Read the
-[4.3.0 release notes](../releases/4.3.0.md) for the branding/accessibility
+The latest published stable release is **4.3.1**. Read the
+[4.3.1 release notes](../releases/4.3.1.md) for the display-name update,
+validation maintenance and platform notes. The earlier
+[4.3.0 release notes](../releases/4.3.0.md) describe the branding/accessibility
 refresh, Android storage migration, platform hardening and optional native
 mail/IRC clients; manual visual, PE-resource/installer and device-only
-Android checks remain pending. The next maintenance release, 4.3.1, is in
-preparation and is not yet published or validated; see the
-[pending 4.3.1 release notes](../releases/4.3.1.md). Run `i2pd --version` to
-check an installed binary. Fixes are delivered through new immutable
+Android checks remain pending. Run `i2pd --version` to check an installed
+binary. Fixes are delivered through new immutable
 `vX.Y.Z` tags on `main`; older release lines are not maintained.
 See [SECURITY.md](https://github.com/daviduhden/openi2pd/blob/main/SECURITY.md).
 
@@ -85,7 +85,7 @@ loopback-only and disabled by default.
 ## Can I use the non-interactive `i2pd-tui --query` or `--apply` commands?
 
 Only if `i2pd-tui --help` lists them. These modes are part of the published
-4.3.0 release. On older builds use the interactive terminal, or configure a
+4.3.0 and 4.3.1 releases. On older builds use the interactive terminal, or configure a
 private I2PControl endpoint and `i2pdctl` if installed. See
 [single commands and JSON](command-line.md) and
 [service status from the command line](services.md#read-router-status-from-the-command-line).
@@ -94,7 +94,7 @@ private I2PControl endpoint and `i2pdctl` if installed. See
 
 The default packages do not include the optional native Unix mail
 (`i2pd-mail`) and IRC (`i2pd-irc`) clients. They are opt-in build components
-in the 4.3.0 release (`I2PD_BUILD_MAIL=ON`, `I2PD_BUILD_IRC=ON`,
+in the 4.3.0 and 4.3.1 releases (`I2PD_BUILD_MAIL=ON`, `I2PD_BUILD_IRC=ON`,
 with optional OpenPGP or OTR providers), and older 4.2.0 packages did not
 provide these profiles; they may be absent from a package or Android build. Windows native mail/IRC paths are source-reviewed only, not
 staged by the release helper and require Windows validation. See

@@ -6,6 +6,10 @@ and license details.
 
 # Upstream provenance and synchronization
 
+Current release state (2027-01-02): OpenI2Pd 4.3.1 is published from tag
+`v4.3.1` on validated commit `ee73c813d375ebc586ac343dd6498cc00b90d658`;
+the 4.3.0 release and the December 31 snapshot below remain historical.
+
 ## December 31, 2026 reconciliation disposition
 
 Repository state at reconciliation: HEAD
@@ -17,9 +21,10 @@ DSA-SHA1) and `ccf8b97d2` (test namespace compile fixes). The current
 worktree is a dirty unpublished descendant; the final static reconciliation
 snapshot has 212 paths (211 tracked modifications plus one untracked
 Android test), with concurrent docs/skills/tracking writers potentially
-still having been finishing when counted, so recheck `git status`. Latest published release remains
-v4.2.0; no `v4.3.0` tag exists; `ccf8b97d2` is pushed to `origin/main`
-with uncommitted changes pending.
+still having been finishing when counted, so recheck `git status`. At that
+historical snapshot the latest published release was v4.2.0; no `v4.3.0`
+tag existed; `ccf8b97d2` was pushed to `origin/main` with uncommitted
+changes pending.
 
 - **Java stable target unchanged:** the comparison target remains
   `i2p-2.14.1` at `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7` (annotated tag

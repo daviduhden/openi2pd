@@ -17,9 +17,10 @@ plus exact EOF and the single native refusal. The historical
 [4.2.0 release](../releases/4.2.0.md#release-evidence) run at `083c2f235`
 recorded only `PROXY_PROBE_OK socks-negative reply=2` and remains historical
 evidence for that revision. A result from another release or commit cannot
-establish compatibility for a different revision. The 4.3.1 maintenance
-candidate has no fresh exact-revision mixed run yet; the 4.3.0 evidence does
-not validate it.
+establish compatibility for a different revision. The 4.3.1 release
+repeated the isolated mixed exchange on OpenSSL 3 and 4 in Linux runs
+`53280244530` and `53280275787` on commit `ee73c813d`, including the full
+eight-role I2PSnark matrix; the earlier 4.3.0 evidence remains historical.
 
 The current comparison target is `i2p-2.14.1` at
 `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7` (annotated tag

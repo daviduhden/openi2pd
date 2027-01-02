@@ -7,7 +7,36 @@ openi2pd: manual validation matrix.
 
 # Manual validation matrix
 
-## Published 4.3.0 matrix (2027-01-01)
+## Published 4.3.1 matrix (2027-01-02)
+
+All 18 required manual workflows passed on validated main commit
+`ee73c813d375ebc586ac343dd6498cc00b90d658` (Linux `53285016033`, OpenSSL
+3.x `53280244530`, OpenSSL 4.x `53280275787`, OpenBSD `53280301470`,
+Windows `53280331152`, Android `53280355531`, Validation `53280448898`,
+TSan `53280899831`, Release preparation `53281240509`, Security
+`53281443987`, Agent Knowledge `53281577152`, Packaging `53281656244`,
+metadata check `53283990205`, Debian derivatives `53281865452`, Arch/Artix
+`53281992091`, Fedora `53281690959`, AppArmor/reproducibility
+`53282228479` and Homebrew `53283040268`). Automatic CodeQL
+`53280121217` passed for all five languages with zero open alerts. Signed
+annotated tag `v4.3.1` (object
+`8233b9c76f0738ccd7cdd90964629b202d9bb2ea`) was published stable/latest with
+104 verified assets; the source archive SHA-256 is
+`3b3bfd910cc7b7540eef7a480dbb7e4304cd92fc6dbbac42f9a214bd086d6fdd` and the
+signed arm64 APK SHA-256 is
+`7af5a4be2a66dfedfa467161fb88b09fd8cc5ec88346fe8c9054825e7f437709`
+(production certificate
+`7d601c2bdf73a438589234156e85aad24d431e27d030488419f6289e2c30332e`).
+Post-publication metadata write `53299564819` updated distribution pins on
+`main` above `3d8f7e374` without moving either tag; post-publication
+recipe/formula/tap validation is `VALIDATION-4542`. Optional Fedora
+VM/Atomic, Arch clean-chroot, Ubuntu lifecycle and Debian piuparts jobs
+were skipped; manual visual/PE/installer/device and optional-client checks
+remain pending. See
+[4.3.1 release evidence](../../../docs/releases/4.3.1.md#release-evidence)
+and [VALIDATION-4538](../../tracking/PENDING-VALIDATIONS.md#published-431-exact-sha-evidence-2027-01-02).
+
+## Historical published 4.3.0 matrix (2027-01-01)
 
 All 18 required manual workflows passed on final commit
 `089cd1795af0a3ed90bff25fcda3a1b0bda32d08`, and `v4.3.0` was published as

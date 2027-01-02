@@ -10,6 +10,57 @@ Documents project documentation.
 
 # Progress log
 
+## January 2, 2027 — OpenI2Pd 4.3.1 validation, publication and metadata update
+
+- Froze and published `v4.3.1` from validated main commit
+  `ee73c813d375ebc586ac343dd6498cc00b90d658` as stable/latest
+  (<https://github.com/daviduhden/openi2pd/releases/tag/v4.3.1>), with signed
+  annotated tag object `8233b9c76f0738ccd7cdd90964629b202d9bb2ea` and 104
+  verified public assets. All 18 required manual workflows passed on that
+  exact commit: Linux `53285016033` (fresh pass after earlier transient
+  `53280173572` I2PSnark recheck timeout), OpenSSL 3.x `53280244530`,
+  OpenSSL 4.x `53280275787`, OpenBSD `53280301470`, Windows `53280331152`,
+  Android `53280355531`, Validation `53280448898`, TSan `53280899831`,
+  Release preparation `53281240509`, Security `53281443987`, Agent Knowledge
+  `53281577152`, Packaging `53281656244`, metadata check `53283990205`,
+  Debian `53281865452`, Arch/Artix `53281992091`, Fedora `53281690959`,
+  AppArmor/reproducibility `53282228479` and Homebrew `53283040268`.
+  Automatic CodeQL `53280121217` succeeded for all five languages with zero
+  open alerts; default setup remains `state=configured` for `actions`,
+  `c-cpp`, `go`, `java-kotlin` and `ruby` with the default query suite while
+  repository-owned workflows remain manual-only.
+- Validation/Linux logs had no first-party compiler warnings; external
+  pinned Java and runner Landlock notices remain. The CI-rendered
+  `github-social-preview` artifact was downloaded and verified as a 1280×640
+  PNG for manual upload (not a release asset). Optional Fedora VM/Atomic,
+  Arch clean-chroot, Ubuntu lifecycle and Debian piuparts jobs were skipped;
+  Debian stable upgrade lifecycle, recovery/key-preservation and 30-minute
+  soak passed.
+- Downloaded all 104 public assets and verified both `SHA256SUMS`
+  (`12af072b649005fae3006e013cd76c4e1100a4e6fe6cc30d773bb4e53c4913ef`) and
+  `SHA512SUMS`
+  (`cc7af9127bd388ae0a35cb37610bf57c24e5925d3e7999ddc631a9fb5b2bec59`)
+  over all 102 listed entries. Source archive SHA-256
+  `3b3bfd910cc7b7540eef7a480dbb7e4304cd92fc6dbbac42f9a214bd086d6fdd`
+  matched the independently generated archive byte-for-byte. Arm64 APK
+  SHA-256 `7af5a4be2a66dfedfa467161fb88b09fd8cc5ec88346fe8c9054825e7f437709`
+  used production certificate
+  `7d601c2bdf73a438589234156e85aad24d431e27d030488419f6289e2c30332e` with
+  v2/v3 signatures after protected-environment approval.
+- Integrated external main commit `3d8f7e374` (validator control-character
+  escaping, REG-0516, pending VALIDATION-4541) without rewriting history.
+  Post-publication metadata write run `53299564819` succeeded on that commit
+  using the verified source SHA-256; its patch was applied to the working
+  tree above `3d8f7e374`, updating Arch/Artix recipes, Homebrew formula and
+  RPM `source.sha256` to 4.3.1 without moving `v4.3.0` or `v4.3.1`. The
+  rolling Arch/Artix `openi2pd-git` recipes were refreshed to reviewed main
+  commit `3d8f7e374` and the Arch/Artix/RPM READMEs updated to the published
+  4.3.1 pins.
+  Post-publication recipe/formula validation and Homebrew tap synchronization
+  continue under `VALIDATION-4542`; `VALIDATION-4541` remains separately
+  pending. No local build, configure, test, validator, script, generator or
+  renderer ran.
+
 ## Validator output review (REG-0516)
 
 The shared validator now escapes control characters at display time.

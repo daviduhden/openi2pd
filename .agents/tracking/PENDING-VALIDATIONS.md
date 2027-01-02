@@ -16,93 +16,93 @@ exit codes. Keep these results separate from the release campaign.
 
 ## VALIDATION-4539 (GitHub-managed CodeQL scanning restoration)
 
-On 2027-01-02, with explicit user authorization to fix repository CodeQL
-scanning, GitHub-managed CodeQL default setup was restored to
+Validated 2027-01-02. With explicit user authorization to fix repository
+CodeQL scanning, GitHub-managed CodeQL default setup was restored to
 `state=configured` for `actions`, `c-cpp`, `go`, `java-kotlin` and `ruby`
 with the default query suite. The first automatic dynamic `CodeQL` run
 `53275401993` on candidate `54e3c4da9e11390462d67637db7bf93804b31e17`
 completed successfully for all five languages and reported one open
-`cpp/cleartext-transmission` alert (#7) at
-`applications/LocalSocket.cpp:332`. The alert was a heuristic false
-positive: `QuoteMailbox` matched the query's private-data function-name
-heuristic because its name contains `email` across `Quote`+`Mailbox`,
-while the value is an IMAP folder name sent only to the numeric loopback
-listener that forwards through the I2P tunnel. The helper is renamed to
-`QuoteImapFolder` (REG-0515) in the next candidate; verify the automatic
-run and zero open alerts on the final candidate, then close this row.
-Repository-owned workflows remain `workflow_dispatch`-only; no
-`.github/workflows/codeql.yml` is committed. Status: `IN_PROGRESS`
-(remote enablement complete; final candidate scan verification pending).
+heuristic `cpp/cleartext-transmission` alert (#7) at
+`applications/LocalSocket.cpp:332`, resolved without suppression or
+dismissal by renaming `QuoteMailbox` to `QuoteImapFolder` (REG-0515). The
+final automatic run `53280121217` on the published 4.3.1 commit
+`ee73c813d375ebc586ac343dd6498cc00b90d658` succeeded for all five
+languages; a read-only check on 2027-01-02 reports zero open code-scanning
+alerts (six historical alerts remain dismissed). Repository-owned
+workflows remain `workflow_dispatch`-only; no `.github/workflows/codeql.yml`
+is committed. Status: `VALIDATED`.
 
 ## VALIDATION-4540 (GCC ignored-attributes warning and CodeQL mailbox-name heuristic)
 
-On 2027-01-02, review of Linux run `53275594792` (GCC 13 floor job
-`164986190726`) and CodeQL run `53275401993` found one first-party
-compiler warning and one heuristic alert: `irc/Otr.cpp:442:67: warning:
-ignoring attributes on template argument 'int (*)(FILE*)'
-[-Wignored-attributes]` and CodeQL alert #7 described above. Replace
-`std::unique_ptr<std::FILE, decltype (&std::fclose)>` with the local
-`FileCloser` deleter and rename `imap::QuoteMailbox` to
-`imap::QuoteImapFolder` with the `tests/test-mail-imap.cpp` updates.
-Prepared validation is the full exact-SHA campaign (`VALIDATION-4538`)
-plus the automatic CodeQL scan on the final candidate; no local compile,
-test or validator ran. Status: `IN_PROGRESS` (corrections integrated into
-the final candidate; new exact-SHA evidence pending).
+Validated 2027-01-02 on published commit
+`ee73c813d375ebc586ac343dd6498cc00b90d658`. Linux run `53285016033`
+(fresh same-SHA pass after the earlier transient I2PSnark recheck stage
+timeout) and Validation run `53280448898` contain no first-party compiler
+warnings; the only notices are external pinned Java `javac` notices and
+Homebrew runner Landlock ABI 8 diagnostics. `irc/Otr.cpp` uses the local
+`FileCloser` deleter without a suppression flag, and `imap::QuoteImapFolder`
+is covered by `test-mail-imap`; automatic CodeQL run `53280121217` succeeded
+with zero open alerts. Status: `VALIDATED` (automated matrix; historical
+candidate `54e3c4da9` failure evidence is retained in REG-0515).
 
 ## VALIDATION-4538 (OpenI2Pd 4.3.1 display-name and release preparation)
 
-Pending an authorized exact-SHA manual campaign on the frozen `main`
-candidate (4.3.0 latest published remains immutable at
-`089cd1795af0a3ed90bff25fcda3a1b0bda32d08`). Static preparation integrated
-eight exclusive writers under `REL-4501`/`BRAND-4501`: exact visible
-`OpenI2Pd` across CLI/TUI/mail/IRC/Windows/PE/installer/man/Android/desktop/
-AppStream/service/package metadata and current docs while preserving
-technical identifiers, `.openi2pd-*`, `OPENI2PD_*`, `open-i2pd`, Android
+Validated and published on 2027-01-02. Static preparation integrated eight
+exclusive writers under `REL-4501`/`BRAND-4501`: exact visible `OpenI2Pd`
+across CLI/TUI/mail/IRC/Windows/PE/installer/man/Android/desktop/AppStream/
+service/package metadata and current docs while preserving technical
+identifiers, `.openi2pd-*`, `OPENI2PD_*`, `open-i2pd`, Android
 IDs/actions/storage/signing, byte-identical branding mirrors/aliases, SVG
 path geometry and `logo-original.png`; version 4.3.1 and Android base
 `4030100`/splits `4030103`/`4030104`/`4030105`; `4.3.1 -> 4.3.0`
 predecessor source rule with predecessor reuse refused; v4.3.0 recovery
-baseline `089cd1795`; CI `github-social-preview` artifact in
-`validation.yml`; prepared `docs/releases/4.3.1.md`, `RELEASE.md`,
-`CHANGELOG.md`, `ChangeLog`, `docs/releases/RELEASE-CHECKLIST.md`,
-security/roadmap/docs/skills/tracking. No local build, configure, test,
-validator, script, generator, renderer or workflow was run.
+baseline `089cd1795`; CI-rendered `github-social-preview` artifact in
+`validation.yml`; prepared release notes/checklist/docs/skills/tracking. No
+local build, configure, test, validator, script, generator, renderer or
+workflow was run.
 
-Prepared validation scope: run every required manual workflow on the exact
-frozen candidate SHA with the supervisor variables synchronized per
-workflow: `build-linux.yml` (`linux_floor_toolchains=true`,
-`java_mixed_interop=true`, `snark_interop=true`), `build-linux-openssl3.yml`,
-`build-linux-openssl4.yml`, `build-openbsd.yml` and `build-windows.yml`
-(`warnings_as_errors=true`), `build-android.yml` (`android_ui=true`,
-`sign_release=true` with protected-environment approval and unchanged
-production certificate), `validation.yml` (`perl_style=true`,
-`fuzz_seconds=30`, downloading `github-social-preview` and verifying it is
-non-empty 1280×640 PNG), `crypto-tsan.yml`, `release-preparation.yml`
-(`long_soak=true` upgrading from v4.3.0 baseline), `security.yml`
-(`base_ref=v4.3.0`, `head_ref=<candidate SHA>`), `agent-maintenance.yml`,
-`packaging.yml`, `rpm-distribution.yml` (defaults, optional VM/Atomic
-skipped unless separately chosen), `debian-derivatives.yml` (defaults and
-stable upgrade lifecycle; optional Ubuntu lifecycle/piuparts skipped unless
-chosen), `arch-artix.yml` (defaults; optional clean-chroot separate),
-`apparmor-reproducibility.yml`, `packaging-metadata.yml` check mode
-(`write=false`, empty operands) and `homebrew-formula.yml` (pre-publication
-tests prior 4.3.0 formula by design; repeat after post-publication metadata
-update). Static/CI checks must pass `validate-branding.pl`/`.t`,
-`i18n/check-i18n-catalogs.pl`, fixtures, `check-workflows.pl`,
-`update-packaging-metadata.pl --check`, `check-packaging-inventory.pl`,
-`check-packaging.cmake`, `check-build-system.cmake`,
-`check-legal-metadata.cmake`, `check-services.cmake`,
-`check-security-integration.cmake`, `check-doc-nav.pl`/non-doc links,
-`check-doc-links.pl`, `check-selinux-policy.cmake`,
-`check-android-dialog-authority.cmake`, TUI/binary/CLI contracts and unit
-tests updated for `OpenI2Pd`/4.3.1. After green evidence, extract/verify
-artifacts and both aggregate checksums, create/publish signed annotated
-`v4.3.1` as stable/latest (100+ assets following 4.3.0 conventions, signed
-arm64-v8a APK only), then run `packaging-metadata.yml` write mode with the
-verified `openi2pd-4.3.1-source.tar.gz` digest, validate and synchronize the
-Homebrew tap without moving either tag. Residual manual visual/AppStream/
-PE-resource/installer/device-only Android and optional-lane checks remain
-manual and unclaimed. Status: `AWAITING_SUPERVISOR_APPROVAL`.
+Exact-SHA results on validated main commit
+`ee73c813d375ebc586ac343dd6498cc00b90d658`: Linux `53285016033` (fresh
+same-SHA pass after earlier transient `53280173572` I2PSnark recheck stage
+timeout); Linux OpenSSL 3.x `53280244530`; Linux OpenSSL 4.x
+`53280275787`; OpenBSD `53280301470`; Windows `53280331152`; Android
+`53280355531` (JVM, Lint, API 29 UI/accessibility and production signing
+after protected-environment approval); Validation `53280448898`;
+Instrumented TSan `53280899831`; Release preparation `53281240509`
+(v4.3.0 upgrade/recovery, key preservation, 30-minute soak and
+byte-identical source archive); Security `53281443987`; Agent Knowledge
+`53281577152`; Packaging `53281656244`; metadata check `53283990205`;
+Debian derivatives `53281865452` (Debian stable upgrade lifecycle passed;
+optional Ubuntu lifecycle/piuparts skipped); Arch/Artix `53281992091`;
+Fedora `53281690959` (optional VM/Atomic skipped); AppArmor/reproducibility
+`53282228479`; Homebrew `53283040268`; automatic CodeQL `53280121217`
+succeeded for all five languages with zero open alerts. Validation and Linux
+logs had no first-party compiler warnings (external pinned Java and runner
+Landlock notices only). The `github-social-preview` artifact was downloaded
+and verified as a 1280×640 PNG (retained for manual upload; not a release
+asset).
+
+Release publication: signed annotated tag `v4.3.1` object
+`8233b9c76f0738ccd7cdd90964629b202d9bb2ea` on the validated commit; stable/
+latest release <https://github.com/daviduhden/openi2pd/releases/tag/v4.3.1>
+with 104 assets. All public assets were downloaded; both `SHA256SUMS`
+(`12af072b649005fae3006e013cd76c4e1100a4e6fe6cc30d773bb4e53c4913ef`) and
+`SHA512SUMS` (`cc7af9127bd388ae0a35cb37610bf57c24e5925d3e7999ddc631a9fb5b2bec59`)
+verified all 102 listed files. Source archive SHA-256
+`3b3bfd910cc7b7540eef7a480dbb7e4304cd92fc6dbbac42f9a214bd086d6fdd`
+matched the independently generated archive. Arm64 APK SHA-256
+`7af5a4be2a66dfedfa467161fb88b09fd8cc5ec88346fe8c9054825e7f437709`
+used production certificate
+`7d601c2bdf73a438589234156e85aad24d431e27d030488419f6289e2c30332e`
+with v2/v3 signatures after protected approval. Post-publication metadata
+write run `53299564819` used the verified source digest and its patch was
+applied to `main` above `3d8f7e374bd3ab1b7aee531d4a3180c969fea5a8` without
+moving either release tag; recipe/formula/tap validation is recorded under
+`VALIDATION-4542`. Residual manual visual/AppStream/rendering, Windows
+PE-resource/installer and optional Windows-client runtime, device-only
+Android, Windows service-account/cross-user/AppContainer/LPAC and optional
+VM/clean-chroot/lifecycle/piuparts checks remain pending and unclaimed.
+Status: `VALIDATED (automated matrix; manual residual checks pending)`.
 
 ## VALIDATION-4504 (Windows optional apps / experimental boundaries)
 
@@ -560,10 +560,80 @@ implementation requires revalidation.
 | VALIDATION-4535 | Final integration scan fixes for HTTP interop negatives, I2PTunnel compression fixtures and RouterInfo legacy NTCP2 IPv4 fallback (SEC-4507, PROTO-4513, PROTO-4511, REG-0513) | current dirty descendant of `ccf8b97d2` (unpublished) | validation.yml, build-linux.yml, Linux/OpenSSL mixed tunnel-proxy harness; no workflow dispatch | Linux, OpenSSL 3/4, mixed Java peers | P2 | Run `interop-static`, `snark-interop-static`, the mixed tunnel/proxy harness, `test-i2ptunnel-targets` and `test-routerinfo-java213-parsing`; verify native and Java HTTP clearnet negative status 503, authenticated HTTP proxy compression refusal/no counters with separate unauthenticated compression fixture, and legacy NTCP2 no-host/no-port/no-caps IPv4 fallback in `AddressMatchesTransport`/`ComputeAddressTransports` while host-less `caps=6` stays non-v4. | AWAITING_SUPERVISOR_APPROVAL |
 | VALIDATION-4536 | Late 4.3.0 sanitizer/fixture/harness/compile fixes and exact-SHA release validation (REG-0514) | validated final commit `089cd1795af0a3ed90bff25fcda3a1b0bda32d08`; published stable/latest `v4.3.0` | validation.yml, build-linux.yml, build-linux-openssl3.yml, build-linux-openssl4.yml, build-openbsd.yml, build-windows.yml, build-android.yml, packaging.yml, debian-derivatives.yml, arch-artix.yml, rpm-distribution.yml, homebrew-formula.yml, apparmor-reproducibility.yml, crypto-tsan.yml, agent-maintenance.yml, security.yml, packaging-metadata.yml, release-preparation.yml | Linux GCC/Clang, OpenSSL 3/4, OpenBSD, Windows, Android API 29/current, packaging containers | P0 | All 18 required workflows succeeded on the frozen SHA; sanitizer/fuzz/static, reduced/full/OpenSSL 3/4, Snark `JJ/JN/NJ/NN`, Android JVM/Lint/API 29 UI/production signing, Windows MSVC/MSYS2/manual/install and restricted-token live worker, Debian/Fedora/Arch/Artix/AppArmor/reproducibility, packaging/service, release preparation (upgrade/recovery/30-minute soak), security and agent-knowledge checks passed. Source archive `bd49a6ab6289d3bd563976fc7b5216290132bba692a315dfc6c4d5ec6837d38a` was independently reproduced; all 104 public assets were downloaded and both manifests verified 102 entries; tag object `f10597a4aa577bb576b607ceaa308306e1ce0616`. Optional Fedora VM/Atomic, Arch clean-chroot, Ubuntu upgrade-lifecycle and Debian piuparts jobs skipped; manual visual/PE-resource/installer/device-only Android and optional Windows-client checks remain pending. | VALIDATED (automated matrix; manual residual checks pending) |
 | VALIDATION-4537 | Post-publication 4.3.0 metadata, recipe/formula and Homebrew tap validation | post-release commit `4aed8768cbf81c0885303bfe98f0daf7a8383727`; tap commit `961eda9e565704097937ad268c14cd5a29733c4d` | packaging-metadata.yml, homebrew-formula.yml, arch-artix.yml, rpm-distribution.yml, homebrew-openi2pd formula.yml | Linux x86_64/arm64, Arch/Artix containers, Fedora 44/45/Rawhide | P1 | Packaging metadata check `53098103552`, Homebrew formula `53098398827`, Arch/Artix `53098420079` and Fedora RPM `53098443070` succeeded on the post-release commit; the synchronized tap validated in run `53114167482` on both architectures. Tag `v4.3.0` remained on `089cd1795`; optional VM/clean-chroot and manual residual checks remain pending. | VALIDATED |
-| VALIDATION-4538 | OpenI2Pd 4.3.1 display-name/version/release preparation and exact-SHA campaign (REL-4501, BRAND-4501) | frozen candidate `main` SHA pending; 4.3.0 baseline `089cd1795` | build-linux.yml, build-linux-openssl3.yml, build-linux-openssl4.yml, build-openbsd.yml, build-windows.yml, build-android.yml, validation.yml, crypto-tsan.yml, release-preparation.yml, security.yml, agent-maintenance.yml, packaging.yml, rpm-distribution.yml, debian-derivatives.yml, arch-artix.yml, apparmor-reproducibility.yml, packaging-metadata.yml, homebrew-formula.yml | Linux GCC/Clang, OpenSSL 3/4, OpenBSD, Windows MSVC/MSYS2, Android API 29/current, packaging containers, Homebrew Linux | P0 | Run the full required matrix after commit/push: verify `OpenI2Pd` visible branding and preserved technical IDs/mirrors/aliases/`logo-original.png`, version 4.3.1/Android `4030100`+`4030103`–`4030105`, `4.3.1 -> 4.3.0` predecessor rule, v4.3.0 recovery baseline, `github-social-preview` 1280×640 PNG artifact, unchanged production APK signing certificate, source archive digest reproducibility, artifact/checksum assembly, signed `v4.3.1` tag/release publication and post-publication metadata/tap validation. No 4.3.1 evidence exists before dispatch. | AWAITING_SUPERVISOR_APPROVAL |
-| VALIDATION-4539 | GitHub-managed CodeQL scanning restoration and verification | `54e3c4da9e11390462d67637db7bf93804b31e17` first automatic run; final candidate pending | remote `code-scanning/default-setup` and automatic dynamic `CodeQL` run(s) | GitHub Actions, C/C++, Go, Java/Kotlin, Ruby | P1 | Default setup is `state=configured` for `actions`, `c-cpp`, `go`, `java-kotlin` and `ruby` (default query suite); automatic run `53275401993` succeeded for all five languages and surfaced heuristic `cpp/cleartext-transmission` alert #7 caused by `QuoteMailbox` matching the private-data `email` name heuristic. Verify the automatic scan and zero open alerts on the renamed final candidate; keep repository-owned workflows manual-only. | IN_PROGRESS |
-| VALIDATION-4540 | GCC ignored-attributes warning and CodeQL mailbox-name heuristic corrections (REG-0515) | final candidate `main` SHA pending | build-linux.yml (GCC 13 floor), validation.yml, automatic `CodeQL` run | Linux GCC 13, CodeQL `c-cpp` | P1 | Verify `irc/Otr.cpp` uses the local `FileCloser` deleter without `-Wignored-attributes`, `imap::QuoteImapFolder` and `test-mail-imap` pass, no first-party warnings remain in Linux/validation logs (record external runner/Java notices separately), and the automatic CodeQL scan reports zero open alerts. | IN_PROGRESS |
+| VALIDATION-4538 | OpenI2Pd 4.3.1 display-name/version/release preparation and exact-SHA campaign (REL-4501, BRAND-4501) | validated main `ee73c813d375ebc586ac343dd6498cc00b90d658`; published stable/latest `v4.3.1` (tag object `8233b9c76f0738ccd7cdd90964629b202d9bb2ea`) | build-linux.yml, build-linux-openssl3.yml, build-linux-openssl4.yml, build-openbsd.yml, build-windows.yml, build-android.yml, validation.yml, crypto-tsan.yml, release-preparation.yml, security.yml, agent-maintenance.yml, packaging.yml, rpm-distribution.yml, debian-derivatives.yml, arch-artix.yml, apparmor-reproducibility.yml, packaging-metadata.yml, homebrew-formula.yml | Linux GCC/Clang, OpenSSL 3/4, OpenBSD, Windows MSVC/MSYS2, Android API 29/current, packaging containers, Homebrew Linux | P0 | All 18 required workflows succeeded on `ee73c813d` plus automatic CodeQL `53280121217` with zero open alerts; Linux `53285016033` fresh pass after transient Snark recheck timeout; CI social-preview PNG verified 1280×640; source archive `3b3bfd910cc7b7540eef7a480dbb7e4304cd92fc6dbbac42f9a214bd086d6fdd` reproduced byte-for-byte; signed tag/release published with 104 assets and public `SHA256SUMS`/`SHA512SUMS` verification; arm64 APK `7af5a4be2a66dfedfa467161fb88b09fd8cc5ec88346fe8c9054825e7f437709` uses production certificate; metadata write `53299564819` applied above `3d8f7e374`; recipe/formula/tap follow-up is VALIDATION-4542. Optional VM/clean-chroot/lifecycle/piuparts skipped; manual visual/PE/installer/device-only Android and optional Windows-client checks remain pending. | VALIDATED (automated matrix; manual residual checks pending) |
+| VALIDATION-4539 | GitHub-managed CodeQL scanning restoration and verification | first automatic `53275401993` on `54e3c4da9`; final automatic `53280121217` on published `ee73c813d375ebc586ac343dd6498cc00b90d658` | remote `code-scanning/default-setup` and automatic dynamic `CodeQL` run(s) | GitHub Actions, C/C++, Go, Java/Kotlin, Ruby | P1 | Default setup is `state=configured` for `actions`, `c-cpp`, `go`, `java-kotlin` and `ruby` (default query suite); automatic run `53275401993` succeeded for all five languages and surfaced heuristic `cpp/cleartext-transmission` alert #7 caused by `QuoteMailbox` matching the private-data `email` name heuristic. Final automatic run `53280121217` succeeded for all five languages with zero open alerts after the `QuoteImapFolder` rename; repository-owned workflows remain manual-only and no CodeQL workflow is committed. | VALIDATED |
+| VALIDATION-4540 | GCC ignored-attributes warning and CodeQL mailbox-name heuristic corrections (REG-0515) | validated `ee73c813d375ebc586ac343dd6498cc00b90d658`; published `v4.3.1` | build-linux.yml (GCC 13 floor), validation.yml, automatic `CodeQL` run | Linux GCC 13, CodeQL `c-cpp` | P1 | Linux `53285016033` and Validation `53280448898` logs contain no first-party compiler warnings (external pinned Java and runner Landlock notices only); local `FileCloser` deleter removes `-Wignored-attributes` without suppression, `imap::QuoteImapFolder` and `test-mail-imap` passed, and automatic CodeQL `53280121217` reports zero open alerts. | VALIDATED |
 | VALIDATION-4541 | Validator display and JSON fidelity (REG-0516) | reviewed maintenance revision | agent-maintenance.yml, validation.yml | Perl contract and quality checks | P5 | Text escapes controls, JSON preserves paths and errors retain their exit codes. | TESTS_PREPARED |
+| VALIDATION-4542 | Post-publication 4.3.1 metadata, recipe/formula and Homebrew tap validation | post-release main commit pending (metadata patch above `3d8f7e374bd3ab1b7aee531d4a3180c969fea5a8`); tap commit pending | packaging-metadata.yml, homebrew-formula.yml, arch-artix.yml, rpm-distribution.yml, homebrew-openi2pd formula.yml | Linux x86_64/arm64, Arch/Artix containers, Fedora 44/45/Rawhide | P1 | Run packaging-metadata check, Homebrew formula, Arch/Artix and Fedora RPM validation on the post-release main commit, synchronize `daviduhden/homebrew-openi2pd` to the verified 4.3.1 formula/digest and validate its formula workflow. `v4.3.0`/`v4.3.1` must not move; optional VM/clean-chroot and manual residual checks remain pending. | IN_PROGRESS |
+
+### Published 4.3.1 exact-SHA evidence (2027-01-02)
+
+- Final validated main commit:
+  `ee73c813d375ebc586ac343dd6498cc00b90d658`.
+- Signed annotated tag `v4.3.1` object:
+  `8233b9c76f0738ccd7cdd90964629b202d9bb2ea`; previous `v4.3.0` remains
+  immutable at object `f10597a4aa577bb576b607ceaa308306e1ce0616` on
+  `089cd1795af0a3ed90bff25fcda3a1b0bda32d08`.
+- Published stable/latest release:
+  <https://github.com/daviduhden/openi2pd/releases/tag/v4.3.1> (104 assets,
+  published 2027-01-02T12:46:17Z).
+- Required workflow runs on the final commit:
+  Linux `53285016033` (fresh pass after earlier transient `53280173572`
+  I2PSnark recheck timeout); Linux OpenSSL 3.x `53280244530`; Linux OpenSSL
+  4.x `53280275787`; OpenBSD `53280301470`; Windows `53280331152`; Android
+  `53280355531`; Validation `53280448898`; Instrumented TSan `53280899831`;
+  Release preparation `53281240509`; Security `53281443987`; Agent Knowledge
+  `53281577152`; Packaging `53281656244`; metadata check `53283990205`;
+  Debian derivatives `53281865452`; Arch/Artix `53281992091`; Fedora
+  `53281690959`; AppArmor/reproducibility `53282228479`; Homebrew
+  `53283040268`.
+- Automatic CodeQL run `53280121217` succeeded for all five languages with
+  zero open alerts; default setup remains `state=configured` for `actions`,
+  `c-cpp`, `go`, `java-kotlin` and `ruby` with the default query suite;
+  repository-owned workflows remain manual-only and no CodeQL workflow is
+  committed.
+- Validation/Linux logs had no first-party compiler warnings; external
+  pinned Java and runner Landlock notices remain. The
+  `github-social-preview` artifact was verified as a 1280×640 PNG and
+  retained for manual upload (not a release asset).
+- Source archive SHA-256:
+  `3b3bfd910cc7b7540eef7a480dbb7e4304cd92fc6dbbac42f9a214bd086d6fdd`;
+  independently generated archive matched byte-for-byte.
+- Public manifests: `SHA256SUMS`
+  `12af072b649005fae3006e013cd76c4e1100a4e6fe6cc30d773bb4e53c4913ef`
+  and `SHA512SUMS`
+  `cc7af9127bd388ae0a35cb37610bf57c24e5925d3e7999ddc631a9fb5b2bec59`
+  verified all 102 listed files after downloading all 104 assets.
+- Android production APK SHA-256:
+  `7af5a4be2a66dfedfa467161fb88b09fd8cc5ec88346fe8c9054825e7f437709`;
+  certificate SHA-256
+  `7d601c2bdf73a438589234156e85aad24d431e27d030488419f6289e2c30332e`
+  (unchanged production identity); v2 and v3 signatures verified after
+  protected-environment approval in run `53280355531`.
+- Post-publication metadata update run `53299564819` used the verified
+  source digest on `3d8f7e374bd3ab1b7aee531d4a3180c969fea5a8` and updated
+  Arch/Artix recipes, Homebrew formula and RPM `source.sha256`; its patch
+  was applied on `main` above that maintenance commit without moving either
+  tag. Post-release validation and tap synchronization are tracked under
+  `VALIDATION-4542`.
+- Residual pending checks: manual visual/AppStream/rendering, Windows
+  PE-resource/installer and optional mail/IRC runtime, device-only Android
+  storage migration/shortcuts/themes/accessibility, real Windows
+  service-account/cross-user/AppContainer/LPAC enforcement, and optional
+  Fedora VM/Atomic, Arch clean-chroot, Ubuntu lifecycle and Debian piuparts
+  lanes.
+
+### Post-publication metadata and tap validation (2027-01-02)
+
+- Post-release main commit: pending; metadata patch from run
+  `53299564819` is applied above `3d8f7e374`; tags `v4.3.0` and `v4.3.1`
+  remain unchanged.
+- `packaging-metadata.yml` check mode: pending.
+- `homebrew-formula.yml`: pending.
+- `arch-artix.yml`: pending.
+- `rpm-distribution.yml`: pending.
+- Homebrew tap `daviduhden/homebrew-openi2pd`: pending synchronization and
+  formula validation.
 
 ### Published 4.3.0 exact-SHA evidence (2027-01-01)
 

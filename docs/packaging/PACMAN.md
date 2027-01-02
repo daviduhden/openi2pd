@@ -16,13 +16,11 @@ maintained recipes live under [`contrib/arch/`](https://github.com/daviduhden/op
 [`contrib/artix/`](https://github.com/daviduhden/openi2pd/tree/main/contrib/artix); distribution-specific instructions
 are in [Arch Linux packages](ARCH.md) and [Artix Linux packages](ARTIX.md).
 
-The stable recipes target the 4.3.1 preparation while their checked-in
-source pins remain the verified published 4.3.0 source archive digest
-recorded by the post-publication metadata update (release record:
-[4.3.0](../releases/4.3.0.md)). After verified 4.3.1 release publication,
-the post-publication metadata update moves the recipes and digests to the
-matching 4.3.1 archive; do not invent a 4.3.1 digest. The 4.2.0 tagged tree
-still references the 4.2.0 archive.
+The stable recipes target the published 4.3.1 release source archive and
+carry its verified digest from post-publication metadata run `53299564819`
+(release record: [4.3.1](../releases/4.3.1.md)). The 4.3.0 and 4.2.0 tagged
+trees still reference their matching archives; never invent or copy a digest
+from another version.
 The TUI depends on `hicolor-icon-theme`. The installed icons derive from the
 canonical symbol in `assets/branding/` and follow the
 [brand guidelines](../design/BRAND-GUIDELINES.md) and
@@ -94,8 +92,8 @@ perl tools/scripts/update-packaging-metadata.pl --write \
 The script validates every target before atomic replacement and updates
 the paired `.SRCINFO` values consistently, including version-derived
 `depends`/`provides` entries such as `openi2pd=4.3.1-1` and
-`openi2pd-git=4.3.1` (the checked-in 4.3.0-pinned recipes currently carry
-`4.3.0-1`/`4.3.0` until the post-publication metadata update). Its default RPM changelog date
+`openi2pd-git=4.3.1` (the checked-in stable 4.3.1 recipes carry
+`4.3.1-1`/`4.3.1`). Its default RPM changelog date
 prefers `SOURCE_DATE_EPOCH` in UTC when set, then the top `debian/changelog`
 UTC date, and finally a fixed epoch fallback; an invalid `SOURCE_DATE_EPOCH`
 is rejected. The read-only inventory checker
@@ -238,9 +236,13 @@ install/reinstall/upgrade/remove and static init-file validation, but its
 namcap step did not fail on `E:` diagnostics or enforce the package set.
 [Run 52054829482](https://github.com/daviduhden/openi2pd/actions/runs/52054829482)
 passed all ten container rows on `083c2f235` with the stricter checks.
-The 4.3.0 [run 53075127925](https://github.com/daviduhden/openi2pd/actions/runs/53075127925)
-passed all Arch and Artix container rows on `089cd1795` with the updated
-4.3.0 metadata, and post-publication recipe validation
+The published 4.3.1 exact-SHA campaign passed all ten Arch and Artix
+container rows on `ee73c813d` in
+[run 53281992091](https://github.com/daviduhden/openi2pd/actions/runs/53281992091);
+post-publication recipe validation after the metadata update is recorded in
+the release tracking registers. The historical 4.3.0
+[run 53075127925](https://github.com/daviduhden/openi2pd/actions/runs/53075127925)
+passed on `089cd1795`, and its post-publication validation
 [run 53098420079](https://github.com/daviduhden/openi2pd/actions/runs/53098420079)
 passed on `4aed8768c`. The workflow uses local archive inputs, so it does not
 download the release asset itself; the Homebrew/package metadata checks bind

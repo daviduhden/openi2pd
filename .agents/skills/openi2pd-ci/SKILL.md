@@ -471,10 +471,14 @@ private daemon directory from tests/daemon-recovery.pl. Publication stays
 separate from every build workflow and is performed manually by the
 coordinator after explicit authorization in the active prompt for that
 publication operation.
-Current operational release state: 4.3.0 is the latest published release and
-4.3.1 preparation is in progress; no 4.3.1 tag, artifact, validation result
-or published notes exist yet. Preserve historical 4.3.0 evidence and do not
-present preparation as validation or publication.
+Current operational release state: OpenI2Pd 4.3.1 is the latest published
+release from tag `v4.3.1` (object `8233b9c7`) on validated commit
+`ee73c813d375ebc586ac343dd6498cc00b90d658`; all 18 required manual workflows
+plus automatic CodeQL `53280121217` passed and 104 public assets were
+verified. The previous 4.3.0 release remains immutable on `089cd1795`;
+post-publication metadata write `53299564819` updated distribution pins and
+`VALIDATION-4542` tracks remaining recipe/formula/tap validation. Preserve
+historical evidence and do not infer validation on later commits.
 Use exact `OpenI2Pd` in current human-readable transition/release text,
 documentation and visible labels; keep workflow names, action/artifact names,
 commands, repository/tag names, technical identifiers and existing `OpenI2Pd`

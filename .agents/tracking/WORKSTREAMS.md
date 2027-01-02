@@ -75,12 +75,15 @@ their reasons and drop out of active membership.
 REG-0516 extends the existing CONT-4506 validator cases. Its technical
 state remains `TESTS_PREPARED` and its membership is unchanged.
 
-The 4.3.1 maintenance preparation extends existing `BRAND-4501` (display
+The 4.3.1 maintenance release extends existing `BRAND-4501` (display
 name/assets/policy) and `REL-4501` (release/version/notes/workflows) without
 adding package IDs, so the matrix membership and counts above remain
-unchanged; `VALIDATION-4538` in
-[PENDING-VALIDATIONS](PENDING-VALIDATIONS.md) tracks the pending exact-SHA
-campaign.
+unchanged. `BRAND-4501` and `REL-4501` retain technical status `PARTIAL`
+because manual visual/PE/device and optional-lane checks remain pending;
+`VALIDATION-4538`/`4539`/`4540` validated the published 4.3.1 exact-SHA
+campaign and `VALIDATION-4542` tracks remaining post-publication
+recipe/formula/tap validation. See
+[PENDING-VALIDATIONS](PENDING-VALIDATIONS.md).
 
 Update affected rows when adding a work package or changing its technical
 state. Use the work register for assignments, decisions and pending tests.

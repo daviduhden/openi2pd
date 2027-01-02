@@ -58,19 +58,20 @@ Read the short guides in [Español](docs/es/README.md),
   Windows mail/IRC source paths are source-reviewed only and are not
   included by the Windows release helper. Visual and device rendering
   checks remain pending manual validation.
-- The 4.3.1 maintenance candidate updates the visible product display name
+- The 4.3.1 maintenance release updates the visible product display name
   to `OpenI2Pd` across human-readable interfaces and documentation while
-  preserving lowercase technical identifiers. It is in release preparation
-  and is not yet published or validated.
+  preserving lowercase technical identifiers. It also restores GitHub
+  CodeQL scanning and includes validation maintenance; see the
+  [4.3.1 release notes](docs/releases/4.3.1.md).
 
 ## Supported Platforms
 
 | Platform | Status and installation path |
 |---|---|
 | Linux | Published Debian/Devuan/Ubuntu, Fedora RPM and Arch/Artix packages or source builds; the Linux Homebrew tap builds from source. Fedora Atomic/bootc images are supported through the RPM layout. Local Gentoo, Nix/NixOS and GNU Guix recipes are experimental templates. |
-| OpenBSD amd64 | Published 4.3.0 archive for OpenBSD 8.0, source builds and local rc.d/sandbox files. The port template is a local template and is not published or validated. |
-| Windows x86-64 | Published 4.3.0 ZIP for Windows 10 or newer. The router and TUI use a local named pipe. Optional Windows mail/IRC clients are source-only and not release artifacts. |
-| Android arm64-v8a | Published 4.3.0 signed APK for Android 10 or later. Application ID: `dev.uhden.i2pd`. |
+| OpenBSD amd64 | Published 4.3.1 archive for OpenBSD 8.0, source builds and local rc.d/sandbox files. The port template is a local template and is not published or validated. |
+| Windows x86-64 | Published 4.3.1 ZIP for Windows 10 or newer. The router and TUI use a local named pipe. Optional Windows mail/IRC clients are source-only and not release artifacts. |
+| Android arm64-v8a | Published 4.3.1 signed APK for Android 10 or later. Application ID: `dev.uhden.i2pd`. |
 | Docker | Build a local image from [`contrib/docker/Dockerfile`](contrib/docker/Dockerfile). |
 
 macOS, FreeBSD, NetBSD and Solaris are **not supported release platforms**;
@@ -81,8 +82,8 @@ is an experimental source boundary and FreeDOS is blocked. See the
 
 ## Installation
 
-The latest published stable release is **4.3.0**. Download it from the
-[4.3.0 release page](https://github.com/daviduhden/openi2pd/releases/tag/v4.3.0),
+The latest published stable release is **4.3.1**. Download it from the
+[4.3.1 release page](https://github.com/daviduhden/openi2pd/releases/tag/v4.3.1),
 choose the asset matching your operating system and CPU, and verify it
 against `SHA256SUMS` and `SHA512SUMS` before installing. On Android, also
 verify the signing certificate of the APK. Manual visual, PE-resource/
@@ -91,14 +92,9 @@ pending and are not claimed by the published artifacts.
 
 The [installation guide](docs/user-guide/install.md) distinguishes published
 packages, local source builds and experimental recipes. Review the
-[4.3.0 release notes](docs/releases/4.3.0.md) including the
-[upgrade steps from 4.2.0](docs/releases/4.3.0.md#upgrading-from-420)
-before upgrading; 4.2.0 checksums must not be used for 4.3.0 files.
-
-The next maintenance release, **4.3.1**, is in release preparation. No
-`v4.3.1` tag, published asset or fresh validation result exists yet; see the
-[pending 4.3.1 release notes](docs/releases/4.3.1.md) for its candidate
-scope.
+[4.3.1 release notes](docs/releases/4.3.1.md) including the
+[version and update notes](docs/releases/4.3.1.md#version-and-update-notes)
+before upgrading; 4.3.0 checksums must not be used for 4.3.1 files.
 
 ## Quick Start
 
@@ -166,13 +162,12 @@ installed build supports. See the
 
 ## Android
 
-The published 4.3.0 APK is signed for `arm64-v8a`, supports Android 10 or
-later, and uses application ID `dev.uhden.i2pd` with version code `4030003`.
-The 4.3.1 candidate targets version code `4030103` (base `4030100`) and is
-not yet published. Updates must use the same package ID, production signing
-identity and a newer version code. The app runs a foreground router service,
-provides local client services and torrents, and uses SAF grants for
-user-selected storage.
+The published 4.3.1 APK is signed for `arm64-v8a`, supports Android 10 or
+later, and uses application ID `dev.uhden.i2pd` with version code `4030103`
+(base `4030100`). The earlier 4.3.0 APK uses version code `4030003`. Updates
+must use the same package ID, production signing identity and a newer version
+code. The app runs a foreground router service, provides local client
+services and torrents, and uses SAF grants for user-selected storage.
 
 The 4.3.0 interface uses Material 3 Expressive Views, adds static launcher
 shortcuts and high-contrast/OLED appearance options, defaults new router

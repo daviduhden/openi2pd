@@ -9,7 +9,7 @@ Configures project configuration and integration.
 # for this file format description,
 # see https://github.com/olivierlacan/keep-a-changelog
 
-## [4.3.1] - pending publication
+## [4.3.1] - 2027-01-02
 
 OpenI2Pd display-name standardization across visible interfaces, metadata
 and current documentation with technical identifiers preserved; 4.3.1
@@ -22,8 +22,6 @@ suppression, and restored GitHub-managed CodeQL default setup scanning
 (repository-owned workflows remain manual-only). No I2P wire,
 persisted-format, network, worker IPC, ABI or dependency-floor changes. See
 [CHANGELOG.md](CHANGELOG.md) and [docs/releases/4.3.1.md](docs/releases/4.3.1.md).
-Publication and exact-SHA validation are pending until the release
-campaign completes.
 
 ## [4.3.0] - 2027-01-01
 

@@ -8,16 +8,20 @@ openi2pd package and service matrix.
 
 Use with `SKILL.md`. This is a static inventory; package/service execution is
 manual GitHub Actions CI only. All multi-distribution packaging is
-Implemented / static, Pending CI compilation and Pending CI tests; the
-published 4.1.0 artifacts are historical validated evidence. 4.3.0 is the
-latest published release; 4.3.1 preparation is in progress with no published
-4.3.1 packaging validation or results yet.
+Implemented / static, Pending CI compilation and Pending CI tests unless a
+specific exact-SHA run is cited; the published 4.1.0 artifacts are historical
+validated evidence. OpenI2Pd 4.3.1 is the latest published release from tag
+`v4.3.1` on `ee73c813d`; Arch/Artix, Fedora, Debian derivatives, packaging
+and Homebrew automated lanes passed on that commit, post-publication
+metadata write `53299564819` updated distribution pins, and remaining
+recipe/formula/tap validation is tracked under `VALIDATION-4542`. The 4.3.0
+release remains immutable historical evidence.
 
 ## Package surfaces
 
 | Surface | Files | Notes |
 |---|---|---|
-| Debian/Devuan/Ubuntu source package | `debian/` | common prepared package revision `4.3.1-1` (4.3.0 latest published; no 4.3.1 package validation yet); debhelper-compat 13; `3.0 (quilt)` non-native with `Files-Excluded: debian`; `i2pd` + `i2pd-tui`; `I2PD_SERVICE_MANAGER=none`; direct static sysusers/tmpfiles install (no `dh_installsysusers --no-scripts`/`dh_installtmpfiles`); standard `dh_installsystemd` snippets; `dpkg-statoverride` guards; collision-safe preinst certificate move; nonrecursive purge preserving admin `/etc/i2pd` files; SysV fallback for Devuan; Ubuntu `.ddeb` debug symbols |
+| Debian/Devuan/Ubuntu source package | `debian/` | common published package revision `4.3.1-1` (4.3.1 exact-SHA and post-publication validation tracked in tracking registers; 4.3.0 remains historical); debhelper-compat 13; `3.0 (quilt)` non-native with `Files-Excluded: debian`; `i2pd` + `i2pd-tui`; `I2PD_SERVICE_MANAGER=none`; direct static sysusers/tmpfiles install (no `dh_installsysusers --no-scripts`/`dh_installtmpfiles`); standard `dh_installsystemd` snippets; `dpkg-statoverride` guards; collision-safe preinst certificate move; nonrecursive purge preserving admin `/etc/i2pd` files; SysV fallback for Devuan; Ubuntu `.ddeb` debug symbols |
 | Static Debian bundle | `contrib/static/debian/`, `contrib/static/package.sh` | separate manifests; `3.0 (native)`; `Recommends: ca-certificates, logrotate`; bundled notices/copyright; `SOURCE_DATE_EPOCH`-aware changelog date; may omit AppArmor/SELinux (pending decision) |
 | AppArmor | `contrib/apparmor/usr.bin.i2pd`, `contrib/apparmor/usr.bin.i2pd-tui`, `docker-i2pd` | router/TUI profiles and container sample; `dh_apparmor` router/TUI loads; optional `apparmor`; anchored `mixr`, narrow ancestor dirs, `ssl_certs`, `/var/lib/i2pd/ rwk`, owner-scoped TUI `~/.i2pd` config/socket (no arbitrary home import/export), container `/home/i2pd/data/ rw` + ancestor reads, comment-stripped complain/unconfined/permissive/dontaudit rejection |
 | Arch Linux | `contrib/arch/openi2pd/`, `contrib/arch/openi2pd-git/` | `PKGBUILD`/`.SRCINFO`/README; CMake/Ninja; systemd/sysusers/tmpfiles; split payload; `openi2pd` names conflict/provide upstream `i2pd`; doc package preserves NOTICE/LICENSE; official container `NoExtract` for docs/man/info checked via package ownership; no AUR/repo publication |

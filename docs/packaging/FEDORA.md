@@ -18,18 +18,17 @@ directly. The stable spec is
 [`i2pd.spec`](https://github.com/daviduhden/openi2pd/blob/main/contrib/rpm/i2pd.spec); the rolling snapshot spec is
 [`i2pd-git.spec`](https://github.com/daviduhden/openi2pd/blob/main/contrib/rpm/i2pd-git.spec).
 
-The 4.3.1 binary and source RPMs are pending verified release publication;
-the matching published 4.3.0 binary and source RPMs remain on the
-[4.3.0 release](https://github.com/daviduhden/openi2pd/releases/tag/v4.3.0).
+The verified 4.3.1 binary and source RPMs are published on the
+[4.3.1 release](https://github.com/daviduhden/openi2pd/releases/tag/v4.3.1);
+the 4.3.0 RPMs remain on the [4.3.0 release](https://github.com/daviduhden/openi2pd/releases/tag/v4.3.0).
 The project does not operate a Fedora repository or COPR project.
 [Run 53075895259](https://github.com/daviduhden/openi2pd/actions/runs/53075895259)
 passed the Fedora 44, Fedora 45 and Rawhide builds, Mock rebuild and SELinux
 policy compilation on `089cd1795`; the Cloud and bootc VM jobs were skipped.
-The post-publication recipe validation
-[run 53098443070](https://github.com/daviduhden/openi2pd/actions/runs/53098443070)
-repeated those builds on `4aed8768c` and passed, with the VM/Atomic jobs
-skipped. Booted system upgrades, service lifecycle and SELinux enforcing
-mode require separate verification. See the
+The 4.3.1 campaign repeated those builds on `ee73c813d` in run
+`53281690959`, and the post-publication metadata validation is recorded in
+the tracking registers; booted system upgrades, service lifecycle and
+SELinux enforcing mode require separate verification. See the
 [packaging overview](README.md), [compatibility matrix](COMPATIBILITY.md),
 [reproducibility notes](REPRODUCIBILITY.md),
 [init systems](INIT-SYSTEMS.md) and [SELinux policy](SELINUX.md).
@@ -61,10 +60,9 @@ conflicts with the stable `i2pd` package set.
 The development specs add [RPM build conditionals](https://rpm.org/docs/latest/manual/conditionalbuilds.html)
 for the [Unix clients](README.md#optional-unix-clients). They default
 to off. Use a reviewed source commit that contains the clients,
-their section 1 manuals and strict CMake selection. The published
-4.2.0 tarball cannot supply this payload; the verified 4.3.0 archive is
-required for the published release, and the 4.3.1 preparation expects its
-matching verified archive after publication.
+their section 1 manuals and strict CMake selection. The published 4.3.1
+and 4.3.0 archives include this payload; use the matching verified 4.3.1
+source archive and manifest for 4.3.1 packages.
 
 - `--with mail` adds the `-mail` subpackage.
 - `--with mail --with openpgp` replaces `-mail` with `-mail-openpgp`
@@ -132,20 +130,16 @@ sudo dnf install mock rpmdevtools
 rpmdev-setuptree
 ```
 
-The stable spec targets 4.3.1 and expects the verified
+The stable spec targets the published 4.3.1 release and uses the verified
 `openi2pd-4.3.1-source.tar.gz` with its matching
-`contrib/rpm/source.sha256` manifest after release publication. Until the
-verified 4.3.1 release is published, the tracked manifest and stable source
-pin remain at the verified `openi2pd-4.3.0-source.tar.gz` archive; the
-post-publication metadata update moves them to 4.3.1 after verified
-publication, without inventing a 4.3.1 digest. The rolling spec requires the
-full reviewed `git_hash` value. Pre-release CI builds a temporary archive
-and manifest without modifying the tracked checksum. Both stable and git
-`%prep` blocks fail with a clear diagnostic when `contrib/selinux` or
-`docs/packaging/SELINUX.md` are absent. The tracked 4.3.0 manifest was
-updated to the published archive after the post-release metadata review and
-validated in run `53098443070`; keep any published source pin aligned with
-its immutable release tag.
+`contrib/rpm/source.sha256` manifest, updated by post-publication metadata
+run `53299564819`. Never invent or reuse a digest from another version. The
+rolling spec requires the full reviewed `git_hash` value. Pre-release CI
+builds a temporary archive and manifest without modifying the tracked
+checksum. Both stable and git `%prep` blocks fail with a clear diagnostic
+when `contrib/selinux` or `docs/packaging/SELINUX.md` are absent. The
+historical tracked 4.3.0 manifest was validated in run `53098443070`; keep
+each published source pin aligned with its immutable release tag.
 [`contrib/rpm/README.md`](https://github.com/daviduhden/openi2pd/blob/main/contrib/rpm/README.md) is the
 authoritative procedure for placing the source, selecting Fedora 44/45/Rawhide
 and passing the rolling hash. Both specs use `%autosetup`, the CMake/Ninja
@@ -220,8 +214,7 @@ re-point `Source0` or the published checksum file.
 Install the downloaded or locally built RPMs together. On Fedora 44 with
 `selinux-policy-targeted`, include the matching policy RPM in the same
 transaction so DNF can satisfy the daemon's conditional dependency. The
-4.3.1 package names below are the target names for a local build; published
-RPMs remain the 4.3.0 set until 4.3.1 release publication.
+4.3.1 package names below match the published 4.3.1 release.
 
 ```sh
 sudo dnf install ./i2pd-4.3.1-1.fc44.x86_64.rpm \
@@ -419,9 +412,14 @@ active; the source build requires both compiled libraries.
 
 ## Validation status
 
-The [4.3.0 Fedora run](https://github.com/daviduhden/openi2pd/actions/runs/53075895259)
-on `089cd1795` built RPMs on Fedora 44, 45 and Rawhide, rebuilt in Mock and
-compiled the SELinux policy. Both VM jobs were skipped. Verify installation,
+The published 4.3.1 exact-SHA campaign
+[run 53281690959](https://github.com/daviduhden/openi2pd/actions/runs/53281690959)
+on `ee73c813d` built RPMs on Fedora 44, 45 and Rawhide, rebuilt in Mock and
+compiled the SELinux policy; the optional VM jobs were skipped.
+Post-publication RPM validation after the metadata update is recorded in the
+release tracking registers. The historical 4.3.0
+[run 53075895259](https://github.com/daviduhden/openi2pd/actions/runs/53075895259)
+on `089cd1795` covered the same build and policy jobs. Verify installation,
 service startup, upgrades and SELinux enforcement on a booted target.
 See the [distribution matrix](COMPATIBILITY.md) and
 [Atomic deployment guide](FEDORA-ATOMIC.md).
