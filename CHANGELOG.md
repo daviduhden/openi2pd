@@ -33,9 +33,13 @@ openi2pd: Changelog.
   preview SVG to a 1280×640 PNG artifact in Actions for manual upload.
   Restore GitHub-managed CodeQL default setup scanning for `actions`,
   `c-cpp`, `go`, `java-kotlin` and `ruby` (default query suite) while
-  repository-owned workflows remain manual-only, and fix the validator
-  regexes so validation passes without warnings. No I2P 0.9.71/network
-  2/worker IPC 8/TUI protocol 1/ABI or dependency floor changes.
+  repository-owned workflows remain manual-only. Correct the validator
+  regexes for Perl::Critic, replace the `std::fclose` deleter template in
+  `irc/Otr.cpp` to remove the GCC `-Wignored-attributes` warning, and
+  rename the IMAP mailbox quoting helper to `QuoteImapFolder` to resolve
+  the CodeQL mailbox-name heuristic alert without suppression. No I2P
+  0.9.71/network 2/worker IPC 8/TUI protocol 1/ABI or dependency floor
+  changes.
 
 ## 4.3.0 — 2027-01-01
 

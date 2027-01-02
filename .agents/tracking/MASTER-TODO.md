@@ -32,15 +32,22 @@ OpenI2Pd 4.3.1 maintenance preparation is in progress on `main` under
 identifiers preserved, canonical vector wordmark/`logo-original.png`
 unchanged, version 4.3.1/Android base `4030100`, predecessor `4.3.1 -> 4.3.0`
 source rule, v4.3.0 recovery baseline and CI `github-social-preview` artifact.
-No `v4.3.1` tag, published asset or fresh exact-SHA result exists yet;
-`VALIDATION-4538` is pending. GitHub-managed CodeQL default setup was restored
-on 2027-01-02 (`actions`, `c-cpp`, `go`, `java-kotlin`, `ruby`; default query
-suite) with explicit user authorization to fix repository scanning; automatic
-push/schedule CodeQL analysis is expected and reviewed separately from manual
-workflows (`VALIDATION-4539`). The historical rows and dirty-snapshot
-descriptions below predate the final 4.3.0 campaign; residual manual
-visual/PE/installer/device and optional client/lane checks remain pending.
-Post-publication metadata/docs updates must not move either tag.
+No `v4.3.1` tag, published asset or complete exact-SHA result exists yet;
+`VALIDATION-4538`, `VALIDATION-4539` and `VALIDATION-4540` are pending.
+GitHub-managed CodeQL default setup was restored on 2027-01-02 (`actions`,
+`c-cpp`, `go`, `java-kotlin`, `ruby`; default query suite) with explicit
+user authorization to fix repository scanning; automatic push/schedule
+CodeQL analysis is expected and reviewed separately from manual workflows
+(`VALIDATION-4539`). Automatic run `53275401993` on `54e3c4da9` succeeded
+for all five languages and surfaced heuristic alert #7, resolved by the
+`QuoteImapFolder` rename; Linux run `53275594792` exposed one GCC 13 floor
+`-Wignored-attributes` warning in `irc/Otr.cpp`, resolved with the
+`FileCloser` deleter (`VALIDATION-4540`). Candidate `54e3c4da9` is
+superseded before publication; run the full campaign on the corrected
+final candidate. The historical rows and dirty-snapshot descriptions below
+predate the final 4.3.0 campaign; residual manual visual/PE/installer/
+device and optional client/lane checks remain pending. Post-publication
+metadata/docs updates must not move either tag.
 
 ## State vocabulary and evidence boundary
 

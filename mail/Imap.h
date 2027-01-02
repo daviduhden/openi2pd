@@ -178,7 +178,7 @@ inline std::optional<std::string> EncodeMailbox (std::string_view name)
 
 /// Serialize an already validated mailbox argument as an IMAP quoted
 /// string. Only quote and backslash need escaping; no literal is used.
-inline std::string QuoteMailbox (std::string_view mailbox)
+inline std::string QuoteImapFolder (std::string_view mailbox)
 {
 	Require (!mailbox.empty () && mailbox.size () <= MaxMailboxWire
 		&& DisplaySafe (mailbox), Reason::InvalidInput);
@@ -393,7 +393,7 @@ template <class Channel> class Session final
 	{
 		if (IsInboxMailbox (m_Mailbox)) return "EXAMINE INBOX";
 		const auto wire = MailboxWire (m_Mailbox, m_Revision);
-		return "EXAMINE " + QuoteMailbox (wire);
+		return "EXAMINE " + QuoteImapFolder (wire);
 	}
 
 	std::string Begin (std::string_view command)

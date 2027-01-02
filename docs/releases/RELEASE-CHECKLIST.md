@@ -14,7 +14,7 @@ release branches. Use the [release process](../maintainers/release-process.md)
 and [reproducible builds](../maintainers/reproducible-builds.md) for the
 full procedure and verification limits.
 
-## Current status (2027-01-01)
+## Current status (2027-01-02)
 
 OpenI2Pd 4.3.1 is in release preparation. The latest published
 stable/latest release remains `v4.3.0` at
@@ -22,7 +22,11 @@ stable/latest release remains `v4.3.0` at
 assets and signed annotated tag `v4.3.0` (object
 `f10597a4aa577bb576b607ceaa308306e1ce0616`) on main commit
 `089cd1795af0a3ed90bff25fcda3a1b0bda32d08`. No `v4.3.1` tag, asset,
-checksum or fresh exact-SHA validation result is claimed yet.
+checksum or fresh exact-SHA validation result is claimed yet. The
+validator regex, GCC `-Wignored-attributes` and CodeQL mailbox-name
+heuristic corrections are integrated for the final candidate campaign;
+GitHub-managed CodeQL default setup is enabled and its automatic runs
+and alerts are reviewed separately from manual validation.
 
 ## Freeze the candidate
 
@@ -32,7 +36,12 @@ checksum or fresh exact-SHA validation result is claimed yet.
   archive SHA-256
   `bd49a6ab6289d3bd563976fc7b5216290132bba692a315dfc6c4d5ec6837d38a`.
 - [ ] Inspect staged content and review required branch protections and
-  any managed CodeQL scans before publishing main.
+  managed CodeQL scans before publishing main. Automatic push/schedule
+  CodeQL runs are expected repository scanning and must be recorded and
+  reviewed separately from manual validation; resolve open alerts.
+- [ ] Confirm `validation.yml` has no Perl::Critic findings and Linux
+  logs have no first-party compiler warnings; record external runner/Java
+  notices separately.
 - [ ] Verify origin/main, freeze the full SHA and require it in every
   manual run. The metadata update must run after publication without
   moving the tag.

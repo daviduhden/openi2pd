@@ -196,7 +196,7 @@ CodeQL could run. On 2027-01-02, with explicit user authorization to fix
 repository CodeQL scanning, GitHub-managed CodeQL default setup was restored
 to `state=configured` for `actions`, `c-cpp`, `go`, `java-kotlin` and `ruby`
 (default query suite); automatic push/schedule analysis is expected and must
-be recorded and reviewed alongside manual validation evidence. Repository-owned
+be recorded and reviewed separately from manual validation evidence. Repository-owned
 build/test workflows remain manual-only and no `.github/workflows/codeql.yml`
 is committed; do not disable remote security scanning merely to unblock a
 push. Follow [Git policy](.agents/workflows/GIT-POLICY.md) and

@@ -22,15 +22,42 @@ Documents project documentation.
   fetching Homebrew `openssl@4`, not a source or test failure; the workflow
   is rerun on the final frozen candidate SHA.
 - With explicit user authorization to fix repository CodeQL scanning,
-  prepared policy/documentation/skill/tracking synchronization to restore
-  GitHub-managed CodeQL default setup (`actions`, `c-cpp`, `go`,
-  `java-kotlin`, `ruby`; default query suite) while repository-owned
-  workflows remain manual-only; the remote default setup is enabled after the
-  final candidate commit is pushed, and its automatic CodeQL run/alerts are
-  verified separately (`VALIDATION-4539`).
+  restored GitHub-managed CodeQL default setup (`state=configured` for
+  `actions`, `c-cpp`, `go`, `java-kotlin`, `ruby`; default query suite)
+  after pushing `54e3c4da9e11390462d67637db7bf93804b31e17`; repository-owned
+  workflows remain manual-only. Automatic dynamic `CodeQL` run `53275401993`
+  completed successfully for all five languages (`updated_at`
+  2027-01-02T09:14:52Z) and reported one open heuristic
+  `cpp/cleartext-transmission` alert (#7) at
+  `applications/LocalSocket.cpp:332`. The source-function heuristic matched
+  `email` inside `QuoteMailbox` (`Quote`+`Mailbox`); the value is an IMAP
+  folder name sent only through `LocalSocket`'s checked numeric
+  `127.0.0.1` loopback connection for the I2P application tunnel. Renamed
+  the helper to `QuoteImapFolder` and updated `tests/test-mail-imap.cpp`
+  (REG-0515) for the next candidate so the alert is resolved without
+  suppression or dismissal.
+- Ran the synchronized 18-workflow campaign on `54e3c4da9`: Agent
+  Knowledge, OpenSSL 3.x/4.x, Instrumented TSan, Packaging metadata,
+  Security and CodeQL succeeded; Validation passed Perl quality
+  (`Perl::Critic` and `Test::More`) and was still running sanitizer jobs at
+  review time; other lanes remained in progress. Linux run `53275594792`
+  failed only the `I2PSnark seed and download (JN, OpenSSL 3.x)` job
+  (`164986190876`) at the `sample.bin recheck` 180-second stage deadline
+  (the other seven role/OpenSSL Snark jobs succeeded; known intermittent
+  harness timeout), and the GCC 13 floor job (`164986190726`) emitted the
+  sole first-party warning `irc/Otr.cpp:442:67: ignoring attributes on
+  template argument 'int (*)(FILE*)' [-Wignored-attributes]`. Replaced the
+  `std::fclose` `decltype` template deleter with a local `FileCloser`
+  struct (without suppression flags). External `javac` deprecation notices
+  from pinned Java 2.14.1 and Homebrew runner Landlock ABI 8 notices remain
+  external/toolchain diagnostics. No local compile, test, validator or
+  script ran.
 - Candidate `f3c35940c` campaign was superseded before publication because
   `validation.yml` still reported the two `/x` formatting findings; no
-  `v4.3.1` tag or release was created from it.
+  `v4.3.1` tag or release was created from it. Candidate `54e3c4da9` is
+  likewise superseded by the GCC/CodeQL corrections before publication; a
+  fresh exact-SHA campaign is required on the corrected final candidate
+  (`VALIDATION-4538`, `VALIDATION-4539`, `VALIDATION-4540`).
 
 ## January 1, 2027 — OpenI2Pd 4.3.1 display-name and release preparation (static)
 

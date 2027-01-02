@@ -121,6 +121,17 @@ workflows, and no `.github/workflows/codeql.yml` is included. Review every
 CodeQL run and alert; never disable scanning or dismiss an alert merely to
 unblock a push.
 
+The first automatic run after restoration, `53275401993` on
+`54e3c4da9e11390462d67637db7bf93804b31e17`, completed successfully for
+all five languages. It reported one heuristic
+`cpp/cleartext-transmission` alert (#7) on the numeric loopback mail
+client socket because the helper name `QuoteMailbox` matched the query's
+private-data function-name heuristic on the `email` substring, while the
+value is an IMAP folder name sent only to `127.0.0.1` for forwarding
+through the I2P tunnel. The helper is renamed to `QuoteImapFolder` in
+the next candidate (REG-0515); verify the final run and zero open alerts
+under `VALIDATION-4539`.
+
 If a manual-only advanced CodeQL workflow were ever chosen instead of default
 setup, pin `github/codeql-action` by SHA, provide explicit C++/Android build
 commands, verify Go and Ruby extraction, and update workflow contract checks

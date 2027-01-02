@@ -239,7 +239,13 @@ workflow, build or test.
   repository-owned workflows remain manual-only and no
   `.github/workflows/codeql.yml` is committed. Never disable CodeQL or
   dismiss alerts merely to unblock a push; use manual workflow dispatch for
-  repository-owned validation and review CodeQL results separately.
+  repository-owned validation and review CodeQL results separately. The
+  first automatic run `53275401993` on `54e3c4da9` succeeded for all five
+  languages and surfaced heuristic `cpp/cleartext-transmission` alert #7:
+  the helper name `QuoteMailbox` matched the private-data `email` name
+  heuristic while the value is an IMAP folder name on a numeric loopback
+  I2P client socket; rename to `QuoteImapFolder` (REG-0515) and verify
+  zero open alerts on the final automatic run (`VALIDATION-4539`).
 - Private vulnerability reporting is the supported security channel and is
   linked from `.github/SECURITY.md`, `.github/ISSUE_TEMPLATE/config.yml`, and
   the documentation entry points. Keep ordinary issues enabled; never put

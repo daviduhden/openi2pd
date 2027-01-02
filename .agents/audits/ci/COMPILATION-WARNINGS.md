@@ -1857,6 +1857,21 @@ disabled. The formerly reported `GCC array-bounds` on
 `4984bc2bf` entry, not a current `79cf34a95` warning.
 
 
+## January 2, 2027 — OpenI2Pd 4.3.1 candidate warning review
+
+Linux run `53275594792` on `54e3c4da9e11390462d67637db7bf93804b31e17`
+reported one first-party compiler warning in the GCC 13 floor job
+`164986190726`: `irc/Otr.cpp:442:67: warning: ignoring attributes on
+template argument 'int (*)(FILE*)' [-Wignored-attributes]` from
+`std::unique_ptr<std::FILE, decltype (&std::fclose)>`. Replacing it with
+the local `FileCloser` deleter removes the warning without a suppression
+flag (REG-0515). The Linux OpenSSL 3.x/4.x runs and the available
+validation logs contained no first-party compiler warning; `javac`
+deprecation/dep-ann notices from pinned I2P Java 2.14.1, Homebrew runner
+Landlock ABI 8 notices and test-only diagnostics are external/toolchain
+notices recorded separately. No local compile, test or validator ran;
+inspect the next exact-SHA logs before claiming a warning-free matrix.
+
 ## December 30, 2026 local warning/compile audit
 
 Static read-only audit at `9384257dc2d97b192881d5a84d9073f1a1fe3d30`

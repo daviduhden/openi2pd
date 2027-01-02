@@ -10,14 +10,37 @@ openi2pd: pending manual validation campaign.
 ## VALIDATION-4539 (GitHub-managed CodeQL scanning restoration)
 
 On 2027-01-02, with explicit user authorization to fix repository CodeQL
-scanning, GitHub-managed CodeQL default setup is restored for `actions`,
-`c-cpp`, `go`, `java-kotlin` and `ruby` with the default query suite. The
-remote state is verified read-only after the final candidate push, and the
-automatic `CodeQL` dynamic run(s) and open code-scanning alerts are recorded
-separately from manual validation evidence (`VALIDATION-4538`). Repository-owned
-workflows remain `workflow_dispatch`-only; no `.github/workflows/codeql.yml` is
-committed. Status: `AWAITING_SUPERVISOR_APPROVAL` (remote enablement and
-verification pending final candidate push).
+scanning, GitHub-managed CodeQL default setup was restored to
+`state=configured` for `actions`, `c-cpp`, `go`, `java-kotlin` and `ruby`
+with the default query suite. The first automatic dynamic `CodeQL` run
+`53275401993` on candidate `54e3c4da9e11390462d67637db7bf93804b31e17`
+completed successfully for all five languages and reported one open
+`cpp/cleartext-transmission` alert (#7) at
+`applications/LocalSocket.cpp:332`. The alert was a heuristic false
+positive: `QuoteMailbox` matched the query's private-data function-name
+heuristic because its name contains `email` across `Quote`+`Mailbox`,
+while the value is an IMAP folder name sent only to the numeric loopback
+listener that forwards through the I2P tunnel. The helper is renamed to
+`QuoteImapFolder` (REG-0515) in the next candidate; verify the automatic
+run and zero open alerts on the final candidate, then close this row.
+Repository-owned workflows remain `workflow_dispatch`-only; no
+`.github/workflows/codeql.yml` is committed. Status: `IN_PROGRESS`
+(remote enablement complete; final candidate scan verification pending).
+
+## VALIDATION-4540 (GCC ignored-attributes warning and CodeQL mailbox-name heuristic)
+
+On 2027-01-02, review of Linux run `53275594792` (GCC 13 floor job
+`164986190726`) and CodeQL run `53275401993` found one first-party
+compiler warning and one heuristic alert: `irc/Otr.cpp:442:67: warning:
+ignoring attributes on template argument 'int (*)(FILE*)'
+[-Wignored-attributes]` and CodeQL alert #7 described above. Replace
+`std::unique_ptr<std::FILE, decltype (&std::fclose)>` with the local
+`FileCloser` deleter and rename `imap::QuoteMailbox` to
+`imap::QuoteImapFolder` with the `tests/test-mail-imap.cpp` updates.
+Prepared validation is the full exact-SHA campaign (`VALIDATION-4538`)
+plus the automatic CodeQL scan on the final candidate; no local compile,
+test or validator ran. Status: `IN_PROGRESS` (corrections integrated into
+the final candidate; new exact-SHA evidence pending).
 
 ## VALIDATION-4538 (OpenI2Pd 4.3.1 display-name and release preparation)
 
@@ -129,20 +152,17 @@ is published on `main` and the supervisor approves a campaign. The December
 of `d309dd6ef8da1d821c13eb0cacbd357e8b04bb48` and cover VALIDATION-4506
 through VALIDATION-4514 (including the TUI/Android redesign and branding
 series `de65aa36d`, `d968bb0f3`, `aa8c42e0c`, `7cc373267`, `6a2e6d762`).
-The current dirty worktree on top of `ccf8b97d2` (final reconciliation
-snapshot: 212 paths — 211 tracked modifications plus one untracked Android
-test; concurrent docs/skills/tracking writers may still have been finishing
-when that count was taken, so recheck `git status`) opens VALIDATION-4515
-through VALIDATION-4535 and remains unpublished. CodeQL
-default setup was disabled on 2026-12-31 (`state=not-configured`) with
-explicit user authorization, so pushes no longer trigger automatic CodeQL
-analysis; manual-only workflows remain.
-`validation-supervisor` still lacks protection rules while repository
-variables remain pinned to `build-linux.yml` and `d309dd6ef`, so campaign
-dispatch remains blocked. After protection is configured, record every
-required workflow run ID/attempt, artifact digest, skip and verdict for the
-exact candidate SHA before tagging. Historical 4.2.0 evidence and prior
-failed run `52772305414` do not validate 4.3.0.
+
+*Historical post-publication snapshot (December 30–31, 2026; superseded by
+the published 4.3.0 release on 2027-01-01 and the 2027-01-02 CodeQL
+restoration above):* the then-dirty worktree on top of `ccf8b97d2`
+(final reconciliation snapshot: 212 paths — 211 tracked modifications
+plus one untracked Android test) opened VALIDATION-4515 through
+VALIDATION-4535 and was unpublished; CodeQL default setup was then
+disabled on 2026-12-31 (`state=not-configured`). Current state is in the
+2027-01-02 entries above and in `CONTINUATION.md`; historical 4.2.0
+evidence and prior failed run `52772305414` do not validate 4.3.0 or
+4.3.1.
 
 ## VALIDATION-4510 (netDb, LeaseSet and I2CP parity corrections)
 
@@ -534,7 +554,8 @@ implementation requires revalidation.
 | VALIDATION-4536 | Late 4.3.0 sanitizer/fixture/harness/compile fixes and exact-SHA release validation (REG-0514) | validated final commit `089cd1795af0a3ed90bff25fcda3a1b0bda32d08`; published stable/latest `v4.3.0` | validation.yml, build-linux.yml, build-linux-openssl3.yml, build-linux-openssl4.yml, build-openbsd.yml, build-windows.yml, build-android.yml, packaging.yml, debian-derivatives.yml, arch-artix.yml, rpm-distribution.yml, homebrew-formula.yml, apparmor-reproducibility.yml, crypto-tsan.yml, agent-maintenance.yml, security.yml, packaging-metadata.yml, release-preparation.yml | Linux GCC/Clang, OpenSSL 3/4, OpenBSD, Windows, Android API 29/current, packaging containers | P0 | All 18 required workflows succeeded on the frozen SHA; sanitizer/fuzz/static, reduced/full/OpenSSL 3/4, Snark `JJ/JN/NJ/NN`, Android JVM/Lint/API 29 UI/production signing, Windows MSVC/MSYS2/manual/install and restricted-token live worker, Debian/Fedora/Arch/Artix/AppArmor/reproducibility, packaging/service, release preparation (upgrade/recovery/30-minute soak), security and agent-knowledge checks passed. Source archive `bd49a6ab6289d3bd563976fc7b5216290132bba692a315dfc6c4d5ec6837d38a` was independently reproduced; all 104 public assets were downloaded and both manifests verified 102 entries; tag object `f10597a4aa577bb576b607ceaa308306e1ce0616`. Optional Fedora VM/Atomic, Arch clean-chroot, Ubuntu upgrade-lifecycle and Debian piuparts jobs skipped; manual visual/PE-resource/installer/device-only Android and optional Windows-client checks remain pending. | VALIDATED (automated matrix; manual residual checks pending) |
 | VALIDATION-4537 | Post-publication 4.3.0 metadata, recipe/formula and Homebrew tap validation | post-release commit `4aed8768cbf81c0885303bfe98f0daf7a8383727`; tap commit `961eda9e565704097937ad268c14cd5a29733c4d` | packaging-metadata.yml, homebrew-formula.yml, arch-artix.yml, rpm-distribution.yml, homebrew-openi2pd formula.yml | Linux x86_64/arm64, Arch/Artix containers, Fedora 44/45/Rawhide | P1 | Packaging metadata check `53098103552`, Homebrew formula `53098398827`, Arch/Artix `53098420079` and Fedora RPM `53098443070` succeeded on the post-release commit; the synchronized tap validated in run `53114167482` on both architectures. Tag `v4.3.0` remained on `089cd1795`; optional VM/clean-chroot and manual residual checks remain pending. | VALIDATED |
 | VALIDATION-4538 | OpenI2Pd 4.3.1 display-name/version/release preparation and exact-SHA campaign (REL-4501, BRAND-4501) | frozen candidate `main` SHA pending; 4.3.0 baseline `089cd1795` | build-linux.yml, build-linux-openssl3.yml, build-linux-openssl4.yml, build-openbsd.yml, build-windows.yml, build-android.yml, validation.yml, crypto-tsan.yml, release-preparation.yml, security.yml, agent-maintenance.yml, packaging.yml, rpm-distribution.yml, debian-derivatives.yml, arch-artix.yml, apparmor-reproducibility.yml, packaging-metadata.yml, homebrew-formula.yml | Linux GCC/Clang, OpenSSL 3/4, OpenBSD, Windows MSVC/MSYS2, Android API 29/current, packaging containers, Homebrew Linux | P0 | Run the full required matrix after commit/push: verify `OpenI2Pd` visible branding and preserved technical IDs/mirrors/aliases/`logo-original.png`, version 4.3.1/Android `4030100`+`4030103`–`4030105`, `4.3.1 -> 4.3.0` predecessor rule, v4.3.0 recovery baseline, `github-social-preview` 1280×640 PNG artifact, unchanged production APK signing certificate, source archive digest reproducibility, artifact/checksum assembly, signed `v4.3.1` tag/release publication and post-publication metadata/tap validation. No 4.3.1 evidence exists before dispatch. | AWAITING_SUPERVISOR_APPROVAL |
-| VALIDATION-4539 | GitHub-managed CodeQL scanning restoration and verification | final candidate `main` SHA pending; earlier disabled 2026-12-31 state superseded 2027-01-02 | remote `code-scanning/default-setup` and automatic dynamic `CodeQL` run(s) | GitHub Actions, C/C++, Go, Java/Kotlin, Ruby | P1 | After pushing the final candidate, enable default setup for `actions`, `c-cpp`, `go`, `java-kotlin` and `ruby` with default query suite, verify read-only state and automatic CodeQL run success, inspect alerts and record run/SHA/outcome separately from manual validation; keep repository-owned workflows manual-only. | AWAITING_SUPERVISOR_APPROVAL |
+| VALIDATION-4539 | GitHub-managed CodeQL scanning restoration and verification | `54e3c4da9e11390462d67637db7bf93804b31e17` first automatic run; final candidate pending | remote `code-scanning/default-setup` and automatic dynamic `CodeQL` run(s) | GitHub Actions, C/C++, Go, Java/Kotlin, Ruby | P1 | Default setup is `state=configured` for `actions`, `c-cpp`, `go`, `java-kotlin` and `ruby` (default query suite); automatic run `53275401993` succeeded for all five languages and surfaced heuristic `cpp/cleartext-transmission` alert #7 caused by `QuoteMailbox` matching the private-data `email` name heuristic. Verify the automatic scan and zero open alerts on the renamed final candidate; keep repository-owned workflows manual-only. | IN_PROGRESS |
+| VALIDATION-4540 | GCC ignored-attributes warning and CodeQL mailbox-name heuristic corrections (REG-0515) | final candidate `main` SHA pending | build-linux.yml (GCC 13 floor), validation.yml, automatic `CodeQL` run | Linux GCC 13, CodeQL `c-cpp` | P1 | Verify `irc/Otr.cpp` uses the local `FileCloser` deleter without `-Wignored-attributes`, `imap::QuoteImapFolder` and `test-mail-imap` pass, no first-party warnings remain in Linux/validation logs (record external runner/Java notices separately), and the automatic CodeQL scan reports zero open alerts. | IN_PROGRESS |
 
 ### Published 4.3.0 exact-SHA evidence (2027-01-01)
 

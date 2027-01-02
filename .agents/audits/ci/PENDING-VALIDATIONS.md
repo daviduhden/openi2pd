@@ -2,6 +2,10 @@
 
 # Pending validations
 
+*Historical snapshot (December 30–31, 2026): superseded by the published
+4.3.0 release on 2027-01-01 and the 2027-01-02 CodeQL restoration. Current
+rows and evidence are in `.agents/tracking/PENDING-VALIDATIONS.md`.*
+
 All rows in the current work register below are **AWAITING_SUPERVISOR_APPROVAL**;
 no clean validation, test, build, validator or workflow has run for the
 current dirty source. The SHA column identifies the latest change required by

@@ -495,13 +495,13 @@ void Mailboxes ()
 		&& *imap::EncodeMailbox ("Archivo ñandú") == "Archivo &APE-and&APo-");
 	assert (!imap::EncodeMailbox ("A*B"));
 	assert (!imap::EncodeMailbox ("A\nB"));
-	assert (imap::QuoteMailbox ("A \"B\" \\ C") == "\"A \\\"B\\\" \\\\ C\"");
-	assert (Refused ([&] { (void)imap::QuoteMailbox ("A\xc2\x80" "B"); }, Reason::InvalidInput));
-	assert (Refused ([&] { (void)imap::QuoteMailbox ("A\xe2\x80\xae" "B"); }, Reason::InvalidInput));
+	assert (imap::QuoteImapFolder ("A \"B\" \\ C") == "\"A \\\"B\\\" \\\\ C\"");
+	assert (Refused ([&] { (void)imap::QuoteImapFolder ("A\xc2\x80" "B"); }, Reason::InvalidInput));
+	assert (Refused ([&] { (void)imap::QuoteImapFolder ("A\xe2\x80\xae" "B"); }, Reason::InvalidInput));
 	assert (!imap::SafeMailboxName ("Archive\xe2\x81\xa5"));
 	assert (!imap::SafeMailboxName ("\xcc\x81" "Archive"));
-	assert (Refused ([&] { (void)imap::QuoteMailbox ("Archive\xe2\x81\xa5"); }, Reason::InvalidInput));
-	assert (Refused ([&] { (void)imap::QuoteMailbox ("\xcc\x81" "Archive"); }, Reason::InvalidInput));
+	assert (Refused ([&] { (void)imap::QuoteImapFolder ("Archive\xe2\x81\xa5"); }, Reason::InvalidInput));
+	assert (Refused ([&] { (void)imap::QuoteImapFolder ("\xcc\x81" "Archive"); }, Reason::InvalidInput));
 
 	// A custom folder keeps read-only EXAMINE and the bounded inventory.
 	{

@@ -151,6 +151,14 @@ private:
 	i2p::app::PrivateDirectory m_Directory;
 };
 
+struct FileCloser
+{
+	void operator() (std::FILE * file) const noexcept
+	{
+		if (file) std::fclose (file);
+	}
+};
+
 bool Generate (OtrlUserState user, const char * account, std::FILE * file)
 {
 	// The 4.1.1 convenience wrapper ignores the calculation error.
@@ -439,7 +447,7 @@ public:
 		}
 		std::FILE * raw = nullptr;
 		if (!m_Profile.OpenStream (KeyFile, raw) || !raw) return false;
-		std::unique_ptr<std::FILE, decltype (&std::fclose)> file (raw, &std::fclose);
+		std::unique_ptr<std::FILE, FileCloser> file (raw);
 		const bool read = !otrl_privkey_read_FILEp (m_User.get (), file.get ())
 			&& !std::ferror (file.get ()) && CheckKey ();
 		if (!read) return false;

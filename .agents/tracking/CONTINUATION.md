@@ -5,6 +5,74 @@ and license details.
 
 # Resume work
 
+## Release handoff — January 2, 2027 (OpenI2Pd 4.3.1 candidate finalization)
+
+- Baseline published stable/latest remains `v4.3.0` (tag object
+  `f10597a4aa577bb576b607ceaa308306e1ce0616` on
+  `089cd1795af0a3ed90bff25fcda3a1b0bda32d08`, 104 assets, immutable).
+  Current `origin/main` before this handoff's final candidate commit is
+  `54e3c4da9e11390462d67637db7bf93804b31e17` (also commits `43d0da815`,
+  `fe5053c32`, `f3c35940c` on top of v4.3.0).
+- Working tree carries the final candidate corrections over
+  `54e3c4da9`: `irc/Otr.cpp` uses a local `FileCloser` deleter instead of
+  `std::unique_ptr<std::FILE, decltype (&std::fclose)>` to remove the GCC
+  13 `-Wignored-attributes` warning; `mail/Imap.h` and
+  `tests/test-mail-imap.cpp` rename `QuoteMailbox` to `QuoteImapFolder`
+  to resolve CodeQL alert #7 without suppression or dismissal; policy/
+  security/checklist/release-notes/tracking/skills and audit rows
+  `REG-0515` / `VALIDATION-4540` are synchronized. No local compile,
+  configure, test, validator, script, renderer or workflow ran.
+- Observed campaign evidence on superseded candidate `54e3c4da9`:
+  - GitHub-managed CodeQL default setup restored `state=configured` for
+    `actions`, `c-cpp`, `go`, `java-kotlin`, `ruby`, default query suite
+    (`updated_at` 2027-01-02T09:14:52Z). Automatic dynamic run
+    `53275401993` completed `success` for all five languages
+    (`c-cpp` job `164985590503`); 1 open alert (#7) at
+    `applications/LocalSocket.cpp:332`, heuristic false positive from
+    `QuoteMailbox` matching `email` across `Quote`+`Mailbox`; fixed by
+    the rename.
+  - Validation run `53276759298`: supervisor, Desktop metadata/branding,
+    source API docs, Perl quality (`Test::More`/`Perl::Critic`),
+    ubsan/lsan, fuzz smoke and Agent Skills succeeded; asan/asan-ubsan/
+    tsan jobs were still in progress at handoff review time. No first-party
+    warning was found in available validation logs; `validation.yml` no
+    longer reports the prior `/x` findings.
+  - Linux run `53275594792`: 18 of 19 jobs succeeded; `I2PSnark seed and
+    download (JN, OpenSSL 3.x)` job `164986190876` failed with
+    `Snark deadline during sample.bin recheck` after the 180-second stage
+    deadline (the other seven Snark role/OpenSSL jobs passed; recurring
+    intermittent harness timeout). GCC 13 floor job `164986190726`
+    logged the only first-party compiler warning
+    `irc/Otr.cpp:442:67: ignoring attributes on template argument
+    'int (*)(FILE*)' [-Wignored-attributes]`. External `javac` notices
+    from pinned Java 2.14.1 and Homebrew runner Landlock ABI 8 warnings
+    are external/toolchain notices.
+  - Other run IDs on `54e3c4da9`: Linux OpenSSL 3.x `53275628884` success,
+    Linux OpenSSL 4.x `53275681771` success, Instrumented TSan
+    `53276961962` success, Security `53277456525` success, Agent Knowledge
+    `53277870573` success, Packaging metadata `53279291574` success;
+    OpenBSD `53275953275`, Windows `53276373165`, Android `53276428617`
+    (sign job waiting for protected environment approval), Release
+    preparation `53277054128`, Packaging `53277913037`, Fedora
+    `53277940329`, Debian derivatives `53278020629`, Arch/Artix
+    `53278264228`, AppArmor/reproducibility `53278427611` and Homebrew
+    `53278551531` were in progress/queued. Obsolete `f3c35940c` campaign
+    runs were cancelled; no 4.3.1 tag or release exists.
+- Next concrete actions: commit and push the corrected final candidate
+  (freeze its full SHA), cancel the obsolete `54e3c4da9` campaign runs,
+  dispatch all 18 required workflows with `VALIDATION_SHA`/
+  `VALIDATION_WORKFLOW` synchronized per workflow, approve the Android
+  production signing deployment once the corrected run reaches it, inspect
+  all results/logs and rerun transient failures if any, verify automatic
+  CodeQL success with zero open alerts and Linux/validation no first-party
+  warnings, then extract/verify the 104 assets and manifests, create/push
+  signed annotated `v4.3.1` on the validated commit, publish/verify
+  stable/latest, run `packaging-metadata.yml` write mode with the verified
+  source digest, apply/validate metadata and tap sync, and update release
+  evidence/checklist/CHANGELOG/ChangeLog/tracking without moving tags.
+  Download the final-SHA `github-social-preview` 1280×640 PNG from the
+  green validation run for manual upload.
+
 ## Release handoff — January 1, 2027 (OpenI2Pd 4.3.1 preparation)
 
 - Baseline: `main` at `a4f41144079c101b25a16f436e57f09affb698ee` (`origin/main`)

@@ -18,7 +18,7 @@ and changes to the technical status column.
 
 ## Scope and evidence
 
-**Current release state (2027-01-01):** OpenI2Pd 4.3.0 is published as
+**Current release state (2027-01-02):** OpenI2Pd 4.3.0 is published as
 stable/latest from signed annotated tag `v4.3.0` (object
 `f10597a4aa577bb576b607ceaa308306e1ce0616`) on validated main commit
 `089cd1795af0a3ed90bff25fcda3a1b0bda32d08`. All 18 required manual
@@ -38,12 +38,19 @@ predecessor source rule, v4.3.0 recovery baseline and CI-rendered
 explicit user authorization to fix repository scanning; automatic push/
 schedule CodeQL analysis is expected and reviewed separately from manual
 workflows. Validation Perl::Critic regex findings (`RequireExtendedFormatting`
-on the new desktop patterns) are corrected in the current tree and require a
-fresh exact-SHA campaign. No `v4.3.1` tag, asset or fresh validation result
-exists yet; `VALIDATION-4538` tracks the pending campaign and
-`VALIDATION-4539` tracks CodeQL scanning verification. The historical snapshot
-below describes the earlier `ccf8b97d2` reconciliation and is superseded as
-current state.
+on the new desktop patterns) are corrected; the first restored automatic
+CodeQL run `53275401993` on `54e3c4da9` succeeded for all five languages and
+reported heuristic alert #7, which is addressed by the `QuoteImapFolder`
+rename, while Linux run `53275594792` exposed one GCC 13 floor warning in
+`irc/Otr.cpp` fixed with a `FileCloser` deleter; validation run
+`53276759298` passed Perl quality before the remaining sanitizer jobs
+completed, and the I2PSnark `JN` OpenSSL 3.x job timed out in its recheck
+stage. A fresh exact-SHA campaign is required on the corrected final
+candidate. No `v4.3.1` tag, asset or fresh complete validation result
+exists yet; `VALIDATION-4538` tracks the pending campaign,
+`VALIDATION-4539` CodeQL verification and `VALIDATION-4540` the GCC/CodeQL
+corrections. The historical snapshot below describes the earlier
+`ccf8b97d2` reconciliation and is superseded as current state.
 
 The historical public baseline was
 `d309dd6ef8da1d821c13eb0cacbd357e8b04bb48`; the reconciled history reached
